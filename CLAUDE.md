@@ -69,9 +69,15 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
    recomendada passa a segui-la. Não afrouxe a regra (margem de 0,2 ponto por metade, 1 ponto de queda) para "ganhar
    no passado".
 
+10. Mudou qualquer coisa que gera sugestão (carteira, ordens, sinais, plano de compra)? Rode `python3 testes/test_rigor.py 1000`
+   e `node testes/test_plano_tela.js 10000`. Toda regra nova que protege o dinheiro da pessoa vira uma propriedade em
+   `test_rigor.py` (função `violacoes`). Resposta da IA com erro de estrutura é descartada inteira, nunca "consertada".
+
 ## Armadilhas de dados já encontradas (o Yahoo erra)
 
 - Cotações absurdas por poucos dias e desdobramentos não ajustados (ex.: XPML11 em jan/2026): `sim.limpar`.
+- Salto de mais de 40% no último pregão não tem como ser confirmado: `sim.ultimo_confirmado` usa o pregão anterior e marca
+  `preco_nao_confirmado` (sem sinal, sem ordem e sem sugerir como ativo novo).
 - ETFs de renda fixa (IMAB11, B5P211, IRFM11, FIXA11) com preço parado de 2023 a 2025 e salto de ~50% em 2026:
   `sim.parado` os marca e eles não entram como ativo novo. Para títulos IPCA+ use a série `IPCA_LONGO`
   (IMA-B 5+ do Banco Central, série 12468, emendada com o ETF IB5M11).

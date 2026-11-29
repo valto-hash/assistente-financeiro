@@ -1688,8 +1688,10 @@ function plano() {
         const novo = Math.max(l.valor + saldo, -(atual[t] || 0));  // não resgata mais do que você tem
         st.sobra = saldo - (novo - l.valor); l.valor = novo; l.ajuste = saldo;
       } else st.sobra = saldo;
-    }
-    return linhas.filter(x => Math.abs(x.valor) >= 1).sort((a, b) => a.valor - b.valor);
+    } else st.sobra = saldo;  // diferença de centavos: aparece na sobra em vez de sumir
+    const ficam = linhas.filter(x => Math.abs(x.valor) >= 1);  // linhas abaixo de R$ 1 não viram ordem: o valor entra na sobra
+    st.sobra += linhas.filter(x => !ficam.includes(x)).reduce((a, x) => a + x.valor, 0);
+    return ficam.sort((a, b) => a.valor - b.valor);
   }
   // 1º fica de lado o dinheiro das contas a vencer; 2º completa a reserva de emergência; 3º o resto segue a carteira recomendada
   const inv = investivel(), orc = p.orcamento || {}, resAtivo = orc.reserva_ativo;
@@ -1719,7 +1721,9 @@ function plano() {
     if (l) { l.valor += resParte; l.reserva = resParte; }
     else linhas.push({ticker: resAtivo, nome: nomeDe(resAtivo), classe: 'renda_fixa', valor: resParte, reserva: resParte, bruto: resParte});
   }
-  return linhas.filter(x => x.valor >= 0.5 || (x.cotas === 0 && x.bruto >= 1)).sort((a, b) => (b.reserva ? 1 : 0) - (a.reserva ? 1 : 0) || b.valor - a.valor);
+  const ficam = linhas.filter(x => x.valor >= 0.5 || (x.cotas === 0 && x.bruto >= 1));
+  st.sobra += linhas.filter(x => !ficam.includes(x)).reduce((a, x) => a + x.valor, 0);  // centavos que não viram linha aparecem na sobra
+  return ficam.sort((a, b) => (b.reserva ? 1 : 0) - (a.reserva ? 1 : 0) || b.valor - a.valor);
 }
 const motivoDe = t => st.port?.acoes?.find(d => d.ativo === t)?.motivo || st.port?.sugerida?.find(s => s.ticker === t)?.motivo || '';
 function antesDoPlano() {  // contas a vencer e reserva, explicadas antes das linhas do plano

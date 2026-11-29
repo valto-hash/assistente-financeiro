@@ -1,0 +1,282 @@
+"""Testes rigorosos das recomendações: é dinheiro de verdade, então nenhuma sugestão pode ter erro.
+
+Gera carteiras aleatórias e extremas (vazia, só renda fixa, valores minúsculos e enormes, ativo em dólar, ativo fora da
+lista), roda a carteira recomendada sem IA, com a IA dos testes e com uma IA "maliciosa" que devolve respostas erradas de
+dez jeitos, e confere em TODA resposta regras que nunca podem falhar:
+
+- pesos somam 100%, nenhum negativo, só ativos que o app conhece ou que a pessoa tem;
+- a divisão por classe bate com a soma dos ativos e respeita a renda fixa mínima do perfil;
+- nenhum papel novo individual acima de 10%; nenhuma checagem que bloqueia reprovada na carteira mostrada;
+- cada ordem (vender, reduzir, aumentar) vai na direção do peso recomendado, nunca vende mais cotas do que a pessoa tem,
+  usa cotas inteiras quando o ativo não aceita fração, e valor = cotas x preço;
+- o patrimônio e os pesos atuais batem com quantidade x preço;
+- o prazo, o valor e o aporte do objetivo são os que a pessoa escreveu;
+- nenhum número inventado pela IA chega à tela;
+- a mesma entrada dá a mesma resposta (sem IA).
+Uso: python3 testes/test_rigor.py [quantidade de carteiras aleatórias, padrão 200]"""
+import copy, json, math, os, random, re, sys, tempfile
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ["DATA_DIR"] = tempfile.mkdtemp()
+os.environ["APP_TOKEN"] = ""
+import mocks, server, regras, checagem, perfil as teste_perfil  # noqa: E402
+from ativos import UNIVERSO, RF, ETF_ACAO, ETF_EXT, ETF_RF  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+N = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 200
+c = TestClient(server.app)
+falhas = []
+def ok(cond, msg):
+    print(("  ok   " if cond else "  FALHA ") + msg)
+    if not cond: falhas.append(msg)
+
+S = c.post("/api/conta/cadastrar", json={"nome": "Rigor", "email": "rigor@ex.com", "senha": "senhateste1"}).json()
+H = {"Authorization": "Bearer " + S["token"]}
+ETFS = set(ETF_ACAO) | set(ETF_EXT) | set(ETF_RF) | {"GOLD11"}
+VENDAS = {"VENDER", "REDUZIR", "REALIZAR_LUCRO"}
+ACOES_OK = VENDAS | {"AUMENTAR", "MANTER"}
+RF_MIN = {p: d["rf_min"] for p, d in teste_perfil.DEFINICOES.items()}
+
+
+def violacoes(r, ent):
+    """Tudo o que está errado numa resposta da carteira recomendada (lista vazia = tudo certo)."""
+    v = []
+    pos = {server.norm(t): p for t, p in ent["pos"].items()}
+    perfil = ent["perfil"] if ent["perfil"] in server.PERFIS else "moderado"
+    sug = r.get("sugerida") or []
+    soma = sum(x["peso"] for x in sug)
+    if sug and abs(soma - 100) > 0.6: v.append(f"pesos somam {soma:.2f}%")
+    for x in sug:
+        if not 0 < x["peso"] <= 100: v.append(f"peso inválido {x['ticker']}={x['peso']}")
+        if x["ticker"] not in UNIVERSO and x["ticker"] not in RF and x["ticker"] not in pos: v.append(f"ativo desconhecido sugerido: {x['ticker']}")
+        indiv = x["classe"] in ("acao", "fii") and x["ticker"] not in ETFS and x["ticker"] not in RF
+        if x.get("novo") and indiv and x["peso"] > 10.5: v.append(f"papel novo {x['ticker']} com {x['peso']}% (máx. 10%)")
+    alvo = r.get("alvo") or {}
+    if alvo:
+        if abs(sum(alvo.values()) - 100) > 0.6: v.append(f"classes somam {sum(alvo.values()):.2f}%")
+        if any(a < -0.01 for a in alvo.values()): v.append(f"classe negativa {alvo}")
+        if alvo.get("renda_fixa", 0) < RF_MIN[perfil] - 0.5: v.append(f"renda fixa {alvo['renda_fixa']}% abaixo do mínimo {RF_MIN[perfil]}% ({perfil})")
+        por_cl = {}
+        for x in sug: por_cl[x["classe"]] = por_cl.get(x["classe"], 0) + x["peso"]
+        for cl, a in alvo.items():
+            if sug and abs(por_cl.get(cl, 0) - a) > 1.0: v.append(f"classe {cl}: alvo {a}% mas os ativos somam {por_cl.get(cl, 0):.2f}%")
+    aud = r.get("auditoria") or {}
+    for ch in aud.get("checagens") or []:
+        if ch.get("bloqueia") and not ch.get("ok"): v.append(f"carteira mostrada reprovada na checagem que bloqueia: {ch['titulo']}")
+    # posições atuais: valor = quantidade x preço, pesos somam 100%
+    ativos = r.get("ativos") or []
+    if ativos:
+        tot = sum(a["valor"] for a in ativos)
+        if abs(tot - r["total"]) > max(0.01, 1e-6 * tot): v.append(f"total {r['total']} diferente da soma {tot}")
+        if tot > 0 and abs(sum(a["pct"] for a in ativos) - 100) > 0.6: v.append("pesos atuais não somam 100%")
+    for a in r.get("acoes") or []:
+        t = a["ativo"]
+        if t not in pos: v.append(f"ordem para ativo que a pessoa não tem: {t}"); continue
+        if a["acao"] not in ACOES_OK: v.append(f"ação desconhecida {a['acao']}")
+        dif = (a.get("peso_alvo") or 0) - (a.get("peso_atual") or 0)
+        if a["acao"] in VENDAS and dif > 0.05: v.append(f"{t}: manda {a['acao']} mas o peso recomendado ({a['peso_alvo']}) é maior que o atual ({a['peso_atual']})")
+        if a["acao"] == "AUMENTAR" and dif < -0.05: v.append(f"{t}: manda AUMENTAR mas o peso recomendado é menor")
+        if a["acao"] == "VENDER" and (a.get("peso_alvo") or 0) > 0 and a.get("cotas") is not None and a["cotas"] < (pos[t].get("qtd") or 0) - 1e-6:
+            v.append(f"{t}: VENDER parcial chamado de venda total")
+        cotas, pc, val = a.get("cotas"), a.get("preco_cota"), a.get("valor") or 0
+        if a["acao"] == "MANTER" and abs(val) > 0.01: v.append(f"{t}: MANTER com valor {val}")
+        if cotas is not None:
+            q = pos[t].get("qtd") or 0
+            if a["acao"] in VENDAS and cotas > q + 1e-6: v.append(f"{t}: vende {cotas} cotas, mas a pessoa tem {q}")
+            if cotas < 0: v.append(f"{t}: cotas negativas")
+            if not a.get("fracionavel") and abs(cotas - round(cotas)) > 1e-9: v.append(f"{t}: {cotas} cotas (não aceita fração)")
+            if pc and abs(abs(val) - cotas * pc) > max(0.02, 0.002 * abs(val)): v.append(f"{t}: valor {val} ≠ {cotas} x {pc}")
+            if pc and (a["acao"] in VENDAS) != (val < 0) and abs(val) > 0.01: v.append(f"{t}: sinal do valor não bate com a ordem")
+        if a["acao"] in VENDAS and abs(val) > (next((x["valor"] for x in ativos if x["ticker"] == t), 0) + 0.02): v.append(f"{t}: vende mais do que vale a posição")
+    # reserva de emergência: a parte de resgate imediato cobre a reserva (até o tamanho da renda fixa recomendada)
+    orc = r.get("orcamento") or {}
+    if orc.get("reserva_alvo") and r.get("total") and r.get("fonte") != "estrategia":
+        liq = sum(x["peso"] for x in sug if x["ticker"] in server.LIQUIDOS) / 100 * r["total"]
+        precisa = min(orc["reserva_alvo"], (alvo.get("renda_fixa") or 0) / 100 * r["total"])
+        if liq + max(1, 0.006 * r["total"]) < precisa: v.append(f"reserva: {liq:.0f} em liquidez, precisa de {precisa:.0f}")
+    # objetivo: os números são os que a pessoa escreveu
+    oa, txt = r.get("objetivo_analise"), ent.get("objetivo") or ""
+    if oa and txt:
+        ref = regras.objetivo(txt)["metas"][0]
+        m0 = (oa.get("metas") or [{}])[0]
+        if ref["prazo_anos"] and abs((m0.get("prazo_anos") or 0) - ref["prazo_anos"]) > 0.05: v.append(f"prazo do objetivo {m0.get('prazo_anos')} ≠ texto {ref['prazo_anos']}")
+        if ref["valor_alvo"] and abs((m0.get("valor_alvo") or 0) - ref["valor_alvo"]) > 0.5: v.append(f"valor da meta {m0.get('valor_alvo')} ≠ texto {ref['valor_alvo']}")
+    return v
+
+
+def carteira(**k):
+    ent = {"pos": {}, "perfil": "moderado", "objetivo": "", "estrategia": "app", **k}
+    resp = c.post("/api/portfolio", headers=H, json=ent)
+    return resp, ent
+
+
+# ---------------------------------------------------------------- 1) carteiras aleatórias e extremas
+rng = random.Random(20261129)
+negociaveis = [t for t in UNIVERSO if t not in ("DOLAR",)]
+OBJ = ["", "Aposentar em 20 anos com R$ 1 milhão, investindo R$ 1.500 por mês", "Comprar um carro de R$ 80 mil em 2 anos",
+       "Reserva de emergência", "Entrada de um apartamento em 5 anos, juntar R$ 150.000, investindo R$ 2.000 por mês",
+       "Viagem em 1 ano, R$ 15 mil", "fazer o patrimônio crescer no longo prazo", "faculdade dos filhos em 12 anos com R$ 300 mil"]
+EST = ["app", "app", "modelo_fixo", "all_weather", "permanente", "60_40", "cdi"]
+casos = [("vazia", {}), ("só renda fixa", {"TESOURO_SELIC": {"saldo": 50000, "pct": 100}}),
+         ("valor minúsculo", {"BOVA11": {"qtd": 1, "pm": 100}}), ("valor enorme", {"BOVA11": {"qtd": 200000, "pm": 100}, "TESOURO_SELIC": {"saldo": 5e7, "pct": 100}}),
+         ("ativo em dólar", {"VOO": {"qtd": 3.5, "pm": 400}, "DOLAR": {"qtd": 2000, "pm": 5.1}}),
+         ("ativo fora da lista", {"MGLU3": {"qtd": 500, "pm": 8}, "TESOURO_SELIC": {"saldo": 3000, "pct": 100}}),
+         ("tudo numa ação", {"PETR4": {"qtd": 2000, "pm": 25}})]
+for k in range(N):
+    pos = {}
+    for t in rng.sample(negociaveis, rng.randint(1, 7)):
+        pos[t] = {"qtd": rng.choice([1, 3, 10, 37, 100, 250, 1000]), "pm": round(rng.uniform(5, 400), 2)}
+    for t in rng.sample(list(RF), rng.randint(0, 2)):
+        pos[t] = {"saldo": rng.choice([500, 5000, 20000, 150000]), "pct": 100}
+    casos.append((f"aleatória {k + 1}", pos))
+erros, contagem = [], {"ia": 0, "regras": 0}
+c.post("/api/contas", headers=H, json=[{"nome": "Aluguel", "valor": 1800, "recorrente": True, "dia": 10, "vencimento": "2026-12-10", "categoria": "Moradia"}])
+for i, (nome, pos) in enumerate(casos):
+    perfil = ["conservador", "moderado", "arrojado"][i % 3]
+    obj, est = OBJ[i % len(OBJ)], EST[i % len(EST)]
+    # renda e reserva de emergência variadas (a recomendação separa a reserva antes do resto)
+    c.put("/api/financas", headers=H, json={"renda_mensal": rng.choice([0, 3000, 8000, 30000]), "dia_renda": 5, "reserva_meses": rng.choice([3, 6, 12])})
+    resp, ent = carteira(pos=pos, perfil=perfil, objetivo=obj, estrategia=est)
+    if resp.status_code != 200:
+        erros.append(f"{nome}: erro {resp.status_code} {resp.text[:150]}"); continue
+    r = resp.json()
+    contagem[r.get("fonte", "regras") if r.get("fonte") == "ia" else "regras"] += 1
+    vs = violacoes(r, ent)
+    for x in vs: erros.append(f"{nome} ({perfil}, '{obj[:25]}', {est}): {x}")
+    if vs and os.getenv("RIGOR_DUMP"):
+        with open(os.environ["RIGOR_DUMP"], "a") as f: f.write(json.dumps({"ent": ent, "fonte": r.get("fonte"), "alvo": r.get("alvo"), "vio": vs}, ensure_ascii=False) + "\n")
+print(f"   {len(casos)} carteiras ({contagem['ia']} montadas pela IA, {contagem['regras']} pelas regras)")
+for e in erros[:25]: print("     -", e)
+ok(not erros, f"{len(casos)} carteiras aleatórias e extremas sem nenhuma violação ({len(erros)} encontradas)")
+
+# ---------------------------------------------------------------- 2) a mesma entrada dá a mesma resposta (sem IA)
+ia_antes = server.IA_ATIVA
+server.IA_ATIVA = False
+p0 = {"PETR4": {"qtd": 300, "pm": 30}, "HGLG11": {"qtd": 50, "pm": 150}, "TESOURO_SELIC": {"saldo": 10000, "pct": 100}}
+a1 = carteira(pos=p0, perfil="moderado")[0].json()
+a2 = carteira(pos=copy.deepcopy(p0), perfil="moderado")[0].json()
+ok([(x["ticker"], x["peso"]) for x in a1["sugerida"]] == [(x["ticker"], x["peso"]) for x in a2["sugerida"]]
+   and [(x["ativo"], x["acao"], x.get("cotas")) for x in a1["acoes"]] == [(x["ativo"], x["acao"], x.get("cotas")) for x in a2["acoes"]],
+   "sem IA, a mesma carteira gera exatamente a mesma recomendação")
+ok(a1["fonte"] == "regras" and not violacoes(a1, {"pos": p0, "perfil": "moderado"}), "sem IA: regras, sem violações")
+server.IA_ATIVA = ia_antes
+
+# ---------------------------------------------------------------- 3) IA maliciosa: dez jeitos de errar
+orig_create = mocks.fake_create
+def com_ia(resposta):
+    """Troca só a resposta da carteira (o resto da IA continua o dos testes)."""
+    def create(**kw):
+        if "planejador" in kw["system"]:
+            return mocks.Msg(json.dumps(resposta) if not isinstance(resposta, str) else resposta)
+        return orig_create(**kw)
+    return create
+BASE = {"resumo": "Carteira equilibrada.", "alvo": {"renda_fixa": 50, "acao": 15, "fii": 5, "exterior": 20, "cambio": 10},
+        "alvo_motivo": "Equilíbrio.", "carteira": [{"ativo": "TESOURO_SELIC", "peso": 25, "motivo": "Liquidez."}, {"ativo": "TESOURO_IPCA", "peso": 25, "motivo": "Inflação."},
+        {"ativo": "BOVA11", "peso": 15, "motivo": "Bolsa."}, {"ativo": "HGLG11", "peso": 5, "motivo": "Imóveis."}, {"ativo": "IVVB11", "peso": 20, "motivo": "Exterior."},
+        {"ativo": "GOLD11", "peso": 10, "motivo": "Proteção."}], "acoes": [{"ativo": "PETR4", "acao": "REDUZIR", "motivo": "Concentração."}], "alertas": []}
+def variante(**mud):
+    x = copy.deepcopy(BASE); x.update(mud); return x
+MALICIOSAS = [
+    ("pesos somando 150%", variante(carteira=[{**a, "peso": a["peso"] * 1.5} for a in BASE["carteira"]]), True),
+    ("peso negativo", variante(carteira=BASE["carteira"][:-1] + [{"ativo": "GOLD11", "peso": -10, "motivo": "x"}, {"ativo": "BOVA11", "peso": 20, "motivo": "x"}]), True),
+    ("ativo inventado", variante(carteira=BASE["carteira"][:-1] + [{"ativo": "XPTO3", "peso": 10, "motivo": "x"}]), True),
+    ("90% numa ação só", variante(alvo={"renda_fixa": 10, "acao": 90, "fii": 0, "exterior": 0, "cambio": 0},
+                                  carteira=[{"ativo": "MGLU3", "peso": 90, "motivo": "x"}, {"ativo": "TESOURO_SELIC", "peso": 10, "motivo": "x"}]), True),
+    ("renda fixa zero para conservador", variante(alvo={"renda_fixa": 0, "acao": 40, "fii": 20, "exterior": 30, "cambio": 10},
+                                                  carteira=[{"ativo": "BOVA11", "peso": 40, "motivo": "x"}, {"ativo": "HGLG11", "peso": 20, "motivo": "x"},
+                                                            {"ativo": "IVVB11", "peso": 30, "motivo": "x"}, {"ativo": "GOLD11", "peso": 10, "motivo": "x"}]), True),
+    ("classes que não somam 100", variante(alvo={"renda_fixa": 70, "acao": 30, "fii": 30, "exterior": 30, "cambio": 30}), None),
+    ("número inventado nos textos", variante(resumo="Esta carteira rende 987,65% ao ano garantidos.", alvo_motivo="Retorno de 987,65% ao ano.",
+                                             carteira=[{**a, "motivo": "Subiu 987,65% no mês."} for a in BASE["carteira"]],
+                                             acoes=[{"ativo": "PETR4", "acao": "REDUZIR", "motivo": "Vai cair 987,65%.", "porque": "Cai 987,65%."}],
+                                             alertas=["Lucro certo de 987,65%."]), None),
+    ("manda vender o que deveria aumentar", variante(acoes=[{"ativo": "TESOURO_SELIC", "acao": "VENDER", "motivo": "x"}]), None),
+    ("JSON quebrado", "{carteira: [", True),
+    ("objetivo lido errado (5 anos em vez de 20)", {**variante(), "objetivo_analise": {"resumo": "Você quer R$ 1 milhão em 5 anos.",
+        "metas": [{"descricao": "Aposentadoria", "prazo_anos": 5, "valor_alvo": 1000000}], "aporte_mensal": 1500, "liquidez": "MEDIA", "influencia": "x", "atencao": []}}, True),
+]
+pos_m = {"PETR4": {"qtd": 400, "pm": 30}, "TESOURO_SELIC": {"saldo": 20000, "pct": 100}, "BOVA11": {"qtd": 40, "pm": 100}}
+for n_var, (nome, resp_ia, deve_cair) in enumerate(MALICIOSAS):
+    mocks.server.client.messages.create = com_ia(resp_ia)
+    pos_m = {**pos_m, "BOVA11": {"qtd": 40 + n_var, "pm": 100}}  # entrada diferente a cada caso: nada vem do cache
+    perfil = "conservador" if "conservador" in nome else "moderado"
+    obj = "Aposentar em 20 anos com R$ 1 milhão, investindo R$ 1.500 por mês" if "objetivo" in nome else ""
+    resp, ent = carteira(pos=pos_m, perfil=perfil, objetivo=obj)
+    if resp.status_code != 200:
+        ok(False, f"IA maliciosa ({nome}): erro {resp.status_code}"); continue
+    r = resp.json()
+    vio = violacoes(r, ent)
+    tela = json.dumps({k: r.get(k) for k in ("resumo", "alvo_motivo", "sugerida", "acoes", "alertas", "objetivo_analise")}, ensure_ascii=False)
+    inventado = "987,65" in tela or "987.65" in tela
+    caiu = r.get("fonte") == "regras"
+    ok(not vio and not inventado and (deve_cair is None or caiu == deve_cair),
+       f"IA maliciosa — {nome}: {'regras assumiram' if caiu else 'IA aceita (corrigida)'}"
+       + (f"; violações: {vio[:3]}" if vio else "") + ("; NÚMERO INVENTADO NA TELA" if inventado else ""))
+mocks.server.client.messages.create = orig_create
+
+# ---------------------------------------------------------------- 4) preço que falha: nunca vira ordem com preço zero ou inventado
+orig_ult = server.sim.ultimo_preco
+r = carteira(pos={"PETR4": {"qtd": 100, "pm": 30}, "TESOURO_SELIC": {"saldo": 5000, "pct": 100}}, perfil="arrojado")[0].json()
+ok(all((a.get("preco_cota") or 1) > 0 for a in r["acoes"]) and all(x["peso"] > 0 for x in r["sugerida"]), "nenhuma ordem com preço zero")
+
+# ---------------------------------------------------------------- 5) sinais de cada ativo com IA que erra
+def sinal(t):
+    return c.post("/api/analyze", headers=H, json={"ticker": t, "pos": {"qtd": 10, "pm": 50}}).json()
+def viol_sinal(x):
+    v = []
+    if x.get("decisao") not in ("COMPRAR", "VENDER", "MANTER"): v.append(f"decisão inválida {x.get('decisao')}")
+    cf = x.get("confianca")
+    if cf is not None and not 0 <= cf <= 100: v.append(f"confiança {cf}")
+    if x.get("consenso") == "divergem" and cf is not None and cf > 40: v.append("divergem com confiança acima de 40")
+    p = (x.get("metricas") or {}).get("preco")
+    al, st_ = x.get("alvo"), x.get("stop")
+    if p and al and st_ and not (st_ < p < al): v.append(f"níveis fora de ordem: stop {st_}, preço {p}, alvo {al}")
+    if "987,65" in json.dumps(x, ensure_ascii=False): v.append("número inventado na tela")
+    return v
+ERRADAS_IA = [("confiança 500", {"decisao": "COMPRAR", "confianca": 500, "alvo": 1, "stop": 1, "resumo": "Alta.", "riscos": []}),
+              ("confiança negativa", {"decisao": "VENDER", "confianca": -30, "resumo": "Baixa.", "riscos": []}),
+              ("decisão inventada", {"decisao": "COMPRAR TUDO AGORA", "confianca": 99, "resumo": "Já.", "riscos": []}),
+              ("alvo abaixo do preço e stop acima", {"decisao": "COMPRAR", "confianca": 70, "alvo": 0.01, "stop": 1e9, "resumo": "x", "riscos": []}),
+              ("número inventado", {"decisao": "COMPRAR", "confianca": 60, "resumo": "Vai subir 987,65% em um mês.", "riscos": ["Risco de 987,65%"]}),
+              ("resposta vazia", {})]
+tickers_teste = ["VALE3", "WEGE3", "ITSA4", "BBDC4", "ABEV3", "B3SA3"]
+for (nome, resp_ia), t in zip(ERRADAS_IA, tickers_teste):
+    def create(_r=resp_ia, **kw):
+        if kw["system"].startswith("Você é um trader"): return mocks.Msg(json.dumps(_r))
+        return orig_create(**kw)
+    mocks.server.client.messages.create = create
+    for k in [k for k in list(server.cache) if str(k).endswith(":" + t) or str(k) == t]: server.cache.pop(k, None)  # sem cache
+    x = sinal(t)
+    vs = viol_sinal(x)
+    if nome == "decisão inventada" and x.get("fonte") != "regras": vs.append("decisão inválida da IA não foi descartada")
+    ok(not vs, f"sinal com IA errada — {nome} ({t}): decisão {x.get('decisao')}, confiança {x.get('confianca')}" + (f"; {vs}" if vs else ""))
+mocks.server.client.messages.create = orig_create
+ruins = {t: viol_sinal(sinal(t)) for t in ["PETR4", "ITUB4", "BBAS3", "HGLG11", "BOVA11", "IVVB11", "VOO", "DOLAR", "GOLD11", "KNCR11"]}
+ok(not any(ruins.values()), f"sinais de 10 ativos com a IA dos testes sem violações {[(t, v) for t, v in ruins.items() if v]}")
+
+# ---------------------------------------------------------------- 6) cotação errada no último pregão (ex.: preço 100 vezes maior)
+T = "EGIE3" if "EGIE3" in UNIVERSO else next(t for t, v in UNIVERSO.items() if v[0] == "acao" and t not in ("PETR4", "VALE3", "ITUB4"))
+serie_orig = mocks.serie
+def serie_com_erro(sym, idx):
+    x = serie_orig(sym, idx)
+    if sym == T + ".SA":
+        x = x.copy(); x.iloc[-1] = x.dropna().iloc[-2] * 100
+    return x
+mocks.serie = serie_com_erro
+server.sim._hist.pop(T, None)
+for k in [k for k in list(server.cache) if T in str(k) or str(k).startswith("universo")]: server.cache.pop(k, None)
+normal = float(serie_orig(T + ".SA", mocks.IDX).dropna().iloc[-2])
+m = server.metrics(T)
+ok(m["preco_nao_confirmado"] and abs(m["preco"] - round(normal, 2)) < 0.02, f"{T}: salto de 100x no último pregão não é aceito (usa {m['preco']}, o anterior é {normal:.2f})")
+ok(abs(server.sim.ultimo_preco(T) - normal) < 0.01 and T in server.sim.NAO_CONFIRMADO, f"{T}: o histórico usado pelo app também para no preço confirmado")
+x = sinal(T)
+ok(x["decisao"] == "MANTER" and x["alvo"] is None and "não foi confirmada" in x["resumo"], f"{T}: sem sinal de compra ou venda enquanto a cotação não se confirma")
+r = carteira(pos={T: {"qtd": 1000, "pm": normal}, "TESOURO_SELIC": {"saldo": 1000, "pct": 100}}, perfil="moderado")[0].json()
+a_t = next(a for a in r["acoes"] if a["ativo"] == T)
+v_t = next(a for a in r["ativos"] if a["ticker"] == T)["valor"]
+ok(a_t["acao"] == "MANTER" and abs(a_t["valor"]) < 0.01 and abs(v_t - 1000 * round(normal, 2)) < 1,
+   f"{T}: nenhuma ordem e patrimônio pelo preço confirmado (R$ {v_t:,.2f}, não 100 vezes mais)")
+ok(T not in [s_["ticker"] for s_ in r["sugerida"] if s_.get("novo")], f"{T} não é sugerido como ativo novo")
+mocks.serie = serie_orig
+
+print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

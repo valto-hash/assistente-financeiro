@@ -176,6 +176,36 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Testes rigorosos das sugestões (29/11/2026)
+
+É dinheiro de verdade: além dos testes de cada parte, duas baterias conferem propriedades que nunca podem falhar.
+
+`testes/test_rigor.py` (200 carteiras aleatórias e extremas por padrão; `python3 testes/test_rigor.py 1000` para mais):
+pesos somam 100% e nenhum é negativo; só ativos conhecidos; divisão por classe bate com os ativos e respeita a renda fixa
+mínima do perfil; nenhum papel novo acima de 10%; nenhuma checagem que bloqueia reprovada na carteira mostrada; ordens na
+direção do peso recomendado, nunca vendendo mais cotas do que a pessoa tem, em cotas inteiras e com valor = cotas x preço;
+reserva de emergência coberta; prazo e valor do objetivo iguais aos do texto; nenhum número inventado na tela; mesma
+entrada, mesma resposta. Inclui uma IA "maliciosa" que erra de 10 jeitos na carteira e de 6 nos sinais, e uma cotação
+errada (100 vezes maior) no último pregão.
+
+`testes/test_plano_tela.js` (Node + Playwright): roda a função do plano de compra e do rebalanceamento da própria tela
+em milhares de carteiras: total investido + sobra = valor informado, nada negativo, cotas inteiras, nada comprado sem
+cotação, nenhuma venda maior do que a posição.
+
+O que essas baterias acharam e foi corrigido:
+- a busca do nível de risco pela meta podia deixar o conservador abaixo da renda fixa mínima (60% em vez de 70%) e
+  deixar dinheiro de curto prazo com menos de 85% em renda fixa: agora respeita os dois, e dinheiro com prazo de até
+  5 anos só pode ficar mais seguro; se ainda assim reprovar na auditoria, a otimização é descartada;
+- a IA podia entender o objetivo errado (ex.: 5 anos quando a pessoa escreveu 20) e montar a carteira em cima disso:
+  agora prazo, valor e aporte têm de estar no texto; se não estiverem, valem as regras;
+- resposta da IA com pesos que não somam 100%, peso negativo, ativo inexistente ou classes erradas era corrigida em
+  silêncio: agora é descartada inteira e vale a das regras, com o motivo na auditoria;
+- confiança da IA fora de 0 a 100 (ex.: -30% ou 500%) aparecia na tela; decisão inválida virava "manter" com a
+  confiança da resposta inválida: agora a resposta inválida é descartada;
+- cotação com salto de mais de 40% no último pregão (sem dias seguintes para confirmar) era aceita: agora o app usa o
+  preço anterior, não dá sinal e não gera ordem até confirmar;
+- centavos sumiam do plano de compra (ex.: R$ 100 viravam R$ 99,70 nas linhas): agora toda diferença aparece na sobra.
+
 ## Versão para empresas (29/11/2026)
 
 Para MEI, microempresa e pequena empresa (`empresa.py`, aba Empresa; troca no topo entre Pessoal e Empresa, ou em Minha

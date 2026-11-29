@@ -307,7 +307,8 @@ def metrics(t):
     tk = yf.Ticker(YF.get(t, t + ".SA"))
     h = tk.history(period="1y")
     bruto = h["Close"].dropna()
-    c = sim.limpar(bruto[bruto > 0])  # tira cotações erradas do Yahoo antes das contas
+    conf_, suspeito = sim.ultimo_confirmado(bruto[bruto > 0])  # salto de mais de 40% no último pregão: usa o anterior
+    c = sim.limpar(conf_)  # tira cotações erradas do Yahoo antes das contas
     if len(c) < 60: raise ValueError("histórico insuficiente para " + t)
     d = c.diff()
     rsi = 100 - 100 / (1 + d.clip(lower=0).rolling(14).mean() / (-d.clip(upper=0)).rolling(14).mean())
@@ -324,7 +325,8 @@ def metrics(t):
             "queda_max_12m": round(float((c / c.cummax() - 1).min() * 100), 1),
             "dividend_yield_12m": round(div12 / p * 100, 2),
             "giro_dia": sim.giro_diario(bruto, h["Volume"]) if "Volume" in h and t not in YF else None,
-            "serie": [round(float(x), 2) for x in c.iloc[::5].tolist() + [p]]}
+            "serie": [round(float(x), 2) for x in c.iloc[::5].tolist() + [p]],
+            "preco_nao_confirmado": suspeito}
 
 
 def news(q, n=6):
@@ -390,13 +392,18 @@ def _market(t, ia=True):
     regra = regras.analise_ativo(m, classe(t))  # as regras sempre rodam: são a segunda opinião da IA
     dados = {"ativo": t, "nome": nome(t), "metricas": {k: v for k, v in m.items() if k != "serie"},
              "noticias": [x["titulo"] for x in n]}
-    a = ask_json(PROMPT, dados, SCH_ATIVO) if ia else {}
+    a = ask_json(PROMPT, dados, SCH_ATIVO) if ia and not m.get("preco_nao_confirmado") else {}
+    if a and str(a.get("decisao", "")).strip().upper() not in ("COMPRAR", "VENDER", "MANTER"):
+        a = {}  # decisão inválida: a resposta inteira da IA é descartada e vale a das regras
     fonte = "ia" if a else "regras"
     if not a: a = regra  # sem IA (ou se ela falhar): indicadores de preço
     dec = str(a.get("decisao", "")).strip().upper()
-    if dec not in ("COMPRAR", "VENDER", "MANTER"): dec = "MANTER"  # resposta inválida nunca vira ação
+    dec_invalida = dec not in ("COMPRAR", "VENDER", "MANTER")
+    if dec_invalida: dec = "MANTER"  # resposta inválida nunca vira ação
     resumo, riscos = str(a.get("resumo", ""))[:600], [str(x)[:200] for x in a.get("riscos", [])][:4]
     confianca, consenso, conf = num(a.get("confianca")), None, None
+    if dec_invalida or confianca is None or not 0 <= confianca <= 100:
+        confianca = None  # confiança fora de 0 a 100 (ou de uma resposta inválida) não é mostrada
     p, alvo, stop = m.get("preco"), num(a.get("alvo")), num(a.get("stop"))
     niveis_ok = bool(p and alvo and stop and p * 0.5 <= stop < p < alvo <= p * 2)
     if fonte == "ia":
@@ -413,6 +420,11 @@ def _market(t, ia=True):
            "metricas": m, "noticias": n, "ia": fonte == "ia", "fonte": fonte,
            "regras": {"decisao": regra["decisao"], "confianca": regra["confianca"]}, "consenso": consenso,
            "confianca_ia": confianca if consenso == "divergem" else None, "checagem": conf.resumo() if conf else None}
+    if m.get("preco_nao_confirmado"):  # sem sinal até a cotação se confirmar: nada de ordem em cima de um preço que pode estar errado
+        out.update(decisao="MANTER", confianca=None, consenso=None, alvo=None, stop=None,
+                   resumo="A cotação do último pregão variou mais de 40% e ainda não foi confirmada: o app usa o preço do pregão "
+                          "anterior e não dá sinal de compra ou venda até confirmar. Confira o preço na sua corretora.")
+        return out
     try:  # histórico de acertos: guarda os sinais de compra e venda para conferir depois de 3, 6 e 12 meses
         acertos.registrar(t, regra["decisao"], m.get("preco"), "regras", regra.get("confianca"))
         if fonte == "ia": acertos.registrar(t, dec, m.get("preco"), "ia", confianca, consenso)
@@ -645,6 +657,62 @@ SCH_OBJETIVO = obj(resumo=STR, metas=arr(obj(descricao=STR, prazo_anos=NUM, valo
                    liquidez=enum("ALTA", "MEDIA", "BAIXA"), influencia=STR, atencao=arr(STR))
 
 
+def estrutura_ia(ia, permitidos):
+    """Erros de estrutura na carteira devolvida pela IA. Qualquer um faz a resposta inteira ser descartada (vale a das
+    regras): uma resposta com pesos que não somam 100%, peso negativo ou ativo que não existe indica que a IA falhou, e
+    corrigir os números dela por conta própria esconderia o problema."""
+    p = []
+    cart = ia.get("carteira")
+    if not isinstance(cart, list) or not cart:
+        return ["sem carteira"]
+    vistos, soma = set(), 0.0
+    for x in cart:
+        a = norm(str((x or {}).get("ativo", ""))) if isinstance(x, dict) else ""
+        w = num((x or {}).get("peso")) if isinstance(x, dict) else None
+        if a not in permitidos: p.append(f"ativo desconhecido ({a or '?'})")
+        if w is None or not 0 < w <= 100: p.append(f"peso inválido em {a or '?'} ({w})")
+        if a in vistos: p.append(f"{a} repetido")
+        vistos.add(a); soma += w or 0
+    if abs(soma - 100) > 1: p.append(f"pesos somam {regras.br(soma, 1)}%")
+    alvo = ia.get("alvo")
+    if not isinstance(alvo, dict) or set(alvo) - set(CORE) or any((num(v) or 0) < 0 for v in alvo.values()) \
+            or abs(sum(num(v) or 0 for v in alvo.values()) - 100) > 1:
+        p.append("divisão por classe inválida")
+    return p[:5]
+
+
+def conferir_objetivo(obj_ia, texto):
+    """Os números que a IA tirou do objetivo (prazo, valor da meta, aporte) têm de estar no texto da pessoa. Quando as
+    regras acham o número no texto, vale o das regras. Devolve (análise corrigida, lista de divergências)."""
+    r = regras.objetivo(texto)
+    no_texto = [abs(v) for v in checagem.numeros(texto, crus=True)]
+    tem = lambda v: any(abs(v - n) <= max(0.01 * n, 0.5) for n in no_texto)
+    rm = (r.get("metas") or [{}])[0]
+    div = []
+    metas = obj_ia.get("metas") or []
+    for i, m in enumerate(metas):
+        for campo, ref, nome in (("prazo_anos", rm.get("prazo_anos") or 0, "o prazo"), ("valor_alvo", rm.get("valor_alvo") or 0, "o valor da meta")):
+            v = m.get(campo) or 0
+            if not v:
+                continue
+            if i == 0 and ref and abs(v - ref) > max(0.02 * ref, 0.5):
+                div.append(f"a IA entendeu {nome} como {regras.br(v, 0) if campo == 'prazo_anos' else regras.brl(v, 0)}, "
+                           f"mas o texto diz {regras.br(ref, 0) if campo == 'prazo_anos' else regras.brl(ref, 0)}")
+                m[campo] = ref
+            elif not ref and not tem(v):
+                div.append(f"a IA citou {nome} {regras.br(v, 0)}, que não está no texto")
+                m[campo] = 0
+    ap, ref = obj_ia.get("aporte_mensal") or 0, r.get("aporte_mensal") or 0
+    if ap and ((ref and abs(ap - ref) > max(0.02 * ref, 0.5)) or (not ref and not tem(ap))):
+        div.append(f"a IA entendeu um aporte de {regras.brl(ap, 0)} por mês, que não bate com o texto")
+        obj_ia["aporte_mensal"] = ref
+    if not metas and (rm.get("prazo_anos") or rm.get("valor_alvo")):
+        obj_ia["metas"] = r["metas"]
+    if div:  # o que a IA escreveu a partir dos números errados não vale; a análise passa a ser a das regras
+        obj_ia.update(resumo=r["resumo"], liquidez=r["liquidez"], metas=r["metas"], aporte_mensal=r["aporte_mensal"])
+    return obj_ia, div
+
+
 def ler_objetivo(x):
     """Valida a análise do objetivo devolvida pela IA."""
     if not isinstance(x, dict): return None
@@ -744,7 +812,7 @@ CONTRA_PADRAO = {
 PIOR_CRISE = {p: -float(d["limite"]) for p, d in teste_perfil.DEFINICOES.items()}
 
 
-def otimizar_risco(pesos, alvo, perfil_ef, meta, anos, inicial, mensal, pan, pos, risco_anterior=None):
+def otimizar_risco(pesos, alvo, perfil_ef, meta, anos, inicial, mensal, pan, pos, risco_anterior=None, liquidez=None):
     """Testa a carteira com mais e menos risco (renda fixa x resto) em 2.000 cenários e nas crises reais e escolhe,
     entre as que caem menos do que o perfil aceita na pior crise:
     - com meta alcançável: a que mais vezes chega à meta (empate de até 2 p.p.: a menos arriscada);
@@ -755,6 +823,9 @@ def otimizar_risco(pesos, alvo, perfil_ef, meta, anos, inicial, mensal, pan, pos
     if tr <= 0 or tf <= 0 or (inicial <= 0 and mensal <= 0):
         return None
     teto = min(100 - PERFIS[perfil_ef]["renda_fixa"] + 10, 95)  # no máximo 10 p.p. mais arriscada que o perfil
+    teto = min(teto, 100 - teste_perfil.DEFINICOES[perfil_ef]["rf_min"])  # nunca abaixo da renda fixa mínima do perfil
+    if liquidez in ("ALTA", "MEDIA"):  # dinheiro com data em até 5 anos: a busca só pode deixar a carteira mais segura
+        teto = min(teto, tr)
     cands = {}
     for d in (-30, -20, -10, 0, 10):
         nr = min(max(tr + d, 0), teto if d > 0 else 100)
@@ -1030,6 +1101,9 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
             return math.copysign(n * pu, dif), n
         acao_r, motivo_r = regras.acao_mantido({**i, "pl_pct": an.get("pl_pct")}, peso_alvo, total, i["sinal"], aporte)
         x = ia.get(t, {})
+        if m.get("preco_nao_confirmado"):  # cotação de hoje não confirmada: nenhuma ordem com quantidade
+            acao_r, motivo_r, x = "MANTER", ("A cotação de hoje variou mais de 40% e não foi confirmada: antes de comprar ou vender, "
+                                            "confira o preço na corretora. O app volta a sugerir quando o preço se confirmar."), {}
         acao = str(x.get("acao", "")).upper()
         coerente = (acao in VENDAS and dif < 0) or (acao == "AUMENTAR" and dif > 0) or acao == "MANTER"
         if not (acao in ("AUMENTAR", "MANTER") + VENDAS and coerente):  # IA ausente ou incoerente com os pesos: usa as regras
@@ -1261,7 +1335,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             if c != "renda_fixa" and not m: continue
             # ativo novo sem 3 anos de histórico ou que negocia pouco não entra na lista (os que a pessoa já tem, sim)
             if c in ("acao", "fii") and a not in held and a not in ETF_ACAO and not regras.elegivel(m, c): continue
-            if a not in held and m.get("dados_parados"): continue  # preço parado na fonte (ex.: ETFs de renda fixa no Yahoo)
+            if a not in held and (m.get("dados_parados") or m.get("preco_nao_confirmado")): continue  # preço parado ou não confirmado
             if (ad := regras.alerta_dividendos(m, c, taxas.get("cdi"))): extra["alerta"] = ad
             lista.append({"ativo": a, "nome": nm, "classe": c, "descricao": desc, **extra})
         permitidos = sorted({x["ativo"] for x in lista} | set(held))
@@ -1349,6 +1423,10 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         sinais = {i["ticker"]: i["sinal"] for i in itens}
         fonte = "estrategia" if plano_est else "ia" if ia.get("carteira") else "regras"
         otimizacao, ia_reprovada = None, None
+        if fonte == "ia" and (erros_ia := estrutura_ia(ia, set(permitidos))):
+            ia_reprovada = {"motivos": ["A resposta da IA veio com erro: " + "; ".join(erros_ia) + "."]}
+            print("resposta da IA descartada:", erros_ia, flush=True)
+            fonte = "regras"
         if fonte == "estrategia":  # divisão fixa da estratégia escolhida: sem IA e sem ajuste pelo mercado
             obj_an = regras.objetivo(objetivo) if objetivo else None
             alvo, pesos, motivos = dict(plano_est["classes"]), dict(plano_est["ativos"]), dict(plano_est["motivos"])
@@ -1365,8 +1443,13 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             textos = {norm(str(x.get("ativo", ""))): x for x in ia.get("carteira", []) if isinstance(x, dict)}
             obj_da_ia = bool(obj_an)
             if objetivo and not obj_an: obj_an = regras.objetivo(objetivo)  # a IA não analisou o objetivo: usa as regras
+            div_obj = []
+            if objetivo and obj_da_ia:
+                obj_an, div_obj = conferir_objetivo(obj_an, objetivo)
             # auditoria antes de mostrar: se a carteira da IA não passar numa checagem que bloqueia, vale a das regras
             bloq = [c for c in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos)) if c["bloqueia"]]
+            if div_obj:  # a carteira da IA foi montada sobre um prazo ou valor que a pessoa não escreveu
+                bloq.append({"titulo": "A IA entendeu o seu objetivo errado", "detalhe": "; ".join(div_obj) + "."})
             if bloq:
                 ia_reprovada = {"motivos": [f"{c['titulo']}: {c['detalhe']}" for c in bloq]}
                 print("auditoria reprovou a carteira da IA:", ia_reprovada["motivos"], flush=True)
@@ -1391,7 +1474,11 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             if mem_cons and mem_cons["dias"] <= 30 and not any(m.startswith(("perfil", "o objetivo", "a estratégia")) for m in mem_cons["mudancas"]):
                 risco_ant = 100 - mem_cons["anterior"].get("renda_fixa", 0)
             otimizacao = otimizar_risco(pesos, alvo, perfil_ef, meta_p.get("valor_alvo") or 0, meta_p.get("prazo_anos") or 0,
-                                        total, aporte_p, pan, r.pos, risco_ant)
+                                        total, aporte_p, pan, r.pos, risco_ant, (obj_an or {}).get("liquidez"))
+            if otimizacao and any(c["bloqueia"] for c in checagens_duras(otimizacao["pesos"], otimizacao["alvo"], perfil_ef, obj_an, held, univ,
+                                                                         _specs(otimizacao["pesos"], r.pos))):
+                print("otimização descartada: a carteira otimizada não passou na auditoria", flush=True)
+                otimizacao = None  # rede de segurança: a carteira mostrada nunca pode reprovar numa checagem que bloqueia
             if otimizacao:
                 pesos, alvo = otimizacao.pop("pesos"), otimizacao.pop("alvo")
                 alvo_motivo += " " + otimizacao["texto"]
