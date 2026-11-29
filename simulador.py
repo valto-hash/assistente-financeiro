@@ -232,7 +232,7 @@ def _rodar(d, decidir, inicial, mensal):
         for a in hold:
             hold[a] *= 1 + float(d["ret"].at[prox, a]) if a in d["ret"] else 1
         depois = sum(hold.values())
-        rets.append(depois / (antes + aporte) - 1)
+        rets.append(depois / (antes + aporte) - 1 if antes + aporte > 0 else 0.0)  # começa do zero: sem retorno no 1º mês
         vals.append(depois); aportes.append(aporte); datas.append(prox)
     return {"datas": datas, "valores": vals, "aportes": aportes, "rets": rets, "custos": custos, "ir": ir, "operacoes": ops,
             "final": hold}

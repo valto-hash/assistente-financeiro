@@ -27,6 +27,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `estrategias.py` | Estratégias que a pessoa pode escolher (recomendada, modelo só com ETFs, planos consagrados) e a regra de melhor decisão |
 | `corretora.py` | Corretora simulada: o app dia a dia com ordens, custos, proventos e IR (estilo testador do MetaTrader) |
 | `perfil.py` | Teste de perfil e a definição de cada tipo de investidor (`DEFINICOES`) |
+| `empresa.py` | Versão para empresas: caixa, receber/pagar, previsão, DRE, ponto de equilíbrio, MEI e Simples Nacional |
 | `copiloto.py` | Previsão do saldo dia a dia, conferência com o banco e respostas às perguntas (números conferidos) |
 | `checagem.py` | Confere se cada número citado pela IA existe nos dados que ela recebeu |
 | `investimentos.py` | Rentabilidade (Dietz modificado), proventos, agenda de proventos e leitura das planilhas da B3 |
@@ -89,4 +90,5 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 - Branch de trabalho, commit com mensagem em português explicando o porquê, pull request para a `main`.
 - Juntar na `main` publica no ar (Render). Antes disso, confira os testes e, para mudanças visíveis, a interface.
 - Não colocar segredos (chaves, `CODIGO_MESTRE`, `DATABASE_URL`, `WHATSAPP_*`) em arquivos do repositório.
-- Regras de imposto em `ir.py` (isenção de R$ 20 mil, alíquotas, DARF): mudou a lei, mude o código e `testes/test_novidades.py`.
+- Regras de imposto em `ir.py` (isenção de R$ 20 mil, alíquotas, DARF) e em `empresa.py` (limite do MEI, tabelas do Simples):
+  mudou a lei, mude o código e os testes (`testes/test_novidades.py`, `testes/test_empresa.py`).

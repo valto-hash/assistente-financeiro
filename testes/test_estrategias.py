@@ -143,4 +143,8 @@ ok(t2["exemplo"] and t2["anos"] < 40 and "até" in t2["texto"], "sem valores inf
 t3 = c.post("/api/teste_pessoal", headers=H, json={"perfil": "moderado", "estrategia": "all_weather", "inicial": 20000, "mensal": 1500,
                                                      "anos": 5, "meta": 150000}).json()
 ok(next(x for x in t3["estrategias"] if x["sua"])["id"] == "all_weather", "quem escolheu outra estratégia vê o teste dela")
+tz = server.teste_pessoal("moderado", "app", 0, 500, 30, 0)
+ok(tz["inicial"] == 0 and tz["estrategias"], "teste pessoal começando do zero (só aporte por mês) não quebra")
+tm = server.teste_pessoal("moderado", "app", 0, 500, 30, 1000000)
+ok(tm["meta"] is None and "não mede a chance" in tm["texto"], "prazo maior que o histórico: não diz que a meta foi alcançada em 0%")
 print("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S)")

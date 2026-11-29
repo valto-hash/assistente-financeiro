@@ -244,8 +244,9 @@ def resumo(uid, ym=None, hoje=None):
                               f"Os gastos passaram as receitas em {contas_brl(-sobra)}. Veja as maiores categorias abaixo.")})
     maiores = sorted((x for x in itens if x["valor"] < 0), key=lambda x: x["valor"])[:5]
     meses = sorted(por_mes)
+    passados = [m for m in meses if m <= ym]  # parcelas futuras do cartão não viram "meses anteriores"
     historico = [{"mes": m, "receitas": round(sum(x["valor"] for x in por_mes[m] if x["valor"] > 0), 2),
-                  "gastos": round(sum(_por_categoria(por_mes[m]).values()), 2)} for m in meses[-6:]]
+                  "gastos": round(sum(_por_categoria(por_mes[m]).values()), 2)} for m in passados[-6:]]
     return {"mes": ym, "receitas": rec, "gastos": desp, "saldo": round(rec - desp - sum(fora.values()), 2), "categorias": linhas,
             "investido": round(fora.get("Investimentos", 0), 2), "faturas": round(fora.get("Fatura do cartão", 0), 2),
             "itens": sorted(itens, key=lambda x: (x["data"], x.get("criado", 0)), reverse=True),

@@ -41,9 +41,11 @@ def saldo_base(uid):
     return (d["dados"] if d else None) or None
 
 
-def _movimento_desde(itens, desde, ate):
-    """Lançamentos que mexem na conta (não as compras no cartão: essas saem quando a fatura é paga)."""
-    return round(sum(x["valor"] for x in itens if desde < x["data"] <= ate and not x.get("cartao")), 2)
+def _movimento_desde(itens, desde, ate, ts=None):
+    """Lançamentos que mexem na conta (não as compras no cartão: essas saem quando a fatura é paga). No dia do saldo
+    informado, contam só os lançados depois dele."""
+    dep = lambda x: desde < x["data"] or (x["data"] == desde and ts is not None and x.get("criado", 0) > ts)
+    return round(sum(x["valor"] for x in itens if x["data"] <= ate and dep(x) and not x.get("cartao")), 2)
 
 
 def saldo_atual(uid, hoje=None):
@@ -52,7 +54,7 @@ def saldo_atual(uid, hoje=None):
     if not b:
         return None
     itens = gmod.ler(uid)["itens"]
-    return round(b["valor"] + _movimento_desde(itens, b["data"], hoje.isoformat()), 2)
+    return round(b["valor"] + _movimento_desde(itens, b["data"], hoje.isoformat(), b.get("conferido")), 2)
 
 
 def gasto_diario(itens, hoje):

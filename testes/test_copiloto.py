@@ -56,6 +56,9 @@ ok(any(x["tipo"] == "faltando" and "a mais" in x["texto"] for x in cf["pistas"])
 ok(copiloto.saldo_atual(uid, hoje) == 2700, "passa a contar do saldo real")
 ok(c.post("/api/saldo", headers=H, json={"valor": 1e12}).status_code == 400, "saldo absurdo recusado")
 
+copiloto.conferir(uid, 500)
+gastos.adicionar(uid, [{"data": date.today().isoformat(), "descricao": "Padaria", "valor": -20}])
+ok(copiloto.saldo_atual(uid) == 480, "gasto lançado depois de conferir, no mesmo dia, sai do saldo")
 print("== planejar o imposto do mês")
 movs = [{"data": "2026-03-01", "ticker": "PETR4", "tipo": "compra", "qtd": 1000, "preco": 30.0},
         {"data": "2026-03-01", "ticker": "VALE3", "tipo": "compra", "qtd": 100, "preco": 80.0},

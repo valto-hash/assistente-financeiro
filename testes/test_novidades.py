@@ -78,6 +78,8 @@ ok(r["entendido"]["parcelas"] == 10 and r["entendido"]["cartao"] == car["id"] an
 r = c.post("/api/gastos/rapido", headers=H, json={"texto": "comprei TV 2400 em 10x no cartão nubank"}).json()
 ok(len(r["criados"]) == 10 and all(i["valor"] == -240 for i in r["criados"]) and r["criados"][9]["parcela"] == "10/10", "10 parcelas de R$ 240")
 fat = c.get("/api/cartoes", headers=H).json()["cartoes"][0]
+rs = gastos.resumo(uid, "2026-11", date(2026, 11, 28))
+ok(all(h["mes"] <= "2026-11" for h in rs["historico"]), f"parcelas futuras não aparecem como meses passados: {[h['mes'] for h in rs['historico']]}")
 ok(fat["limite_usado"] >= 2400 - 240 and len(fat["faturas"]) >= 9, f"faturas abertas: {len(fat['faturas'])}, limite usado {fat['limite_usado']}")
 r = c.post("/api/gastos", headers=H, json=[{"data": "2026-11-20", "descricao": "Sapato", "valor": -300, "cartao": car["id"], "parcelas": 3}])
 ok(r.status_code == 200 and len(r.json()["criados"]) == 3, "compra parcelada pelo formulário")

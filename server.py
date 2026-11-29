@@ -18,6 +18,7 @@ import armazem
 import avisos
 import checagem
 import copiloto
+import empresa as emp
 import corretora
 import estrategias
 import contas as cmod
@@ -2191,6 +2192,141 @@ def perguntar(req: Request, r: PerguntaReq, authorization: str = Header("")):
     return {**out, "sugestoes": out.get("sugestoes") or copiloto.SUGESTOES}
 
 
+# ---------------------------------------------------------------- versão para empresas (MEI, ME, EPP)
+
+def _emp_escrita(uid):
+    if not planos.premium(uid):
+        raise HTTPException(402, "A versão para empresas é do Premium. Assine para controlar o caixa da sua empresa.")
+
+
+@app.get("/api/empresa")
+def empresa_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if not emp.tem_empresa(uid):
+        return {"ativa": False, "regimes": {"mei": "MEI", "simples": "Simples Nacional (ME ou EPP)", "outro": "Lucro Presumido ou Real"},
+                "anexos": {k: v["nome"] for k, v in emp.ANEXOS.items()}, "premium": planos.premium(uid)}
+    return {"ativa": True, **emp.painel(uid), "premium": planos.premium(uid)}
+
+
+class EmpPerfilReq(BaseModel):
+    nome: str = ""
+    cnpj: str = ""
+    regime: str = "mei"
+    anexo: str = "III"
+    abertura: str = ""
+    rbt12_informado: float = 0
+    folha_12m_informada: float = 0
+    das_mei: float = 0
+    socios: int = 1
+
+
+@app.put("/api/empresa/perfil")
+def empresa_perfil(req: Request, r: EmpPerfilReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    try:
+        return emp.salvar_perfil(uid, r.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class EmpLancReq(BaseModel):
+    tipo: str
+    descricao: str
+    valor: float
+    vencimento: str
+    pago_em: str | None = None
+    categoria: str | None = None
+    contraparte: str = ""
+    repetir: int = 1
+
+
+@app.post("/api/empresa/lancamentos")
+def empresa_lancar(req: Request, r: EmpLancReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    if not emp.tem_empresa(uid): raise HTTPException(400, "Cadastre a empresa primeiro.")
+    try:
+        return {"criados": emp.adicionar(uid, r.model_dump(exclude={"repetir"}), r.repetir)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class EmpEdReq(BaseModel):
+    descricao: str | None = None
+    valor: float | None = None
+    vencimento: str | None = None
+    pago_em: str | None = None
+    categoria: str | None = None
+    contraparte: str | None = None
+    marcar_pago: bool | None = None  # True: pago/recebido hoje; False: volta a ficar em aberto
+
+
+@app.put("/api/empresa/lancamentos/{mid}")
+def empresa_editar(mid: str, req: Request, r: EmpEdReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    mud = r.model_dump(exclude={"marcar_pago"}, exclude_none=True)
+    if r.marcar_pago is not None:
+        mud["pago_em"] = date.today().isoformat() if r.marcar_pago else None
+    try:
+        return emp.editar(uid, mid, mud)
+    except KeyError:
+        raise HTTPException(404, "Lançamento não encontrado.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/empresa/lancamentos/{mid}")
+def empresa_apagar_lanc(mid: str, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: emp.apagar(uid, mid)
+    except KeyError: raise HTTPException(404, "Lançamento não encontrado.")
+    return {"ok": True}
+
+
+@app.post("/api/empresa/saldo")
+def empresa_saldo(req: Request, r: SaldoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    try: emp.definir_saldo(uid, r.valor)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/empresa/rapido")
+def empresa_rapido(req: Request, r: RapidoReq, authorization: str = Header("")):
+    """Frase livre: "vendi 350 no pix para a Maria", "paguei 1200 de aluguel", "recebo 2000 do cliente X dia 15/12"."""
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    if not emp.tem_empresa(uid): raise HTTPException(400, "Cadastre a empresa primeiro.")
+    try:
+        x = gmod.interpretar(r.texto, date.today())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    t = cmod.sem_acento(r.texto).lower()
+    entrada = bool(re.search(r"\b(vendi|venda|recebi|recebo|receber|entrou|caiu|faturei|cliente pagou)\b", t))
+    futuro = bool(re.search(r"\b(vou|vai|recebo|receber|pagar|vence|vencimento|a pagar|a receber)\b", t)) or x["data"] > date.today().isoformat()
+    desc = re.sub(r"(?i)\b(vendi|venda de|paguei|pagar|pago|recebi|recebo|receber|vou|vai|faturei)\b", " ", x["descricao"])
+    desc = " ".join(desc.split()) or ("Venda" if entrada else "Pagamento")
+    desc = desc[:1].upper() + desc[1:]
+    m = {"tipo": "entrada" if entrada else "saida", "descricao": desc, "valor": abs(x["valor"]), "vencimento": x["data"],
+         "pago_em": None if futuro else x["data"]}
+    if not r.confirmar:
+        return {"entendido": {**m, "categoria": emp.categoria_auto(m["descricao"], m["tipo"])}, "criados": []}
+    try:
+        criados = emp.adicionar(uid, m)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"entendido": criados[0], "criados": criados}
+
+
+@app.delete("/api/empresa")
+def empresa_apagar(req: Request, authorization: str = Header("")):
+    emp.apagar_tudo(auth(req, authorization))
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- operações, imposto de renda e declaração
 
 class OperacaoReq(BaseModel):
@@ -2352,6 +2488,11 @@ def exportar(tipo: str, req: Request, authorization: str = Header("")):
         x = imposto(uid)
         txt = _csv([[m["mes"], m["vendas_acoes"], m["lucro_isento"], m["imposto"], m["darf"], m["vencimento"], m["codigo"]]
                     for m in x["meses"]], ["mes", "vendas_acoes_rs", "lucro_isento_rs", "imposto_rs", "darf_rs", "vencimento", "codigo_darf"])
+    elif tipo == "empresa":
+        its = sorted(emp.ler(uid)["itens"], key=lambda i: i["vencimento"])
+        txt = _csv([[i["vencimento"], i.get("pago_em") or "", "entrada" if i["tipo"] == "entrada" else "saída", i["descricao"], i["categoria"],
+                     i.get("contraparte", ""), i["valor"]] for i in its],
+                   ["vencimento", "pago_ou_recebido_em", "tipo", "descricao", "categoria", "cliente_ou_fornecedor", "valor_rs"])
     elif tipo == "gastos":
         txt = _csv([[g["data"], g["descricao"], g["valor"], g.get("categoria", ""), g.get("parcela", "")]
                     for g in gmod.ler(uid)["itens"]], ["data", "descricao", "valor_rs", "categoria", "parcela"])
@@ -2516,6 +2657,9 @@ def teste_pessoal(perfil, est, inicial, mensal, anos, meta):
     if sua not in cands:
         sua = estrategias.PADRAO
     n_mes = anos_ef * 12
+    meta_pedida = meta
+    if round(anos) > anos_ef:  # prazo maior que o histórico: a chance de chegar à meta não pode ser medida aqui
+        meta = 0
     res = []
     for i, e in cands.items():
         w = e["ativos"]
@@ -2569,6 +2713,9 @@ def teste_pessoal(perfil, est, inicial, mensal, anos, meta):
         texto = texto.replace("com os seus números", "com valores de exemplo (você ainda não informou quanto tem e quanto aplica)")
     if round(anos) > anos_ef:
         texto += f" Seu prazo é de {round(anos)} anos; o histórico disponível permite testar até {anos_ef}."
+        if meta_pedida > 0:
+            texto += (f" Por isso este teste não mede a chance de chegar à sua meta de {br(meta_pedida)}: a Simulação do futuro "
+                      "faz essa conta com o prazo todo.")
     return {"anos": anos_ef, "periodos": len(res[0]["finais"]), "inicial": inicial, "mensal": mensal, "meta": meta or None,
             "aplicado": aplicado, "exemplo": padrao, "estrategias": out, "sua": sua, "texto": texto,
             "melhor": ({"id": melhor["id"], "nome": melhor["nome"],

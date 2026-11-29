@@ -176,6 +176,34 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Versão para empresas (29/11/2026)
+
+Para MEI, microempresa e pequena empresa (`empresa.py`, aba Empresa; troca no topo entre Pessoal e Empresa, ou em Minha
+conta). Fica na mesma conta, com os dados separados das finanças pessoais. É do Premium.
+
+- **Caixa da empresa**: saldo informado + o que foi pago e recebido; quantos dias a empresa aguenta sem vender.
+- **Contas a receber e a pagar**, com os atrasados em destaque, "Recebi"/"Paguei" num toque e despesas que se repetem
+  todo mês (aluguel, contador).
+- **Previsão do caixa** dia a dia por 60 dias; contas atrasadas a pagar entram no dia seguinte e recebimentos atrasados
+  ficam de fora (viram aviso), para a previsão não contar com dinheiro incerto.
+- **Resultado do mês** (DRE pelo caixa): vendas, impostos, custos variáveis, despesas fixas, lucro e margem; retiradas
+  dos sócios, aportes, empréstimos e equipamentos não entram no lucro. **Ponto de equilíbrio** pela média dos meses.
+- **Impostos**: MEI (limite de R$ 81 mil por ano, proporcional no ano de abertura; avisos de 80%, de passar até 20% e de
+  passar mais de 20%) e Simples Nacional (alíquota efetiva pela tabela da LC 155/2016, anexos I a V, fator R do anexo V,
+  DAS estimado do mês). Os valores da lei ficam no começo de `empresa.py`.
+- Lançamento por frase ("vendi 350 no pix para a Maria", "pagar 1200 de aluguel dia 10/12") e planilha para o contador.
+- Não emite nota fiscal nem substitui o contador; a tela diz isso.
+
+## Teste do app inteiro (29/11/2026)
+
+Varredura automática de todas as abas (celular e computador, claro e escuro) e conferência das telas. Corrigido:
+- teste com a sua descrição quebrava (divisão por zero) para quem começa do zero, só com aporte por mês;
+- com prazo maior que o histórico, a tela dizia "meta alcançada em 0% dos períodos"; agora diz que o teste não mede a meta;
+- parcelas futuras do cartão apareciam como "últimos meses" nos gastos e distorciam a média;
+- saldo informado hoje ignorava o que foi lançado depois, no mesmo dia;
+- "Tudo pago este mês" aparecia quando não havia conta no mês;
+- tabelas largas no celular: sombra na borda indica que dá para rolar e células mais compactas em telas pequenas.
+
 ## O que nenhum outro app junta (29/11/2026)
 
 Pesquisa de 29/11/2026 nos apps mais usados (Mobills, Organizze, Kinvo, Investidor10) e nas reclamações do Reclame Aqui:

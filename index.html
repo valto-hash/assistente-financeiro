@@ -188,6 +188,10 @@ details[open]>summary::before{transform:rotate(45deg)}
 .tbl tr:last-child td{border-bottom:0}
 .tbl .nm{display:flex;align-items:center;gap:8px}
 .scroll-x{overflow-x:auto;-webkit-overflow-scrolling:touch}
+/* sombra na borda quando há mais colunas para o lado (some quando chega ao fim) */
+.scroll-x,.tbl-wrap{background:linear-gradient(to right,var(--sf),var(--sf)) left/24px 100% no-repeat local,linear-gradient(to left,var(--sf),var(--sf)) right/24px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.18),transparent) left/10px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.18),transparent) right/10px 100% no-repeat scroll}
+@media (max-width:420px){.scroll-x .tbl th,.scroll-x .tbl td,.tbl-wrap .tbl th,.tbl-wrap .tbl td{padding-left:5px;padding-right:5px;font-size:13px}}
 
 /* barras segmentadas */
 .seg-row{margin:12px 0}
@@ -235,10 +239,17 @@ details.estr-fora{margin-top:12px}
 code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 8px;border-radius:6px;background:var(--line2);word-break:break-all;user-select:all}
 .rf-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;margin-top:8px}.rf-form .btns{grid-column:1/-1;margin:0}
 .tbl-wrap{overflow-x:auto;margin:6px 0}
+.modo-sw{display:flex;gap:4px;padding:0 16px 10px}.modo-sw button{flex:0 0 auto;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:999px;padding:5px 14px;font:inherit;font-size:13px;cursor:pointer}
+.modo-sw button[aria-pressed=true]{background:#fff;color:#0f172a;border-color:#fff}
+.emp-abas{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}.emp-abas button{flex:0 0 auto;border:1px solid var(--line);background:var(--sf);color:var(--ink2);border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
+.emp-abas button[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.emp-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line2)}.emp-item .ds{flex:1;min-width:0}.emp-item .ds b{display:block;overflow:hidden;text-overflow:ellipsis}
+.emp-item .vl{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}.emp-item .acoes{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:520px){.emp-item{flex-wrap:wrap}.emp-item .acoes{width:100%;justify-content:flex-start}}
 .prev-graf{width:100%;height:120px;display:block;margin:8px 0 2px}.prev-ev{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line2);font-size:14px}
 .prev-ev .mut{white-space:nowrap}.saldo-form{display:flex;gap:8px;flex-wrap:wrap}.saldo-form .inp{flex:1 1 180px}
 .perg-form{display:flex;gap:8px;flex-wrap:wrap}.perg-form .inp{flex:1 1 240px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-.chip{border:1px solid var(--line2);background:transparent;color:inherit;border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
+.chip{white-space:normal;text-align:left;max-width:100%;border:1px solid var(--line2);background:transparent;color:inherit;border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
 .chip:hover{border-color:var(--acc)}.resp{margin-top:10px;padding:12px;border-radius:10px;background:var(--line2)}.rf-form .inp i{white-space:nowrap;font-size:12px}.tbl td.dir{text-align:right}
 .renda-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line2)}
 .renda-nm{min-width:0}.renda-nm small{display:block;color:var(--mut);font-size:12px}
@@ -518,6 +529,7 @@ body.travado{overflow:hidden}
       <button class="icon-h avatar" id="btnConta" type="button" aria-label="Minha conta, backup e sair"></button>
     </div>
   </div>
+  <div class="wrap modo-sw hide" id="modoSw" role="group" aria-label="Finanças pessoais ou da empresa"><button type="button" data-modo="pessoal">Pessoal</button><button type="button" data-modo="empresa">Empresa</button></div>
   <div class="wrap hero" id="hero"><div class="lbl">Patrimônio investido</div><div class="big"><span class="sk-h"></span></div><div class="sub">&nbsp;</div></div>
   <nav class="tabs" role="tablist" aria-label="Seções">
     <button role="tab" data-t="resumo" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.4 6.4"/></svg>Resumo</button>
@@ -536,6 +548,7 @@ body.travado{overflow:hidden}
   <section id="t-sim" role="tabpanel" hidden></section>
   <section id="t-mercado" role="tabpanel" hidden></section>
   <section id="t-contas" role="tabpanel" hidden></section>
+  <section id="t-empresa" role="tabpanel" hidden></section>
   <section id="t-ativos" role="tabpanel" hidden>
     <div class="card">
       <h2>Meus ativos</h2>
@@ -1516,6 +1529,10 @@ function go(t) {
   $$('main>section').forEach(s => s.hidden = s.id !== 't-' + t);
   if (t === 'sim') { if (!st.sim && !st.simBusy) runSim(); else drawChart(); }
   if (t === 'ativos') loadNovAtivos();
+  const ehEmp = t === 'empresa';
+  $('nav.tabs').style.display = ehEmp ? 'none' : ''; $('#hero').style.display = ehEmp ? 'none' : '';
+  if (ehEmp) loadEmp(); else st.ultimaPessoal = t;
+  renderModoSw();
   window.scrollTo({top: 0});
 }
 $$('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.t));
@@ -2617,7 +2634,7 @@ async function loadPan() {
   if (st.port && $('#sCen')) renderSim();
 }
 /* ---------- contas de acesso ---------- */
-const ABAS = ['resumo', 'investir', 'sim', 'mercado', 'ativos', 'contas'];
+const ABAS = ['resumo', 'investir', 'sim', 'mercado', 'ativos', 'contas', 'empresa'];
 const LOGO = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>';
 // última conta usada neste aparelho ("eu" é o nome que a versão anterior do app usava): permite recuperar a conta
 // com o mesmo id se o servidor perder os dados
@@ -2784,6 +2801,7 @@ document.addEventListener('click', async e => {
   if (acao === 'teste') return abrirTestePerfil(false);
   if (acao === 'exportar') return exportarTudo();
   if (acao === '2fa') return doisFatores();
+  if (acao === 'empresa') return go('empresa');
   if (acao === 'planilhas') return ask({title: 'Baixar planilhas', desc: 'Arquivos CSV, que abrem no Excel e no Google Planilhas.', ok: 'Fechar', cancelar: false,
     extraHtml: `<div class="menu-conta">${[['carteira', 'Carteira'], ['operacoes', 'Compras e vendas'], ['ir', 'Imposto de renda mês a mês'], ['gastos', 'Gastos e receitas']]
       .map(([k, l]) => `<button class="btn" type="button" data-exp="${k}">${l}</button>`).join('')}</div>`});
@@ -2813,6 +2831,7 @@ $('#btnConta').onclick = () => ask({title: eu?.nome || 'Minha conta', desc: eu?.
     <button class="btn" type="button" data-conta="teste">Refazer o teste de perfil</button>
     <button class="btn" type="button" data-conta="backup">Backup da carteira</button>
     <button class="btn" type="button" data-conta="senha">${eu?.tem_senha === false ? 'Criar uma senha' : 'Trocar senha'}</button>
+    <button class="btn" type="button" data-conta="empresa">${eu?.empresa ? 'Minha empresa' : 'Versão para empresas (MEI, ME)'}</button>
     <button class="btn" type="button" data-conta="2fa">Verificação em duas etapas: ${eu?.dois_fatores ? 'ligada' : 'desligada'}</button>
     <button class="btn" type="button" data-conta="planilhas">Baixar planilhas (Excel)</button>
     ${eu?.admin ? '<button class="btn" type="button" data-conta="exportar">Exportar todos os dados (admin)</button>' : ''}
@@ -2922,10 +2941,10 @@ function contasDoMes(ano, mes) {
 function renderResumoContas() {
   const el = $('#resumoContas');
   if (!el || !st.contas?.itens?.length) { if (el) el.innerHTML = ''; return; }
-  const h = hojeD(), l = contasDoMes(h.getFullYear(), h.getMonth()).filter(c => !c.pago);
+  const h = hojeD(), todas = contasDoMes(h.getFullYear(), h.getMonth()), l = todas.filter(c => !c.pago);
   const falta = l.reduce((s, c) => s + c.valorMes, 0), prox = l.find(c => c.venc >= h), atras = l.filter(c => c.venc < h).length;
   el.innerHTML = `<div class="card"><div class="view-h"><h2>Contas deste mês</h2><button class="btn sm" type="button" onclick="go('contas')">Ver contas</button></div>
-    <p class="lead sm">${l.length ? `Falta pagar <b>${M(falta)}</b> em ${l.length} ${l.length === 1 ? 'conta' : 'contas'}.${prox ? ` Próxima: <b>${esc(prox.nome)}</b> em ${dataBR(prox.venc)}.` : ''}` : 'Tudo pago este mês. ✓'}</p>
+    <p class="lead sm">${l.length ? `Falta pagar <b>${M(falta)}</b> em ${l.length} ${l.length === 1 ? 'conta' : 'contas'}.${prox ? ` Próxima: <b>${esc(prox.nome)}</b> em ${dataBR(prox.venc)}.` : ''}` : todas.length ? 'Tudo pago este mês. ✓' : 'Nenhuma conta com vencimento este mês.'}</p>
     ${st.fin?.reserva_alvo ? `<p class="sm ink2" style="margin:6px 0 0">Reserva de emergência: <b>${M0(reservaLocal())}</b> de ${M0(st.fin.reserva_alvo)} (${st.fin.reserva_meses} meses de contas)${st.fin.sobra != null ? ` · sobra por mês: <b class="${st.fin.sobra < 0 ? 'dn' : ''}">${M0(st.fin.sobra)}</b>` : ''}.</p>` : ''}
     ${atras ? `<div class="note warn">${ICON.warn}<div>${atras} ${atras === 1 ? 'conta venceu' : 'contas venceram'} e ainda não ${atras === 1 ? 'foi marcada' : 'foram marcadas'} como paga${atras === 1 ? '' : 's'}.</div></div>` : ''}</div>`;
 }
@@ -3273,6 +3292,177 @@ function irPlanHtml() {
     <ul class="mut xs" style="padding-left:18px">${x.notas.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
 }
 
+
+/* ---------- versão para empresas ---------- */
+st.emp = {d: null, err: null, aba: 'geral'};
+const REGIME = {mei: 'MEI', simples: 'Simples Nacional', outro: 'Lucro Presumido ou Real'};
+function renderModoSw() {
+  const el = $('#modoSw'); if (!el) return;
+  const mostra = !!(eu?.empresa || st.tab === 'empresa');
+  el.classList.toggle('hide', !mostra);
+  $$('button', el).forEach(b => b.setAttribute('aria-pressed', String((b.dataset.modo === 'empresa') === (st.tab === 'empresa'))));
+}
+$$('#modoSw button').forEach(b => b.onclick = () => go(b.dataset.modo === 'empresa' ? 'empresa' : (st.ultimaPessoal || 'resumo')));
+async function loadEmp() {
+  if (!st.emp.d) renderEmp();
+  try { st.emp.d = await api('/api/empresa'); st.emp.err = null; } catch (e) { st.emp.err = e.message; }
+  renderEmp();
+}
+function renderEmp() { const el = $('#t-empresa'); if (el) { el.innerHTML = empHtml(); ligarEmp(); } }
+const empData = d => diaBR(d).slice(0, 5);
+function empPerfilCampos(p = {}, regimes, anexos) {
+  return [{name: 'nome', label: 'Nome da empresa', value: p.nome || '', ph: 'Ex.: Doces da Ana'},
+    {name: 'regime', label: 'Como a empresa paga imposto', type: 'select', value: p.regime || 'mei', options: Object.entries(regimes)},
+    {name: 'anexo', label: 'Anexo do Simples (se for Simples)', type: 'select', value: p.anexo || 'III', options: Object.entries(anexos).map(([k, v]) => [k, `${k}: ${v}`]),
+     hint: 'Está no seu cadastro no Simples ou com o contador. Comércio é o I; indústria, o II; a maioria dos serviços, o III ou o V.'},
+    {name: 'das', label: 'Valor do DAS por mês (MEI)', prefix: 'R$', mode: 'decimal', value: p.das_mei ? N(p.das_mei, 2) : '', hint: 'Aparece no Portal do Empreendedor.'},
+    {name: 'rbt', label: 'Faturamento dos últimos 12 meses (Simples, opcional)', prefix: 'R$', mode: 'decimal', value: p.rbt12_informado ? N(p.rbt12_informado, 2) : '',
+     hint: 'Usado na alíquota até o app ter 12 meses das suas vendas.'},
+    {name: 'ab', label: 'Data de abertura (opcional)', type: 'date', value: p.abertura || ''},
+    {name: 'cnpj', label: 'CNPJ (opcional)', mode: 'numeric', value: p.cnpj || ''}];
+}
+async function editarEmpresa() {
+  const d = st.emp.d, regimes = d.regimes || REGIME, anexos = d.anexos;
+  const v = await ask({title: d.ativa ? 'Dados da empresa' : 'Cadastrar a empresa', ok: 'Salvar', fields: empPerfilCampos(d.perfil, regimes, anexos),
+    validate: v => !v.nome.trim() ? 'Informe o nome da empresa.' : v.cnpj && v.cnpj.replace(/\D/g, '').length !== 14 ? 'O CNPJ tem 14 números.' : ''});
+  if (!v) return;
+  try {
+    await api('/api/empresa/perfil', {nome: v.nome, regime: v.regime, anexo: v.anexo, das_mei: num(v.das) || 0, rbt12_informado: num(v.rbt) || 0, abertura: v.ab, cnpj: v.cnpj}, 'PUT');
+    if (!eu.empresa) { eu.empresa = true; rawSet('eu', JSON.stringify(eu)); }
+    toast('Empresa salva'); loadEmp(); renderModoSw();
+  } catch (e) { toast(e.message); }
+}
+function empHtml() {
+  const e = st.emp, d = e.d;
+  const voltar = `<div class="btns" style="margin:0 0 10px"><button class="btn sm ghost" type="button" data-modo-pessoal>← Finanças pessoais</button></div>`;
+  if (!d) return voltar + `<div class="card">${e.err ? `<p class="err-box">${esc(e.err)}</p>` : busy('Abrindo o caixa da empresa…') + sk(4)}</div>`;
+  if (!d.ativa) return voltar + `<div class="card"><h2>Versão para empresas</h2>
+    <p class="lead">Para MEI, microempresa e pequena empresa: o caixa da empresa separado do seu, em linguagem simples.</p>
+    <ul class="ink2 sm" style="padding-left:18px">
+      <li><b>Previsão do caixa</b> dia a dia, com o que está a receber e a pagar, e o aviso antes de faltar dinheiro.</li>
+      <li><b>Contas a receber e a pagar</b>, com os atrasados em destaque e o "recebi" / "paguei" num toque.</li>
+      <li><b>Resultado do mês</b> (quanto vendeu, gastou e lucrou), margem e <b>ponto de equilíbrio</b>: quanto precisa vender para pagar as despesas fixas.</li>
+      <li><b>Impostos</b>: quanto do limite do MEI já usou (e o que acontece se passar) ou a alíquota do Simples e o DAS estimado do mês.</li>
+      <li><b>Retiradas dos sócios</b> separadas do lucro, para não misturar o dinheiro da empresa com o seu.</li>
+      <li>Lançamento por frase ("vendi 350 no pix para a Maria") e planilha para o contador.</li></ul>
+    ${d.premium ? '' : `<div class="note">${ICON.info}<div>A versão para empresas é do Premium.</div></div>`}
+    <div class="btns"><button class="btn primary" type="button" id="empCriar">${d.premium ? 'Cadastrar minha empresa' : 'Ver planos'}</button></div>
+    <p class="mut xs">Ferramenta de controle: não emite nota fiscal nem substitui o contador.</p></div>`;
+  const p = d.perfil, abas = [['geral', 'Visão geral'], ['contas', 'Receber e pagar'], ['impostos', 'Impostos'], ['lanc', 'Lançamentos']];
+  const topo = `${voltar}<div class="card"><div class="view-h"><h2>${esc(p.nome)}</h2><button class="btn sm" type="button" id="empEd">Editar</button></div>
+    <p class="mut sm" style="margin:2px 0 0">${esc(REGIME[p.regime])}${p.regime === 'simples' ? ` · anexo ${esc(p.anexo)}` : ''}${p.cnpj ? ` · CNPJ ${esc(p.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'))}` : ''}</p></div>
+    <div class="emp-abas" role="tablist">${abas.map(([k, l]) => `<button type="button" role="tab" data-emp-aba="${k}" aria-selected="${e.aba === k}">${l}</button>`).join('')}</div>`;
+  return topo + ({geral: empGeral, contas: empContas, impostos: empImpostos, lanc: empLanc}[e.aba] || empGeral)(d);
+}
+function empRapidoHtml() {
+  return `<form id="empRap" class="rap" novalidate><div class="inp"><input id="empRapTxt" maxlength="300" autocomplete="off" placeholder="vendi 350 no pix para a Maria" aria-label="Entrada ou saída em uma frase"></div><button class="btn primary" type="submit">Lançar</button></form>
+    <p class="mut xs" style="margin:6px 0 0">Ex.: “paguei 1200 de aluguel”, “recebo 2000 do cliente dia 15/12” (fica a receber).</p>`;
+}
+function empGeral(d) {
+  const m = d.mes, pv = d.previsao, cx = pv.saldo_atual;
+  const hist = d.historico, mx = Math.max(...hist.flatMap(h => [h.receita, Math.abs(h.lucro)]), 1);
+  const linha = (l, v, cls = '') => `<tr><td>${l}</td><td class="dir ${cls}">${v ? M(v) : M(0)}</td></tr>`;
+  return `<div class="card"><h2>Lançar</h2>${empRapidoHtml()}
+      <div class="btns"><button class="btn" type="button" data-emp-novo="entrada">+ Entrada</button><button class="btn" type="button" data-emp-novo="saida">+ Saída</button><button class="btn" type="button" data-exp="empresa">Planilha para o contador</button></div></div>
+    ${d.observacoes.map(o => `<div class="note ${o.tipo === 'bad' ? 'warn' : o.tipo}">${o.tipo === 'info' ? ICON.info : ICON.warn}<div>${esc(o.texto)}</div></div>`).join('')}
+    <div class="card"><h2>Caixa</h2>
+      ${cx == null ? `<p class="lead sm">Quanto a empresa tem hoje na conta? Com isso o app prevê o caixa dia a dia.</p>
+        <form id="empSaldo" class="saldo-form" novalidate><div class="inp"><i>R$</i><input name="v" inputmode="decimal" placeholder="Saldo da conta da empresa"></div><button class="btn primary" type="submit">Começar</button></form>`
+      : `<div class="tiles"><div class="tile main"><div class="l">Na conta hoje</div><div class="v tn ${cx < 0 ? 'dn' : ''}">${M(cx)}</div><div class="d">${pv.dias_de_caixa != null ? `aguenta ${N(pv.dias_de_caixa)} dias sem vender` : 'pelo que foi lançado'}</div></div>
+          <div class="tile"><div class="l">A receber</div><div class="v tn">${M(d.total_receber)}</div><div class="d">${d.atrasados_receber ? `<span class="dn">${M(d.atrasados_receber)} atrasados</span>` : 'nada atrasado'}</div></div>
+          <div class="tile"><div class="l">A pagar</div><div class="v tn">${M(d.total_pagar)}</div><div class="d">${d.atrasados_pagar ? `<span class="dn">${M(d.atrasados_pagar)} atrasados</span>` : 'nada atrasado'}</div></div>
+          <div class="tile"><div class="l">Menor caixa previsto</div><div class="v tn ${pv.menor?.saldo < 0 ? 'dn' : ''}">${M(pv.menor?.saldo)}</div><div class="d">em ${pv.menor ? empData(pv.menor.data) : '—'}</div></div></div>
+        ${prevGraf(pv.serie, cx)}<p class="mut xs" style="margin:0">Próximos ${pv.serie.length} dias com o que está a receber e a pagar. A linha tracejada é o zero.</p>
+        <form id="empSaldo" class="saldo-form" novalidate style="margin-top:10px"><div class="inp"><i>R$</i><input name="v" inputmode="decimal" placeholder="Conferir: saldo no banco agora"></div><button class="btn" type="submit">Atualizar saldo</button></form>`}</div>
+    <div class="card"><h2>Resultado de ${esc(MESES[+m.mes.slice(5) - 1])}</h2>
+      <div class="tbl-wrap"><table class="tbl"><tbody>${linha('Vendas e serviços', m.receita)}${linha('Impostos', -m.impostos)}${linha('Mercadorias, fretes e taxas', -m.custos_variaveis)}
+        ${linha('Despesas fixas (folha, aluguel, contas…)', -m.despesas_fixas)}${m.outras_despesas ? linha('Outras despesas', -m.outras_despesas) : ''}
+        <tr><td><b>Lucro do mês</b>${m.margem != null ? `<div class="mut xs">margem de ${N(m.margem, 1)}%</div>` : ''}</td><td class="dir ${m.lucro < 0 ? 'dn' : 'up'}"><b>${M(m.lucro)}</b></td></tr>
+        ${m.retiradas ? linha('Retiradas e pró-labore dos sócios', -m.retiradas) : ''}</tbody></table></div>
+      <p class="mut xs">Pelo que entrou e saiu de fato no mês. Retiradas dos sócios, aportes, empréstimos e compra de equipamentos não entram no lucro.${d.ponto_equilibrio ? ` Ponto de equilíbrio: ${M(d.ponto_equilibrio)} de vendas por mês.` : ''}</p>
+      ${hist.some(h => h.receita || h.lucro) ? `<h3>Últimos meses</h3><div class="barras" role="img" aria-label="Vendas e lucro por mês">${hist.map(h => `<div class="b" title="${esc(mesNome(h.mes))}: vendas ${M(h.receita)}, lucro ${M(h.lucro)}"><div class="par"><i style="height:${(h.receita / mx * 100).toFixed(1)}%;background:var(--acc)"></i><i style="height:${(Math.max(h.lucro, 0) / mx * 100).toFixed(1)}%;background:var(--up)"></i></div><small>${MESES[+h.mes.slice(5) - 1].slice(0, 3)}</small></div>`).join('')}</div>
+        <div class="legenda"><span><i style="background:var(--acc)"></i>Vendas</span><span><i style="background:var(--up)"></i>Lucro</span></div>` : ''}</div>`;
+}
+function empItem(i, acao) {
+  const h = isoLocal(hojeD()), atras = !i.pago_em && i.vencimento < h;
+  return `<div class="emp-item"><div class="ds"><b>${esc(i.descricao)}</b><span class="mut xs">${esc(i.categoria)}${i.contraparte ? ' · ' + esc(i.contraparte) : ''}${i.parcela ? ' · ' + esc(i.parcela) : ''} · ${i.pago_em ? (i.tipo === 'entrada' ? 'recebido ' : 'pago ') + diaBR(i.pago_em) : 'vence ' + diaBR(i.vencimento)}</span>
+      ${atras ? pill('bad', 'warn', 'Atrasado') : ''}</div><div class="vl ${i.tipo === 'entrada' ? 'up' : ''}">${i.tipo === 'entrada' ? '+' : '−'}${M(i.valor)}</div>
+    <div class="acoes">${acao ? `<button class="btn sm primary" type="button" data-emp-pago="${i.id}" data-v="1">${i.tipo === 'entrada' ? 'Recebi' : 'Paguei'}</button>` : i.pago_em ? `<button class="btn sm ghost" type="button" data-emp-pago="${i.id}" data-v="0">Desfazer</button>` : ''}
+      <button class="btn sm ghost" type="button" data-emp-del="${i.id}" aria-label="Apagar ${esc(i.descricao)}">Apagar</button></div></div>`;
+}
+function empContas(d) {
+  const lim = (() => { const x = hojeD(); x.setDate(x.getDate() + 60); return isoLocal(x); })();
+  const bloco = (t, xs, tot) => { const perto = xs.filter(i => i.vencimento <= lim), longe = xs.filter(i => i.vencimento > lim);
+    return `<div class="card"><div class="view-h"><h2>${t}</h2><b class="tn">${M(tot)}</b></div>${perto.length ? perto.map(i => empItem(i, true)).join('') : `<p class="mut sm">${xs.length ? 'Nada nos próximos 60 dias.' : 'Nada em aberto.'}</p>`}
+      ${longe.length ? `<details><summary>Mais adiante (${longe.length}, ${M(longe.reduce((s, i) => s + i.valor, 0))})</summary>${longe.map(i => empItem(i, true)).join('')}</details>` : ''}</div>`; };
+  return `<div class="btns" style="margin:0 0 10px"><button class="btn" type="button" data-emp-novo="entrada" data-aberto="1">+ A receber</button><button class="btn" type="button" data-emp-novo="saida" data-aberto="1">+ A pagar</button></div>
+    ${bloco('A receber', d.receber, d.total_receber)}${bloco('A pagar', d.pagar, d.total_pagar)}`;
+}
+function empImpostos(d) {
+  const x = d.impostos, notas = (x.avisos || []).map(a => `<div class="note ${a.tipo === 'bad' ? 'warn' : a.tipo === 'info' ? '' : a.tipo}">${a.tipo === 'info' ? ICON.info : ICON.warn}<div>${esc(a.texto)}</div></div>`).join('');
+  let corpo = '';
+  if (x.regime === 'mei') corpo = `<div class="tiles"><div class="tile main"><div class="l">Faturado no ano</div><div class="v tn">${M(x.faturamento_ano)}</div><div class="d">${N(x.usado_pct, 1)}% do limite de ${M(x.limite)}</div></div>
+      <div class="tile"><div class="l">Ainda cabe no MEI</div><div class="v tn">${M(x.falta)}</div><div class="d">até 31 de dezembro</div></div>
+      <div class="tile"><div class="l">No ritmo atual</div><div class="v tn ${x.projecao_ano > x.limite ? 'dn' : ''}">${M(x.projecao_ano)}</div><div class="d">no ano</div></div></div>
+    <div class="gbar" role="img" aria-label="${N(x.usado_pct, 0)}% do limite usado"><i class="${x.usado_pct >= 100 ? 'bad' : x.usado_pct >= 80 ? 'warn' : ''}" style="width:${Math.min(x.usado_pct, 100).toFixed(1)}%"></i></div>
+    <p class="mut xs">Limite do MEI: ${M(x.limite)} por ano (proporcional aos meses no ano de abertura). Passou até 20%: sai do MEI no ano seguinte e paga um DAS complementar; mais de 20%: sai desde janeiro.${x.das_mensal ? ` DAS mensal informado: ${M(x.das_mensal)}, vence dia 20.` : ''}</p>`;
+  else if (x.regime === 'simples') corpo = `<div class="tiles"><div class="tile main"><div class="l">DAS estimado de ${esc(MESES[hojeD().getMonth()])}</div><div class="v tn">${M(x.das_estimado_mes)}</div><div class="d">vence ${diaBR(x.das_vencimento)}</div></div>
+      <div class="tile"><div class="l">Alíquota efetiva</div><div class="v tn">${x.aliquota_efetiva != null ? N(x.aliquota_efetiva, 2) + '%' : '—'}</div><div class="d">anexo ${esc(x.anexo)}, faixa ${x.faixa ?? '—'}</div></div>
+      <div class="tile"><div class="l">Receita de 12 meses</div><div class="v tn">${M(x.rbt12)}</div><div class="d">${x.rbt12_fonte === 'informado' ? 'informada por você' : 'pelos lançamentos'}</div></div></div>
+    <p class="mut xs">Alíquota efetiva = (receita de 12 meses × alíquota da faixa − parcela a deduzir) ÷ receita de 12 meses, pela tabela da Lei Complementar 155/2016. Vendas do mês até agora: ${M(x.receita_mes)}. Confira o valor no PGDAS-D antes de pagar.</p>`;
+  return `<div class="card"><h2>Impostos</h2>${notas}${corpo}<p class="mut xs">Estimativa com o que está lançado no app. Não substitui o contador.</p></div>`;
+}
+function empLanc(d) {
+  return `<div class="card"><h2>Pagos e recebidos neste mês</h2>${d.itens_mes.length ? d.itens_mes.map(i => empItem(i, false)).join('') : '<p class="mut sm">Nada lançado neste mês ainda.</p>'}
+    <div class="btns"><button class="btn" type="button" data-exp="empresa">Baixar planilha (todos os lançamentos)</button><button class="btn ghost perigo" type="button" id="empApagar">Apagar os dados da empresa</button></div></div>`;
+}
+async function novoEmpLanc(tipo, aberto) {
+  const d = st.emp.d, cats = tipo === 'entrada' ? d.entradas_cat : d.saidas_cat;
+  const v = await ask({title: tipo === 'entrada' ? (aberto ? 'Novo valor a receber' : 'Nova entrada') : (aberto ? 'Nova conta a pagar' : 'Nova saída'), ok: 'Adicionar',
+    fields: [{name: 'd', label: 'Descrição', ph: tipo === 'entrada' ? 'Ex.: Venda, serviço para cliente' : 'Ex.: Fornecedor, aluguel'},
+      {name: 'v', label: 'Valor', prefix: 'R$', mode: 'decimal'},
+      {name: 'c', label: 'Categoria', type: 'select', value: '', options: [['', 'Automática (pela descrição)'], ...cats.map(c => [c, c])]},
+      {name: 'p', label: 'Situação', type: 'select', value: aberto ? 'nao' : 'sim', options: [['sim', tipo === 'entrada' ? 'Já recebi' : 'Já paguei'], ['nao', tipo === 'entrada' ? 'Vou receber' : 'Vou pagar']]},
+      {name: 'dt', label: 'Data (do pagamento ou do vencimento)', type: 'date', value: isoLocal(hojeD())},
+      {name: 'k', label: tipo === 'entrada' ? 'Cliente (opcional)' : 'Fornecedor (opcional)'},
+      {name: 'r', label: 'Repete', type: 'select', value: '1', options: [['1', 'Só uma vez'], ['3', 'Todo mês, por 3 meses'], ['6', 'Todo mês, por 6 meses'], ['12', 'Todo mês, por 12 meses']]}],
+    validate: v => !v.d.trim() ? 'Escreva uma descrição.' : !(num(v.v) > 0) ? 'Informe o valor.' : !v.dt ? 'Informe a data.' : ''});
+  if (!v) return;
+  try {
+    await api('/api/empresa/lancamentos', {tipo, descricao: v.d, valor: num(v.v), categoria: v.c || null, vencimento: v.dt, pago_em: v.p === 'sim' ? v.dt : null, contraparte: v.k, repetir: +v.r});
+    toast('Lançado'); loadEmp();
+  } catch (e) { toast(e.message); }
+}
+function ligarEmp() {
+  const el = $('#t-empresa'); if (!el) return;
+  $$('[data-modo-pessoal]', el).forEach(b => b.onclick = () => go(st.ultimaPessoal || 'resumo'));
+  $('#empCriar', el)?.addEventListener('click', () => st.emp.d.premium ? editarEmpresa() : abrirPlanos('A versão para empresas é do Premium.'));
+  $('#empEd', el)?.addEventListener('click', editarEmpresa);
+  $$('[data-emp-aba]', el).forEach(b => b.onclick = () => { st.emp.aba = b.dataset.empAba; renderEmp(); });
+  $$('[data-emp-novo]', el).forEach(b => b.onclick = () => novoEmpLanc(b.dataset.empNovo, !!b.dataset.aberto));
+  $$('[data-emp-pago]', el).forEach(b => b.onclick = async () => {
+    try { await api('/api/empresa/lancamentos/' + b.dataset.empPago, {marcar_pago: b.dataset.v === '1'}, 'PUT'); toast(b.dataset.v === '1' ? 'Baixado no caixa' : 'Voltou a ficar em aberto'); loadEmp(); } catch (e) { toast(e.message); }
+  });
+  $$('[data-emp-del]', el).forEach(b => b.onclick = async () => {
+    if (!await ask({title: 'Apagar lançamento?', ok: 'Apagar'})) return;
+    try { await api('/api/empresa/lancamentos/' + b.dataset.empDel, null, 'DELETE'); loadEmp(); } catch (e) { toast(e.message); }
+  });
+  const fs = $('#empSaldo', el);
+  if (fs) fs.onsubmit = async ev => { ev.preventDefault(); const v = num(new FormData(fs).get('v')); if (isNaN(v)) return toast('Digite o saldo.');
+    try { await api('/api/empresa/saldo', {valor: v}); toast('Saldo atualizado'); loadEmp(); } catch (e) { toast(e.message); } };
+  const fr = $('#empRap', el);
+  if (fr) fr.onsubmit = async ev => { ev.preventDefault(); const t = $('#empRapTxt').value.trim(); if (!t) return;
+    try { const r = await api('/api/empresa/rapido', {texto: t}), x = r.entendido;
+      toast(`${x.tipo === 'entrada' ? 'Entrada' : 'Saída'} de ${M(x.valor)} em ${x.categoria}${x.pago_em ? '' : ` (em aberto, vence ${empData(x.vencimento)})`}`); loadEmp();
+    } catch (e) { toast(e.message); } };
+  $('#empApagar', el)?.addEventListener('click', async () => {
+    const v = await ask({title: 'Apagar os dados da empresa?', desc: 'Apaga o cadastro, os lançamentos e o saldo da empresa. Suas finanças pessoais não mudam. Não dá para desfazer.',
+      fields: [{name: 's', label: 'Digite APAGAR para confirmar'}], ok: 'Apagar tudo', validate: v => v.s.trim().toUpperCase() === 'APAGAR' ? '' : 'Digite APAGAR.'});
+    if (!v) return;
+    try { await api('/api/empresa', null, 'DELETE'); eu.empresa = false; rawSet('eu', JSON.stringify(eu)); st.emp = {d: null, err: null, aba: 'geral'}; go('resumo'); toast('Dados da empresa apagados'); } catch (e) { toast(e.message); }
+  });
+}
+
 function renderContas() {
   const el = $('#t-contas');
   if (!el) return;
@@ -3525,6 +3715,7 @@ async function novoAlerta(t, preco) {
   carregarLocal();
   renderConta(); renderPerfilChip();
   go(ABAS.includes(raw('tab')) ? raw('tab') : 'resumo');
+  api('/api/conta/eu').then(u => { if (u && eu && u.empresa !== eu.empresa) { eu.empresa = u.empresa; rawSet('eu', JSON.stringify(eu)); renderModoSw(); } }).catch(() => {});
   renderHero(); renderResumo(); renderInvestir(); renderMercado(); renderContas();
   let w;
   try { w = await api('/api/watchlist'); }
