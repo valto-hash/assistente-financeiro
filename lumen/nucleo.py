@@ -43,13 +43,74 @@ class Permissoes:
         self.pendentes.pop(pid, None)
 
 
+class Ponte:
+    """Liga o Lumen do servidor ao computador da pessoa. O computador (ponte.py) busca os pedidos aqui e devolve
+    os resultados; nada precisa ser aberto no computador. Pedidos velhos são descartados: uma ação aprovada nunca
+    acontece horas depois."""
+
+    VALIDADE = 90  # segundos
+
+    def __init__(self):
+        self.fila: asyncio.Queue = asyncio.Queue()
+        self.pendentes: dict[str, tuple[asyncio.Future, float]] = {}
+        self.visto = 0.0
+        self.info: dict = {}
+
+    @property
+    def conectada(self) -> bool:
+        return time.time() - self.visto < 75
+
+    def ola(self, info: dict):
+        self.visto = time.time()
+        self.info = {k: str(v)[:200] for k, v in (info or {}).items()}
+
+    async def pegar(self, espera: float = 25) -> list[dict]:
+        self.visto = time.time()
+        itens = []
+        try:
+            itens.append(await asyncio.wait_for(self.fila.get(), timeout=espera))
+            while not self.fila.empty():
+                itens.append(self.fila.get_nowait())
+        except asyncio.TimeoutError:
+            pass
+        self.visto = time.time()
+        agora = time.time()
+        return [i for i in itens if i["id"] in self.pendentes and agora - i["criado"] < self.VALIDADE]
+
+    def responder(self, pid: str, resultado: str) -> bool:
+        item = self.pendentes.get(pid)
+        if not item or item[0].done():
+            return False
+        item[0].set_result(str(resultado)[:60_000])
+        return True
+
+    async def executar(self, ferramenta: str, argumentos: dict, tempo: float = 120) -> str:
+        if not self.conectada:
+            return ("O computador da pessoa não está conectado agora (o programa da ponte não está aberto nele). "
+                    "Diga isso a ela.")
+        pid = uuid.uuid4().hex[:12]
+        fut = asyncio.get_running_loop().create_future()
+        self.pendentes[pid] = (fut, time.time())
+        await self.fila.put({"id": pid, "ferramenta": ferramenta, "argumentos": argumentos, "criado": time.time()})
+        try:
+            return await asyncio.wait_for(fut, timeout=min(tempo, self.VALIDADE))
+        except asyncio.TimeoutError:
+            return "O computador não respondeu a tempo (talvez tenha desligado)."
+        finally:
+            self.pendentes.pop(pid, None)
+
+    def estado(self) -> dict:
+        return {"conectada": self.conectada, "info": self.info,
+                "visto_ha": int(time.time() - self.visto) if self.visto else None}
+
+
 class Avisos:
     """Entrega avisos (lembretes, tarefas prontas): telas abertas, notificação do sistema e canais extras (Telegram)."""
 
     def __init__(self):
         self.ouvintes: set[asyncio.Queue] = set()
         self.canais = []  # funções async (titulo, texto) registradas por outros módulos
-        self.notificar_sistema = pc.notificar
+        self.notificar_sistema = None  # função async (titulo, texto), definida pelo núcleo
 
     def ouvir(self) -> asyncio.Queue:
         q = asyncio.Queue(maxsize=100)
@@ -68,7 +129,8 @@ class Avisos:
                 pass
         if no_sistema:
             try:
-                await asyncio.to_thread(self.notificar_sistema, titulo, re.sub(r"[*_`#>|]", "", texto)[:250])
+                if self.notificar_sistema:
+                    await self.notificar_sistema(titulo, re.sub(r"[*_`#>|]", "", texto)[:250])
             except Exception:  # noqa: BLE001
                 pass
         for canal in list(self.canais):
@@ -84,9 +146,19 @@ class Nucleo:
         self.nome = nome or config.NOME
         self.permissoes = Permissoes()
         self.avisos = Avisos()
+        self.ponte = Ponte() if config.COMPUTADOR == "ponte" else None
+        self.avisos.notificar_sistema = self.notificar
         self._modelos = {"lista": [], "quando": 0.0, "erro": ""}
         self._caps: dict[str, set | None] = {}
         self._fundo: set[asyncio.Task] = set()
+
+    async def notificar(self, titulo: str, texto: str):
+        """Notificação do sistema: no próprio computador, ou no computador da pessoa pela ponte (modo servidor)."""
+        if self.ponte:
+            if self.ponte.conectada:
+                await self.ponte.executar("notificar", {"titulo": titulo, "texto": texto}, tempo=20)
+            return
+        await asyncio.to_thread(pc.notificar, titulo, texto)
 
     # ---------------- modelos ----------------
     async def modelos_instalados(self, forcar: bool = False) -> list[dict]:
@@ -176,9 +248,19 @@ class Nucleo:
     def sistema(self, ajustes: dict, com_ferramentas: bool, consulta: str = "", canal: str = "web") -> str:
         info = None
         if ajustes.get("computador"):
-            info = {"sistema": pc.sistema(), "pasta": str(Path.home())}
-        return persona.montar_sistema(self.nome, ajustes, self.memorias_relevantes(consulta), com_ferramentas,
-                                      canal=canal, info_computador=info)
+            if self.ponte:
+                i = self.ponte.info
+                info = {"sistema": (i.get("sistema") or "desconhecido") + ("" if self.ponte.conectada else " (DESCONECTADO agora)"),
+                        "pasta": i.get("pasta") or "~"}
+            else:
+                info = {"sistema": pc.sistema(), "pasta": str(Path.home())}
+        texto = persona.montar_sistema(self.nome, ajustes, self.memorias_relevantes(consulta), com_ferramentas,
+                                       canal=canal, info_computador=info)
+        if com_ferramentas:
+            import habilidades
+
+            texto += habilidades.secao_instrucoes(consulta)
+        return texto
 
     async def _resumir(self, resumo_antigo: str, msgs: list[dict], modelo: str) -> str:
         texto = "\n\n".join(f"{'Pessoa' if m['papel'] == 'user' else 'Assistente'}: {m['conteudo'][:4000]}" for m in msgs)
@@ -247,6 +329,7 @@ class Nucleo:
     async def gerar(self, cid: str, modelo_pedido: str | None = None, canal: str = "web", pode_pedir: bool = True):
         """Responde à última mensagem da conversa. Gera eventos e grava a resposta no fim (ou se for interrompido)."""
         ajustes = self.banco.ajustes()
+        self.motor.economia(ajustes.get("economia") or "")
         try:
             modelo = await self.resolver_modelo(modelo_pedido)
         except MotorErro as e:
@@ -276,7 +359,8 @@ class Nucleo:
             for m in msgs:
                 m.pop("imagens", None)
 
-        executor = fer.Executor(self.banco, ajustes, self.transporte_web, config.TEMPO_LIMITE_CODIGO, conversa_id=cid)
+        executor = fer.Executor(self.banco, ajustes, self.transporte_web, config.TEMPO_LIMITE_CODIGO, conversa_id=cid,
+                               ponte=self.ponte)
         if pode_pedir:
             async def pedir(nome, resumo, detalhes):
                 pid, fut = self.permissoes.criar({"nome": nome, "resumo": resumo, "detalhes": detalhes, "conversa_id": cid})

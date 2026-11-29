@@ -42,6 +42,9 @@ PORTA = int(os.getenv("LUMEN_PORTA", "7860"))
 EXIGIR_CHAVE = os.getenv("LUMEN_EXIGIR_CHAVE", "0") == "1"
 
 MAX_RODADAS_FERRAMENTAS = 6
+# Onde ficam as ferramentas do computador: "local" (o Lumen roda no seu computador) ou "ponte" (o Lumen roda num
+# servidor e o seu computador se conecta a ele com o programa ponte.py).
+COMPUTADOR = os.getenv("LUMEN_COMPUTADOR", "local").lower()
 TEMPO_LIMITE_CODIGO = 20  # segundos
 
 
@@ -86,24 +89,47 @@ def memoria_ram_gb() -> float:
         return 0.0
 
 
-# Modelos abertos sugeridos (Ollama), do mais leve ao mais forte. "ram" é a memória mínima recomendada.
+def memoria_gpu_gb() -> float:
+    """Memória da placa de vídeo NVIDIA (0 se não houver). Modelo que cabe nela roda muito mais rápido e frio."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("nvidia-smi"):
+        return 0.0
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5)
+        return max(float(x) for x in r.stdout.split()) / 1024 if r.returncode == 0 and r.stdout.strip() else 0.0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+# Modelos abertos sugeridos (Ollama), do mais leve ao mais forte.
+# "ram": memória recomendada para rodar no processador; "gb": tamanho do modelo (precisa caber na placa de vídeo).
 MODELOS_SUGERIDOS = [
-    {"nome": "qwen3:4b", "ram": 6, "ferramentas": True, "descricao": "Leve e rápido. Bom para computadores comuns."},
-    {"nome": "qwen3:8b", "ram": 10, "ferramentas": True, "descricao": "Equilíbrio entre qualidade e velocidade. Usa bem as ferramentas."},
-    {"nome": "qwen3:14b", "ram": 18, "ferramentas": True, "descricao": "Mais inteligente; ótimo para código e raciocínio."},
-    {"nome": "qwen3:30b", "ram": 24, "ferramentas": True, "descricao": "Muito bom e surpreendentemente rápido (só parte dele trabalha por vez)."},
-    {"nome": "qwen3:32b", "ram": 36, "ferramentas": True, "descricao": "O mais forte desta lista. Precisa de placa de vídeo boa ou muita memória."},
-    {"nome": "gemma3:12b", "ram": 14, "ferramentas": False, "descricao": "Entende imagens (fotos, prints). Não usa ferramentas: sem busca na web."},
+    {"nome": "qwen3:4b", "ram": 6, "gb": 2.6, "ferramentas": True, "descricao": "Leve e rápido. Bom para computadores comuns e para o modo economia."},
+    {"nome": "qwen3:8b", "ram": 10, "gb": 5.2, "ferramentas": True, "descricao": "Equilíbrio entre qualidade e velocidade. Usa bem as ferramentas."},
+    {"nome": "qwen3:14b", "ram": 18, "gb": 9.3, "ferramentas": True, "descricao": "Mais inteligente; ótimo para código e raciocínio."},
+    {"nome": "gpt-oss:20b", "ram": 20, "gb": 14, "ferramentas": True, "descricao": "Modelo aberto da OpenAI. Forte em raciocínio; ideal com placa de vídeo de 16 GB."},
+    {"nome": "qwen3:30b", "ram": 24, "gb": 19, "ferramentas": True, "descricao": "Muito bom e rápido até sem placa de vídeo (só uma parte dele trabalha por vez)."},
+    {"nome": "qwen3:32b", "ram": 36, "gb": 20, "ferramentas": True, "descricao": "Um dos mais fortes. Precisa de placa de vídeo boa (24 GB) para ficar rápido."},
+    {"nome": "gpt-oss:120b", "ram": 80, "gb": 65, "ferramentas": True, "descricao": "O mais forte da lista. Só para máquinas com muita memória ou placa de 80 GB."},
+    {"nome": "gemma3:12b", "ram": 14, "gb": 8.1, "ferramentas": False, "descricao": "Entende imagens (fotos, prints). Não usa ferramentas: sem busca na web."},
 ]
 
 # Ordem de preferência quando o modelo é "auto": o primeiro instalado que combinar.
-PREFERENCIA = ["qwen3:32b", "qwen3:30b", "qwen3:14b", "qwen3:8b", "qwen3", "qwen2.5", "llama3.1", "mistral", "gemma3"]
+PREFERENCIA = ["gpt-oss:120b", "qwen3:32b", "qwen3:30b", "gpt-oss:20b", "qwen3:14b", "qwen3:8b", "qwen3", "gpt-oss",
+               "qwen2.5", "llama3.1", "mistral", "gemma3"]
 
 
-def modelo_recomendado() -> dict:
-    ram = memoria_ram_gb()
-    melhor = MODELOS_SUGERIDOS[0]
-    for m in MODELOS_SUGERIDOS:
-        if m["ferramentas"] and ram >= m["ram"]:
+def modelo_recomendado(economia: bool = False) -> dict:
+    """Com placa de vídeo: o maior que cabe nela. Sem: pela memória, sem passar de um tamanho confortável."""
+    ram, gpu = memoria_ram_gb(), memoria_gpu_gb()
+    opcoes = [m for m in MODELOS_SUGERIDOS if m["ferramentas"]]
+    melhor = opcoes[0]
+    for m in opcoes:
+        if gpu >= m["gb"] + 1.5 or (not gpu and ram >= m["ram"] and m["nome"] in ("qwen3:4b", "qwen3:8b", "qwen3:30b")):
             melhor = m
+    if economia and not gpu:
+        return opcoes[0]
     return melhor

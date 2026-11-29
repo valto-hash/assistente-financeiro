@@ -29,6 +29,10 @@ honesta quando não sabe e trabalha a sério no que você pede.
 - **Fala e ouve**: ditado por voz, leitura das respostas em voz alta e **modo conversa** (botão de ondas no topo):
   você fala, ele responde falando e volta a ouvir, sem usar as mãos.
 - **Conecta com seus outros projetos** por uma API no formato da OpenAI, protegida pela **sua** chave.
+- **Habilidades**: guias de como fazer bem cada tipo de tarefa (programar, pesquisar, finanças, escrever, estudar,
+  planejar, analisar dados, cuidar do computador, saúde, decisões). Ele lê o guia certo sozinho; você cria os seus.
+- **Aprende com você**: 👎 com um comentário vira uma regra na hora; 👍 vira exemplo para treinar o modelo (grátis).
+- **Modo economia** para não esquentar o computador, e **modo servidor** para rodar num computador velho de casa.
 
 ## Sendo honesto sobre os limites
 
@@ -67,6 +71,54 @@ computador. Pronto.
 
 Qualquer modelo do catálogo do Ollama (https://ollama.com/search) pode ser baixado em Ajustes → Modelos → "Outro
 modelo". Modelos novos saem o tempo todo: quando sair um melhor, é só baixar e escolher no topo da tela.
+
+## Sem gastar nada e sem "fritar" o computador
+
+Rodar IA esquenta o computador e deixa ele lento enquanto responde. Ele não estraga por isso: os computadores reduzem
+a velocidade sozinhos quando esquentam. Mas dá para evitar o incômodo. Três caminhos gratuitos:
+
+1. **Modo economia** (Ajustes → Geral → Uso do computador): usa metade ou um quarto do processador e tira o modelo da
+   memória logo depois de responder. Junte com um modelo menor (`qwen3:4b`). Respostas um pouco mais lentas, computador
+   frio e livre.
+2. **Um computador velho em casa como servidor** (o melhor): o Lumen e o modelo rodam nele, ligado o tempo todo; o seu
+   computador principal fica leve. Pelo celular, você usa de qualquer lugar pelo Telegram, e os lembretes funcionam
+   mesmo com o computador principal desligado. Veja "Modo servidor" abaixo.
+3. **Oracle Cloud "Always Free"** (por sua conta e risco): a Oracle oferece máquinas grátis com processador ARM, sem
+   placa de vídeo. Mas há relatos em 2026 de que o limite grátis caiu pela metade (não confirmado pela Oracle), o
+   cadastro pede cartão de crédito para verificação, e a Oracle pode recuperar máquinas grátis que passam dias com
+   uso baixo de processador, o que é o caso de um servidor de IA parado. Sem placa de vídeo, fica lento.
+
+Servidores com placa de vídeo custam dinheiro (em 2026, algo como US$ 0,30 a 0,90 por hora, ou uns € 230 por mês num
+servidor dedicado), por isso não entram aqui.
+
+## Modo servidor (um computador velho em casa)
+
+No computador que vai ficar ligado (Linux Ubuntu ou Debian; com 16 GB de memória já roda bem o `qwen3:8b`; com placa
+de vídeo NVIDIA, muito mais rápido):
+
+```
+cd lumen/servidor
+sh instalar.sh
+```
+
+Ele instala o Docker se precisar, usa a placa de vídeo se houver, cria a sua chave, baixa o modelo e mostra o endereço.
+Testado aqui com Docker e o Ollama de verdade: a conversa, as ferramentas e a ponte funcionaram.
+
+**A ponte** deixa o Lumen do servidor cuidar do seu computador principal (achar arquivos, abrir programas,
+notificações), sem pesar nele. No computador principal, dentro da pasta `lumen`:
+
+```
+python ponte.py --servidor http://IP-DO-SERVIDOR:7860 --chave SUA_CHAVE
+```
+
+No Windows, edite as duas linhas de `iniciar-ponte.bat` e dê dois cliques. A ponte só usa o Python, sem instalar
+nada, e não abre nenhuma porta no seu computador: é ela que busca os pedidos. As pastas permitidas
+(`--pastas ~/Documentos,~/Downloads`) e o modo `--somente-leitura` são decididos no seu computador, não no servidor.
+As ações que mudam algo continuam pedindo sua aprovação (na tela ou no Telegram), e pedidos com mais de 90 segundos
+são ignorados.
+
+Se o computador velho for Windows: em vez do Docker, rode `iniciar.bat` nele com um `.env` contendo
+`LUMEN_HOST=0.0.0.0`, `LUMEN_COMPUTADOR=ponte` e `LUMEN_EXIGIR_CHAVE=1`.
 
 ### Sem Ollama
 
@@ -168,6 +220,23 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
   suas memórias pessoais. Pela API ele também nunca controla o computador nem cria lembretes.
 - Documentação interativa: http://127.0.0.1:7860/v1/docs
 
+## Habilidades
+
+Em Ajustes → Habilidades estão os guias que vêm com o Lumen: programação, pesquisa, finanças (Brasil), escrita,
+estudos, planejamento, dados, computador, saúde e decisões. Quando a sua mensagem fala do assunto, o guia entra nas
+instruções antes de ele responder; ele também pode consultar qualquer guia sozinho. Crie os seus (ex.: "relatório do
+trabalho") ou personalize um do Lumen: a sua versão passa a valer. Ficam em `~/.lumen/habilidades/`.
+
+## Treinar com você
+
+- 👎 numa resposta, com um comentário ("respostas mais curtas"), vira uma regra que ele segue na hora (aparece em
+  Memória).
+- 👍 marca a resposta como exemplo. Com uns 50 a 100 exemplos, dá para ajustar o próprio modelo ao seu jeito, de graça,
+  no Google Colab: veja `treino/LEIAME.md`. Isso ajusta estilo e formato, não torna o modelo muito mais inteligente.
+- Não dá para "copiar" o Claude para dentro do Lumen: o conhecimento dele está em pesos que não são públicos, e os
+  termos de uso da Anthropic não permitem usar as respostas do Claude para treinar outro modelo. O que eu pude fazer foi
+  escrever as instruções, a personalidade e as habilidades, que guiam o modelo aberto.
+
 ## Mudar nome e personalidade
 
 - Nome: `LUMEN_NOME=Outro Nome` no `.env`.
@@ -205,6 +274,10 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
 | `computador.py` | Arquivos, programas, comandos, informações do sistema e notificações, com pastas protegidas |
 | `lembretes.py` | Datas em português, repetições e o agendador |
 | `telegram.py` | O bot do Telegram: pareamento, conversa, fotos, PDFs, aprovações por botão e avisos |
+| `habilidades.py`, `habilidades/` | Os guias de cada tipo de tarefa e como são escolhidos |
+| `ponte.py` | Programa leve que liga o seu computador a um Lumen que roda em outra máquina |
+| `servidor/` | Instalação em um computador de casa com Docker (`instalar.sh`) |
+| `treino/` | Guia e script para treinar o modelo com as suas avaliações no Colab grátis |
 | `motor.py` | Conexão com o Ollama ou com servidores no formato da OpenAI, com texto em tempo real |
 | `ferramentas.py` | Definição e execução de todas as ferramentas, e quais pedem aprovação |
 | `persona.py` | Personalidade e instruções do sistema |

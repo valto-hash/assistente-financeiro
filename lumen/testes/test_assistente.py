@@ -1,6 +1,7 @@
 """Testes do Lumen como assistente: computador, aprovações, lembretes, Telegram, atalhos, memória e resumo.
 Sem internet e sem modelo de verdade."""
 import asyncio
+import os
 import datetime as dt
 import json
 import sys
@@ -68,7 +69,10 @@ def montar(tmp_path, **kw):
     banco = Banco(tmp_path / "t.db")
     banco.salvar_ajustes({"aprender_sozinho": False})
     nuc = Nucleo(banco, MotorOllama("http://o", httpx.MockTransport(falso)))
-    nuc.avisos.notificar_sistema = lambda t, m: True
+    async def sem_notificacao(t, m):
+        return True
+
+    nuc.avisos.notificar_sistema = sem_notificacao
     return nuc, banco, falso
 
 
@@ -376,3 +380,146 @@ def test_atalho_do_celular_e_telegram_pela_api(tmp_path):
     assert "Beber água" in l["descricao"]
     assert cli.delete(f"/api/lembretes/{l['id']}", headers=CAB).json()["ok"]
     assert "Sistema:" in cli.get("/api/computador", headers=CAB).json()["info"]
+
+
+# ---------------- ponte (Lumen em outra máquina cuidando deste computador) ----------------
+def test_ponte_leva_as_acoes_ao_computador_da_pessoa(tmp_path, monkeypatch):
+    import config
+
+    monkeypatch.setattr(config, "COMPUTADOR", "ponte")
+    nuc, banco, _ = montar(tmp_path)
+    banco.salvar_ajustes({"computador": True})
+    cid = banco.criar_conversa()["id"]
+    banco.adicionar_mensagem(cid, "user", "rode o comando no meu pc")
+
+    async def cenario():
+        assert "não está conectado" in await nuc.ponte.executar("info_sistema", {})
+        nuc.ponte.ola({"sistema": "Windows 11", "pasta": "C:\\\\Users\\\\valter"})
+        recebidos = []
+
+        async def computador_da_pessoa():
+            while not recebidos:
+                for p in await nuc.ponte.pegar(2):
+                    recebidos.append(p)
+                    nuc.ponte.responder(p["id"], "lumen-ok (feito pela ponte)")
+
+        t = asyncio.create_task(computador_da_pessoa())
+        evs = await coletar(nuc, cid, responder_permissao=True)  # a aprovação continua valendo no modo ponte
+        await t
+        return evs, recebidos
+
+    evs, recebidos = asyncio.run(cenario())
+    assert any(e["tipo"] == "permissao" for e in evs)
+    assert recebidos[0]["ferramenta"] == "executar_comando" and recebidos[0]["argumentos"] == {"comando": "echo lumen-ok"}
+    assert "feito pela ponte" in banco.mensagens(cid)[-1]["conteudo"]
+    assert "Windows 11" in nuc.sistema(banco.ajustes(), True)
+
+
+def test_ponte_descarta_pedido_velho(tmp_path, monkeypatch):
+    import config
+    import nucleo as n
+
+    monkeypatch.setattr(config, "COMPUTADOR", "ponte")
+    monkeypatch.setattr(n.Ponte, "VALIDADE", 0.05)
+    nuc, _, _ = montar(tmp_path)
+
+    async def cenario():
+        nuc.ponte.ola({})
+        r = await nuc.ponte.executar("info_sistema", {})  # ninguém pegou a tempo
+        await asyncio.sleep(0.06)
+        return r, await nuc.ponte.pegar(0.01)
+
+    r, pegos = asyncio.run(cenario())
+    assert "não respondeu a tempo" in r and pegos == []  # o computador nunca recebe o pedido vencido
+
+
+def test_programa_da_ponte_decide_as_regras_localmente(tmp_path):
+    import time as _t
+
+    import ponte as programa
+
+    (tmp_path / "a.txt").write_text("oi")
+    p = programa.Ponte("http://x", "k", [str(tmp_path)], somente_leitura=True)
+    agora = _t.time()
+    assert "a.txt" in p.executar({"ferramenta": "listar_pasta", "argumentos": {"caminho": str(tmp_path)}, "criado": agora})
+    assert "somente leitura" in p.executar({"ferramenta": "criar_pasta", "argumentos": {"caminho": str(tmp_path / "b")}, "criado": agora})
+    assert "Fora das pastas" in p.executar({"ferramenta": "ler_arquivo", "argumentos": {"caminho": "/etc/hostname"}, "criado": agora})
+    assert "antigo" in p.executar({"ferramenta": "listar_pasta", "argumentos": {}, "criado": agora - 600})
+    assert not (tmp_path / "b").exists()
+
+
+def test_rotas_da_ponte_so_no_modo_ponte(tmp_path):
+    cli = TestClient(criar_app(banco=Banco(tmp_path / "t.db"), motor=MotorOllama("http://o", httpx.MockTransport(Falso())),
+                               chave=CHAVE, iniciar_tarefas=False))
+    assert cli.post("/api/ponte/ola", headers=CAB, json={}).status_code == 409
+    assert cli.post("/api/ponte/ola", json={}).status_code == 401
+
+
+# ---------------- habilidades, avaliações, treino e economia ----------------
+def test_habilidades_entram_quando_o_assunto_aparece(tmp_path, monkeypatch):
+    import config
+    import habilidades as hab
+
+    monkeypatch.setattr(config, "PASTA_DADOS", tmp_path)
+    nomes = [h["nome"] for h in hab.carregar()]
+    assert {"programacao", "pesquisa", "financas", "computador", "saude"} <= set(nomes)
+    assert [h["nome"] for h in hab.relevantes("quanto rende o Tesouro Selic?", hab.carregar())] == ["financas"]
+    assert hab.relevantes("oi, tudo bem com você?", hab.carregar()) == []
+    s = hab.secao_instrucoes("tenho um erro no meu script python")
+    assert "Guia para esta tarefa: programacao" in s and "- pesquisa:" in s
+    # habilidade da pessoa: cria, substitui a do Lumen com o mesmo nome, apaga
+    hab.salvar("Relatório Semanal", "relatório da equipe", "relatório, semanal", "1. Comece pelos resultados.")
+    assert any(h["nome"] == "relatorio-semanal" and h["propria"] for h in hab.carregar())
+    assert "Comece pelos resultados" in hab.secao_instrucoes("faça o relatório semanal")
+    hab.salvar("financas", "minhas regras", "dinheiro", "Nunca sugira ações.")
+    assert hab.texto("financas") == "Nunca sugira ações."
+    assert hab.apagar("financas") and "FGC" in hab.texto("financas")
+
+
+def test_sistema_inclui_o_guia_certo(tmp_path, monkeypatch):
+    import config
+
+    monkeypatch.setattr(config, "PASTA_DADOS", tmp_path)
+    nuc, banco, falso = montar(tmp_path)
+    cid = banco.criar_conversa()["id"]
+    banco.adicionar_mensagem(cid, "user", "Me ajude a montar meu orçamento do mês, meu salário é 5 mil")
+    asyncio.run(coletar(nuc, cid))
+    sistema = next(p for p in falso.pedidos if p.get("tools"))["messages"][0]["content"]
+    assert "Guia para esta tarefa: financas" in sistema and "usar_habilidade" in json.dumps(falso.pedidos[0]["tools"])
+
+
+def test_avaliacoes_ensinam_e_viram_exemplos(tmp_path):
+    falso = Falso()
+    banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"aprender_sozinho": False})
+    cli = TestClient(criar_app(banco=banco, motor=MotorOllama("http://o", httpx.MockTransport(falso)), chave=CHAVE,
+                               iniciar_tarefas=False))
+    cid = cli.post("/api/conversas", headers=CAB).json()["id"]
+    cli.post(f"/api/conversas/{cid}/responder", headers=CAB, json={"texto": "Oi"}).text
+    cli.post(f"/api/conversas/{cid}/responder", headers=CAB, json={"texto": "pense nisso"}).text
+    m1, m2 = [m for m in banco.mensagens(cid) if m["papel"] == "assistant"]
+    assert cli.post(f"/api/mensagens/{m1['id']}/avaliar", headers=CAB, json={"avaliacao": 1}).json()["avaliacao"] == 1
+    cli.post(f"/api/mensagens/{m2['id']}/avaliar", headers=CAB, json={"avaliacao": -1, "nota": "Seja mais direto"})
+    assert any("Seja mais direto" in m["texto"] for m in banco.memorias())  # aprende na hora
+    assert cli.get("/api/treino", headers=CAB).json() == {"aprovadas": 1, "reprovadas": 1}
+    linhas = [json.loads(l) for l in cli.get("/api/treino/exportar", headers=CAB).text.splitlines()]
+    assert len(linhas) == 1
+    papeis = [x["role"] for x in linhas[0]["messages"]]
+    assert papeis == ["system", "user", "assistant"] and linhas[0]["messages"][-1]["content"] == "Olá! Sou o Lumen."
+    assert cli.post("/api/mensagens/naoexiste/avaliar", headers=CAB, json={"avaliacao": 1}).status_code == 404
+
+
+def test_modo_economia_poupa_o_computador(tmp_path):
+    nuc, banco, falso = montar(tmp_path)
+    banco.salvar_ajustes({"economia": "minimo"})
+    cid = banco.criar_conversa()["id"]
+    banco.adicionar_mensagem(cid, "user", "Oi")
+    asyncio.run(coletar(nuc, cid))
+    chat = next(p for p in falso.pedidos if p.get("tools"))
+    assert chat["keep_alive"] == "1m" and 1 <= chat["options"]["num_thread"] <= max(1, (os.cpu_count() or 4) // 4)
+    banco.salvar_ajustes({"economia": ""})
+    banco.adicionar_mensagem(cid, "user", "Oi de novo")
+    falso.pedidos.clear()
+    asyncio.run(coletar(nuc, cid))
+    chat = next(p for p in falso.pedidos if p.get("tools"))
+    assert "keep_alive" not in chat and "num_thread" not in chat["options"]

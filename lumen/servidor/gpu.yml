@@ -1,0 +1,7 @@
+# Usado automaticamente pelo instalar.sh quando há placa de vídeo NVIDIA.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices: [ { driver: nvidia, count: all, capabilities: [ gpu ] } ]

@@ -77,6 +77,8 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
         if p.startswith("/v1/") and p not in ("/v1/docs",) and not _chave_ok(request):
             return JSONResponse({"error": {"message": "Chave inválida. Use 'Authorization: Bearer <sua chave do Lumen>'."}},
                                 status_code=401)
+        if p.startswith("/api/ponte/") and not _chave_ok(request):  # a ponte age no computador: sempre com chave
+            return JSONResponse({"detail": "chave"}, status_code=401)
         if p.startswith("/api/") and p != "/api/saude" and not (_local(request) or _chave_ok(request)):
             return JSONResponse({"detail": "chave"}, status_code=401)
         return await call_next(request)
@@ -110,7 +112,8 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
         return {
             "nome": config.NOME, "motor": motor.nome, "motor_ok": not nucleo.erro_motor, "erro_motor": nucleo.erro_motor,
             "modelo": modelo, "modelos": instalados, "ajustes": banco.ajustes(),
-            "ram_gb": round(config.memoria_ram_gb(), 1), "recomendado": config.modelo_recomendado(),
+            "ram_gb": round(config.memoria_ram_gb(), 1), "gpu_gb": round(config.memoria_gpu_gb(), 1),
+            "recomendado": config.modelo_recomendado(bool(banco.ajustes().get("economia"))),
             "sugeridos": config.MODELOS_SUGERIDOS, "tem_documentos": bool(banco.documentos()),
             "sistema": pc.sistema(), "telegram": telegram.estado(), "lembretes": len(banco.lembretes()),
         }
@@ -162,11 +165,33 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
         base = str(request.base_url).rstrip("/")
         return {"chave": chave, "url_base": f"{base}/v1", "url_atalho": f"{base}/api/atalho"}
 
+    # ---------------- habilidades ----------------
+    @app.get("/api/habilidades")
+    async def ver_habilidades():
+        import habilidades
+
+        return habilidades.carregar()
+
+    @app.post("/api/habilidades")
+    async def salvar_habilidade(d: dict = Body(...)):
+        import habilidades
+
+        if not str(d.get("nome", "")).strip() or not str(d.get("texto", "")).strip():
+            raise HTTPException(400, "Dê um nome e escreva o guia.")
+        return habilidades.salvar(str(d["nome"]), str(d.get("descricao", "")), str(d.get("gatilhos", "")), str(d["texto"]))
+
+    @app.delete("/api/habilidades/{nome}")
+    async def apagar_habilidade(nome: str):
+        import habilidades
+
+        return {"ok": habilidades.apagar(nome)}
+
     # ---------------- modelos ----------------
     @app.get("/api/modelos")
     async def ver_modelos():
         return {"instalados": await nucleo.modelos_instalados(forcar=True), "sugeridos": config.MODELOS_SUGERIDOS,
-                "recomendado": config.modelo_recomendado(), "ram_gb": round(config.memoria_ram_gb(), 1),
+                "recomendado": config.modelo_recomendado(bool(banco.ajustes().get("economia"))),
+                "ram_gb": round(config.memoria_ram_gb(), 1), "gpu_gb": round(config.memoria_gpu_gb(), 1),
                 "erro": nucleo.erro_motor}
 
     @app.post("/api/modelos/baixar")
@@ -276,6 +301,30 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
         return StreamingResponse(gerar(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    # ---------------- avaliações e treino ----------------
+    @app.post("/api/mensagens/{mid}/avaliar")
+    async def avaliar(mid: str, d: dict = Body(...)):
+        nota = str(d.get("nota") or "").strip()
+        m = banco.avaliar(mid, int(d.get("avaliacao", 0)), nota)
+        if not m:
+            raise HTTPException(404, "Resposta não encontrada.")
+        if m["avaliacao"] == -1 and nota:  # aprende na hora: vira uma preferência nas instruções
+            banco.adicionar_memoria(f"Preferência sobre as respostas: {nota}")
+        return {"ok": True, "avaliacao": m["avaliacao"]}
+
+    @app.get("/api/treino")
+    async def ver_treino():
+        return banco.contagem_avaliacoes()
+
+    @app.get("/api/treino/exportar")
+    async def exportar_treino():
+        import persona
+
+        sistema = persona.montar_sistema(config.NOME, {}, [], False)
+        linhas = [json.dumps(e, ensure_ascii=False) for e in banco.exemplos_treino(sistema)]
+        return PlainTextResponse("\n".join(linhas) + ("\n" if linhas else ""), media_type="application/jsonl",
+                                 headers={"Content-Disposition": 'attachment; filename="lumen_treino.jsonl"'})
+
     # ---------------- aprovações e avisos ----------------
     @app.post("/api/permissoes/{pid}")
     async def aprovar(pid: str, d: dict = Body(...)):
@@ -370,7 +419,33 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
 
     @app.get("/api/computador")
     async def ver_computador():
-        return {"sistema": pc.sistema(), "pasta": str(Path.home()), "info": await asyncio.to_thread(pc.info_sistema)}
+        if nucleo.ponte:
+            ponte = nucleo.ponte.estado()
+            info = await nucleo.ponte.executar("info_sistema", {}, tempo=15) if ponte["conectada"] else \
+                "O computador não está conectado. Abra a ponte nele (veja as instruções acima)."
+            return {"modo": "ponte", "ponte": ponte, "sistema": ponte["info"].get("sistema", ""),
+                    "pasta": ponte["info"].get("pasta", ""), "info": info}
+        return {"modo": "local", "sistema": pc.sistema(), "pasta": str(Path.home()),
+                "info": await asyncio.to_thread(pc.info_sistema)}
+
+    # ---------------- ponte: o computador da pessoa conectado a um Lumen que roda em outra máquina ----------------
+    def _ponte():
+        if not nucleo.ponte:
+            raise HTTPException(409, "Este Lumen roda no próprio computador (LUMEN_COMPUTADOR=local); a ponte não é usada.")
+        return nucleo.ponte
+
+    @app.post("/api/ponte/ola")
+    async def ponte_ola(d: dict = Body(...)):
+        _ponte().ola(d)
+        return {"ok": True, "nome": config.NOME}
+
+    @app.get("/api/ponte/pedidos")
+    async def ponte_pedidos(espera: float = 25):
+        return {"pedidos": await _ponte().pegar(max(0.0, min(espera, 30.0)))}
+
+    @app.post("/api/ponte/resultado")
+    async def ponte_resultado(d: dict = Body(...)):
+        return {"ok": _ponte().responder(str(d.get("id", "")), str(d.get("resultado", "")))}
 
     # ---------------- API compatível com a OpenAI (para seus outros projetos) ----------------
     @app.get("/v1/models")

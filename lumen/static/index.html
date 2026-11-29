@@ -79,7 +79,9 @@
         <button data-aba="computador"><span data-icone="tela"></span>Computador</button>
         <button data-aba="celular"><span data-icone="celular"></span>Celular</button>
         <button data-aba="lembretes"><span data-icone="sino"></span>Lembretes</button>
+        <button data-aba="habilidades"><span data-icone="estrela"></span>Habilidades</button>
         <button data-aba="memoria"><span data-icone="cerebro"></span>Memória</button>
+        <button data-aba="treinar"><span data-icone="joinha"></span>Treinar</button>
         <button data-aba="conhecimento"><span data-icone="livro"></span>Conhecimento</button>
         <button data-aba="voz"><span data-icone="mic"></span>Voz</button>
         <button data-aba="conectar"><span data-icone="elo"></span>Conectar projetos</button>
@@ -97,6 +99,11 @@
           <div class="campo"><label for="a-temperatura">Criatividade: <span id="a-temp-valor"></span></label>
             <input type="range" id="a-temperatura" min="0" max="1.2" step="0.1" style="width:100%">
             <div class="ajuda">Mais baixo: respostas mais exatas e repetíveis. Mais alto: mais variadas e criativas.</div></div>
+          <div class="campo"><label for="a-economia">Uso do computador</label>
+            <select id="a-economia"><option value="">Normal: o mais rápido possível</option>
+              <option value="economico">Econômico: metade do processador; libera a memória 3 min depois</option>
+              <option value="minimo">Mínimo: um quarto do processador; libera a memória logo</option></select>
+            <div class="ajuda">Para o computador não esquentar nem ficar lento. As respostas demoram um pouco mais. Usar um modelo menor (como qwen3:4b) também ajuda muito.</div></div>
           <div class="chave-linha"><div class="txt"><b>Pensar antes de responder</b><small>Modelos como qwen3 raciocinam primeiro (mostrado em "Pensamento"). Fica mais lento, porém melhor.</small></div>
             <label class="interruptor"><input type="checkbox" id="a-pensar"><span></span></label></div>
         </section>
@@ -161,13 +168,14 @@
         <section data-painel="computador" class="oculto">
           <h3>Computador</h3>
           <p class="desc">O Lumen pode cuidar deste computador: achar e ler arquivos, organizar pastas, abrir programas e sites, rodar comandos e mostrar notificações. Tudo que muda algo pede sua aprovação antes.</p>
+          <div id="pc-ponte" class="aviso-caixa oculto" style="margin:0 0 12px"></div>
           <div class="chave-linha"><div class="txt"><b>Controlar este computador</b><small id="pc-sistema"></small></div>
             <label class="interruptor"><input type="checkbox" id="pc-ligar"><span></span></label></div>
           <div class="chave-linha"><div class="txt"><b>Agir sem pedir aprovação</b><small>Modo autônomo: ele faz tudo sozinho. Só ligue se confiar no modelo e souber o risco.</small></div>
             <label class="interruptor"><input type="checkbox" id="pc-autonomo"><span></span></label></div>
           <div class="chave-linha"><div class="txt"><b>Notificações do sistema</b><small>Lembretes aparecem no canto da tela, mesmo com o navegador fechado.</small></div>
             <label class="interruptor"><input type="checkbox" id="pc-notificar"><span></span></label></div>
-          <div class="campo" style="margin-top:16px"><label for="pc-pastas">Pastas que ele pode usar</label>
+          <div class="campo" style="margin-top:16px" id="pc-pastas-campo"><label for="pc-pastas">Pastas que ele pode usar</label>
             <textarea id="pc-pastas" style="min-height:70px" placeholder=""></textarea>
             <div class="ajuda">Uma por linha. Vazio = sua pasta pessoal inteira. Pastas de senhas e chaves (.ssh, navegadores) são sempre bloqueadas.</div></div>
           <div class="campo"><label>Ações sempre permitidas</label><div class="lista-itens" id="pc-liberadas"></div></div>
@@ -223,6 +231,31 @@
             <button class="botao pequeno" id="lb-notif">Ativar</button></div>
         </section>
 
+        <section data-painel="habilidades" class="oculto">
+          <h3>Habilidades</h3>
+          <p class="desc">Guias de como fazer bem cada tipo de tarefa. Quando a sua mensagem fala do assunto, o Lumen lê o guia antes de responder. Crie os seus para ensinar o seu jeito (ex.: "relatório do trabalho", "receitas da família").</p>
+          <div class="lista-itens" id="hab-lista"></div>
+          <h4 style="margin-top:20px" id="hab-titulo-form">Nova habilidade</h4>
+          <div class="campo"><label for="hab-nome">Nome</label><input type="text" id="hab-nome" placeholder="relatorio-semanal"></div>
+          <div class="campo"><label for="hab-desc">Quando usar</label><input type="text" id="hab-desc" placeholder="escrever o relatório semanal da equipe"></div>
+          <div class="campo"><label for="hab-gatilhos">Palavras que ativam (separadas por vírgula)</label><input type="text" id="hab-gatilhos" placeholder="relatório, semanal, equipe"></div>
+          <div class="campo"><label for="hab-texto">O guia</label><textarea id="hab-texto" style="min-height:160px" placeholder="1. Comece pelos resultados da semana...&#10;2. ..."></textarea></div>
+          <div class="linha-botoes"><button class="botao primario" id="hab-salvar">Salvar habilidade</button><button class="botao" id="hab-limpar">Limpar</button></div>
+        </section>
+
+        <section data-painel="treinar" class="oculto">
+          <h3>Treinar com você</h3>
+          <p class="desc">Marque 👍 nas respostas boas e 👎 nas ruins. Ao marcar 👎, diga o que estava errado: isso vira uma regra que o Lumen passa a seguir na hora.</p>
+          <div class="lista-itens"><div class="item"><div class="txt"><b id="tr-contagem">...</b><small>As respostas com 👍 viram exemplos para ajustar o próprio modelo ao seu jeito.</small></div></div></div>
+          <h4 style="margin-top:20px">Treino de verdade (grátis, no Google Colab)</h4>
+          <ol class="passos">
+            <li>Junte pelo menos uns 50 a 100 exemplos com 👍.</li>
+            <li>Baixe os exemplos: <button class="botao pequeno" id="tr-baixar">Baixar exemplos</button></li>
+            <li>Siga o guia em <code>lumen/treino/LEIAME.md</code>: no Colab grátis (GPU T4), o script <code>treinar_colab.py</code> gera um modelo seu, que você instala com <code>ollama create lumen-pessoal</code>.</li>
+          </ol>
+          <div class="aviso-caixa">O treino ajusta estilo e formato (tom, tamanho, organização), não deixa o modelo muito mais inteligente: para isso, use um modelo maior. O script segue os exemplos oficiais do Unsloth, mas não foi testado onde o Lumen foi feito (não havia placa de vídeo).</div>
+        </section>
+
         <section data-painel="conectar" class="oculto">
           <h3>Conectar seus projetos</h3>
           <p class="desc">O Lumen tem uma API no mesmo formato da OpenAI. Qualquer projeto ou biblioteca que fala com a OpenAI fala com o Lumen: basta trocar o endereço e usar a SUA chave abaixo.</p>
@@ -249,6 +282,17 @@
       <button class="botao" id="voz-sair">Sair do modo conversa</button>
     </div>
   </div>
+
+  <dialog id="entrar" class="entrar">
+    <form method="dialog" id="entrar-form">
+      <img src="/static/icone.svg" alt="" width="44" height="44">
+      <h3>Entrar no Lumen</h3>
+      <p class="desc">Este Lumen está em outro computador. Digite a chave dele (no computador onde ele roda: Ajustes → Conectar projetos, ou o arquivo chave_api.txt).</p>
+      <input type="password" id="entrar-chave" placeholder="lumen-..." autocomplete="current-password" required>
+      <div id="entrar-erro" class="erro-inline oculto">Chave errada. Confira e tente de novo.</div>
+      <button class="botao primario" type="submit" style="width:100%;justify-content:center;margin-top:12px">Entrar</button>
+    </form>
+  </dialog>
 
   <div id="aviso-rapido" role="status"></div>
   <script src="/static/markdown.js"></script>

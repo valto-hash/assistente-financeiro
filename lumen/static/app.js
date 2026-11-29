@@ -36,6 +36,9 @@
     tela: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     celular: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
     sino: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/>',
+    estrela: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
+    joinha: '<path d="M7 11v9H4v-9h3Zm0 0 4-7a2 2 0 0 1 3 2l-1 4h5a2 2 0 0 1 2 2.3l-1.2 6A2 2 0 0 1 16.8 20H7"/>',
+    "joinha-baixo": '<path d="M17 13V4h3v9h-3Zm0 0-4 7a2 2 0 0 1-3-2l1-4H6a2 2 0 0 1-2-2.3l1.2-6A2 2 0 0 1 7.2 4H17"/>',
     cadeado: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   };
   const icone = (n) => `<svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ""}</svg>`;
@@ -54,15 +57,34 @@
 
   function chave() { try { return localStorage.getItem("lumen_chave") || ""; } catch (e) { return ""; } }
 
+  let pedidoChave = null;
+  function pedirChave(erro) {
+    if (pedidoChave) return pedidoChave;
+    pedidoChave = new Promise((ok) => {
+      const d = $("#entrar");
+      $("#entrar-erro").classList.toggle("oculto", !erro);
+      $("#entrar-form").onsubmit = (e) => {
+        e.preventDefault();
+        const k = $("#entrar-chave").value.trim();
+        if (!k) return;
+        try { localStorage.setItem("lumen_chave", k); } catch (er) {}
+        d.close(); pedidoChave = null; ok(k);
+      };
+      d.addEventListener("cancel", (e) => e.preventDefault(), { once: true });
+      if (!d.open) d.showModal();
+      setTimeout(() => $("#entrar-chave").focus(), 50);
+    });
+    return pedidoChave;
+  }
+
   async function api(caminho, opcoes = {}) {
     const cab = { ...(opcoes.headers || {}) };
     if (opcoes.json !== undefined) { cab["Content-Type"] = "application/json"; opcoes.body = JSON.stringify(opcoes.json); }
     if (chave()) cab["X-Chave"] = chave();
     const r = await fetch(caminho, { ...opcoes, headers: cab });
     if (r.status === 401) {
-      const k = prompt("Este Lumen pede a chave de acesso (ela está em ~/.lumen/chave_api.txt no computador onde ele roda):");
-      if (k) { try { localStorage.setItem("lumen_chave", k.trim()); } catch (e) {} return api(caminho, opcoes); }
-      throw new Error("Sem a chave de acesso.");
+      await pedirChave(!!chave());
+      return api(caminho, opcoes);
     }
     if (opcoes.cru) return r;
     if (!r.ok) {
@@ -272,6 +294,8 @@
           <button class="botao-icone" data-acao="copiar" title="Copiar" aria-label="Copiar">${icone("copiar")}</button>
           <button class="botao-icone" data-acao="falar" title="Ler em voz alta" aria-label="Ler em voz alta">${icone("som")}</button>
           <button class="botao-icone" data-acao="regenerar" title="Responder de novo" aria-label="Responder de novo">${icone("recarregar")}</button>
+          <button class="botao-icone${m.avaliacao === 1 ? " marcado" : ""}" data-acao="gostei" title="Boa resposta" aria-label="Boa resposta">${icone("joinha")}</button>
+          <button class="botao-icone${m.avaliacao === -1 ? " marcado" : ""}" data-acao="nao-gostei" title="Resposta ruim" aria-label="Resposta ruim">${icone("joinha-baixo")}</button>
         </div></div>`;
       if (m.pensamento) { const p = $(".pensamento", div); p.classList.remove("oculto"); $(".conteudo-pens", p).textContent = m.pensamento; }
       for (const f of m.ferramentas || []) adicionarFerramenta(div, f, true);
@@ -483,6 +507,20 @@
       return enviar("", { acao: "regenerar" });
     }
     if (b.dataset.acao === "editar") editarMensagem(el, m);
+    if (b.dataset.acao === "gostei" || b.dataset.acao === "nao-gostei") {
+      if (!id || !E.mensagens.some((x) => x.id === id)) { avisar("Espere a resposta terminar."); return; }
+      const valor = b.dataset.acao === "gostei" ? 1 : -1;
+      const novo = m.avaliacao === valor ? 0 : valor;
+      let nota = "";
+      if (novo === -1) nota = prompt("O que estava errado? (opcional) O Lumen vai seguir isso nas próximas respostas.\nEx.: respostas mais curtas; não invente números; use exemplos.") || "";
+      try {
+        await api(`/api/mensagens/${id}/avaliar`, { method: "POST", json: { avaliacao: novo, nota } });
+        m.avaliacao = novo;
+        $$('[data-acao="gostei"], [data-acao="nao-gostei"]', el).forEach((x) => x.classList.toggle("marcado", false));
+        if (novo) b.classList.add("marcado");
+        avisar(novo === 1 ? "Obrigado! Essa vira exemplo para o treino." : novo === -1 ? (nota ? "Anotado. Vou seguir isso daqui em diante." : "Anotado.") : "Avaliação retirada.");
+      } catch (e) { avisar(e.message); }
+    }
   }
 
   function editarMensagem(el, m) {
@@ -681,6 +719,7 @@
     $("#a-instrucoes").value = a.instrucoes || "";
     $("#a-temperatura").value = a.temperatura; $("#a-temp-valor").textContent = a.temperatura;
     $("#a-pensar").checked = !!a.pensar;
+    $("#a-economia").value = a.economia || "";
     $("#f-web").checked = !!a.ferramenta_web; $("#f-memoria").checked = !!a.ferramenta_memoria; $("#f-codigo").checked = !!a.ferramenta_codigo;
     $("#f-aprender").checked = !!a.aprender_sozinho; $("#f-texto").checked = !!a.ferramentas_por_texto; $("#f-lembretes").checked = !!a.ferramenta_lembretes;
     $("#v-falar").checked = !!a.falar_respostas;
@@ -692,7 +731,8 @@
     $$("#abas button").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
     $$("[data-painel]").forEach((p) => p.classList.toggle("oculto", p.dataset.painel !== aba));
     ({ modelos: painelModelos, memoria: painelMemoria, conhecimento: painelDocs, voz: painelVoz, conectar: painelConectar,
-       computador: painelComputador, celular: painelCelular, lembretes: painelLembretes }[aba] || (() => {}))();
+       computador: painelComputador, celular: painelCelular, lembretes: painelLembretes,
+       habilidades: painelHabilidades, treinar: painelTreinar }[aba] || (() => {}))();
   }
 
   let salvarT = null;
@@ -709,7 +749,7 @@
 
   async function painelModelos() {
     const d = await api("/api/modelos");
-    $("#m-info").innerHTML = `O modelo é o "cérebro" do ${esc(E.nome)}. Todos são abertos, rodam no seu computador e não precisam de chave. Seu computador tem <b>${d.ram_gb} GB</b> de memória.`;
+    $("#m-info").innerHTML = `O modelo é o "cérebro" do ${esc(E.nome)}. Todos são abertos, rodam no seu computador e não precisam de chave. Seu computador tem <b>${d.ram_gb} GB</b> de memória${d.gpu_gb ? ` e placa de vídeo com <b>${d.gpu_gb} GB</b> (modelos que cabem nela rodam rápido e frio)` : " e nenhuma placa de vídeo NVIDIA (os modelos rodam no processador)"}.`;
     const erro = $("#m-erro"); erro.classList.toggle("oculto", !d.erro); erro.textContent = d.erro || "";
     const padrao = E.ajustes.modelo || "";
     const SELOS = { tools: "ferramentas", vision: "enxerga imagens", thinking: "pensa", embedding: "busca" };
@@ -752,7 +792,19 @@
       : `<div class="item"><div class="txt"><small>Nenhuma. Toda ação pede aprovação.</small></div></div>`;
     try {
       const c = await api("/api/computador");
-      $("#pc-sistema").textContent = `${c.sistema} · pasta pessoal ${c.pasta}`;
+      const caixa = $("#pc-ponte");
+      if (c.modo === "ponte") {
+        caixa.classList.toggle("oculto", false);
+        const k = await api("/api/chave");
+        const base = k.url_base.replace(/\/v1$/, "");
+        caixa.innerHTML = (c.ponte.conectada
+          ? `<b>Ponte conectada:</b> ${esc(c.ponte.info.nome || "")} (${esc(c.sistema)}). O Lumen roda em outra máquina e cuida deste computador por ela.`
+          : `<b>Nenhum computador conectado.</b> Este Lumen roda em outra máquina. Para ele cuidar do seu computador, rode nele, dentro da pasta lumen:`)
+          + (c.ponte.conectada ? "" : `<pre class="exemplo" style="margin-top:8px">python ponte.py --servidor ${esc(base)} --chave SUA_CHAVE</pre>No Windows, edite e dê dois cliques em <code>iniciar-ponte.bat</code>.`);
+      } else caixa.classList.toggle("oculto", true);
+      $("#pc-sistema").textContent = c.sistema ? `${c.sistema} · pasta pessoal ${c.pasta}` : "Conecte a ponte para ver qual é o sistema.";
+      $("#pc-pastas-campo").classList.toggle("oculto", c.modo === "ponte");
+      if (c.modo === "ponte" && c.ponte.info.pastas) $("#pc-sistema").textContent += ` · pastas liberadas pela ponte: ${c.ponte.info.pastas}${c.ponte.info.somente_leitura === "True" ? " (somente leitura)" : ""}`;
       $("#pc-pastas").placeholder = c.pasta;
       $("#pc-info").textContent = c.info;
     } catch (e) { $("#pc-info").textContent = e.message; }
@@ -778,6 +830,21 @@
     const n = window.Notification ? Notification.permission : "denied";
     $("#lb-notif").textContent = n === "granted" ? "Ativado" : n === "denied" ? "Bloqueado no navegador" : "Ativar";
     $("#lb-notif").disabled = n !== "default";
+  }
+
+  async function painelHabilidades() {
+    const lista = await api("/api/habilidades");
+    $("#hab-lista").innerHTML = lista.map((h) => `<div class="item" style="flex-wrap:wrap"><div class="txt"><b>${esc(h.nome)}</b>${h.propria ? '<span class="selo">sua</span>' : '<span class="selo cinza">do Lumen</span>'}
+      <small>${esc(h.descricao)}</small><div class="hab-texto oculto">${esc(h.texto)}</div></div>
+      <button class="botao pequeno" data-hab-ver="${esc(h.nome)}">Ver</button>
+      <button class="botao pequeno" data-hab-editar="${esc(h.nome)}">${h.propria ? "Editar" : "Personalizar"}</button>
+      ${h.propria ? `<button class="botao-icone" data-hab-apagar="${esc(h.nome)}" aria-label="Apagar">${icone("lixo")}</button>` : ""}</div>`).join("");
+    E.habilidades = lista;
+  }
+
+  async function painelTreinar() {
+    const t = await api("/api/treino");
+    $("#tr-contagem").textContent = `${t.aprovadas} resposta(s) com 👍 · ${t.reprovadas} com 👎`;
   }
 
   function ouvirAvisos() {
@@ -926,6 +993,7 @@ console.log((await r.json()).choices[0].message.content);`;
     $("#a-instrucoes").oninput = (e) => salvarAjuste({ instrucoes: e.target.value });
     $("#a-temperatura").oninput = (e) => { $("#a-temp-valor").textContent = e.target.value; salvarAjuste({ temperatura: parseFloat(e.target.value) }); };
     $("#a-pensar").onchange = (e) => salvarAjuste({ pensar: e.target.checked });
+    $("#a-economia").onchange = (e) => salvarAjuste({ economia: e.target.value });
     $("#f-web").onchange = (e) => salvarAjuste({ ferramenta_web: e.target.checked });
     $("#f-memoria").onchange = (e) => salvarAjuste({ ferramenta_memoria: e.target.checked });
     $("#f-codigo").onchange = (e) => {
@@ -973,6 +1041,31 @@ console.log((await r.json()).choices[0].message.content);`;
       } catch (e) { avisar(e.message, 6000); }
     };
     $("#lb-lista").onclick = async (e) => { const b = e.target.closest("[data-cancelar]"); if (b) { await api(`/api/lembretes/${b.dataset.cancelar}`, { method: "DELETE" }); painelLembretes(); } };
+    $("#hab-lista").onclick = async (e) => {
+      const ver = e.target.closest("[data-hab-ver]"), ed = e.target.closest("[data-hab-editar]"), ap = e.target.closest("[data-hab-apagar]");
+      if (ver) { const t = $(".hab-texto", ver.closest(".item")); t.classList.toggle("oculto"); ver.textContent = t.classList.contains("oculto") ? "Ver" : "Esconder"; }
+      if (ed) {
+        const h = E.habilidades.find((x) => x.nome === ed.dataset.habEditar);
+        $("#hab-nome").value = h.nome; $("#hab-desc").value = h.descricao; $("#hab-gatilhos").value = h.gatilhos.join(", "); $("#hab-texto").value = h.texto;
+        $("#hab-titulo-form").textContent = h.propria ? `Editando: ${h.nome}` : `Personalizando: ${h.nome} (cria uma cópia sua, que passa a valer)`;
+        $("#hab-texto").focus();
+      }
+      if (ap && confirm(`Apagar a habilidade "${ap.dataset.habApagar}"?`)) { await api(`/api/habilidades/${encodeURIComponent(ap.dataset.habApagar)}`, { method: "DELETE" }); painelHabilidades(); }
+    };
+    $("#hab-salvar").onclick = async () => {
+      try {
+        await api("/api/habilidades", { method: "POST", json: { nome: $("#hab-nome").value, descricao: $("#hab-desc").value, gatilhos: $("#hab-gatilhos").value, texto: $("#hab-texto").value } });
+        avisar("Habilidade salva."); $("#hab-limpar").click(); painelHabilidades();
+      } catch (e) { avisar(e.message, 5000); }
+    };
+    $("#hab-limpar").onclick = () => { ["#hab-nome", "#hab-desc", "#hab-gatilhos", "#hab-texto"].forEach((x) => ($(x).value = "")); $("#hab-titulo-form").textContent = "Nova habilidade"; };
+    $("#tr-baixar").onclick = async () => {
+      const r = await api("/api/treino/exportar", { cru: true });
+      const texto = await r.text();
+      if (!texto.trim()) { avisar("Ainda não há respostas com 👍."); return; }
+      const url = URL.createObjectURL(new Blob([texto], { type: "application/jsonl" }));
+      const a = document.createElement("a"); a.href = url; a.download = "lumen_treino.jsonl"; a.click(); URL.revokeObjectURL(url);
+    };
     $("#lb-notif").onclick = async () => { if (window.Notification) await Notification.requestPermission(); painelLembretes(); };
     $("#v-voz").onchange = (e) => salvarAjuste({ voz: e.target.value });
     $("#v-testar").onclick = () => { pararFala(); falar(`Olá${E.ajustes.nome_usuario ? ", " + E.ajustes.nome_usuario : ""}. Eu sou o ${E.nome}. É assim que eu falo.`); };

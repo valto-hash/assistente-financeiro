@@ -20,7 +20,8 @@ AJUSTES_PADRAO = {
     "pensar": True,  # modelos que "pensam antes de responder" (qwen3, deepseek-r1)
     "aprender_sozinho": True,  # tira fatos duradouros das suas mensagens e guarda na memória
     "modelo_rapido": "",
-    "ferramentas_por_texto": False,  # forçar o modo de ferramentas por texto (para servidores sem suporte nativo)  # modelo para tarefas pequenas (títulos, memória); vazio = automático
+    "ferramentas_por_texto": False,
+    "economia": "",  # "" normal, "economico" (metade do processador), "minimo" (um quarto); libera a memória logo  # forçar o modo de ferramentas por texto (para servidores sem suporte nativo)  # modelo para tarefas pequenas (títulos, memória); vazio = automático
     "ferramenta_lembretes": True,
     "computador": False,  # controlar este computador (arquivos, programas, comandos)
     "modo_autonomo": False,  # agir sem pedir aprovação (perigoso)
@@ -73,6 +74,10 @@ class Banco:
                 CREATE INDEX IF NOT EXISTS ix_lemb ON lembretes(ativo, quando);
                 """
             )
+            col_msg = {r["name"] for r in self.con.execute("PRAGMA table_info(mensagens)")}
+            if "avaliacao" not in col_msg:
+                self.con.execute("ALTER TABLE mensagens ADD COLUMN avaliacao INTEGER DEFAULT 0")
+                self.con.execute("ALTER TABLE mensagens ADD COLUMN nota TEXT DEFAULT ''")
             colunas = {r["name"] for r in self.con.execute("PRAGMA table_info(conversas)")}
             if "resumo" not in colunas:
                 self.con.execute("ALTER TABLE conversas ADD COLUMN resumo TEXT DEFAULT ''")
@@ -126,7 +131,8 @@ class Banco:
         }
         with self._trava, self.con:
             self.con.execute(
-                "INSERT INTO mensagens VALUES(:id,:conversa_id,:papel,:conteudo,:pensamento,:ferramentas,:anexos,:modelo,:criada)", m
+                "INSERT INTO mensagens(id,conversa_id,papel,conteudo,pensamento,ferramentas,anexos,modelo,criada) "
+                "VALUES(:id,:conversa_id,:papel,:conteudo,:pensamento,:ferramentas,:anexos,:modelo,:criada)", m
             )
             self.con.execute("UPDATE conversas SET atualizada=? WHERE id=?", (m["criada"], cid))
         return self._msg(m)
@@ -142,6 +148,39 @@ class Banco:
         with self._trava:
             rows = self.con.execute("SELECT * FROM mensagens WHERE conversa_id=? ORDER BY criada, rowid", (cid,)).fetchall()
         return [self._msg(r) for r in rows]
+
+    def avaliar(self, mid: str, avaliacao: int, nota: str = "") -> dict | None:
+        with self._trava, self.con:
+            self.con.execute("UPDATE mensagens SET avaliacao=?, nota=? WHERE id=? AND papel='assistant'",
+                             (max(-1, min(1, int(avaliacao))), nota.strip()[:1000], mid))
+            r = self.con.execute("SELECT * FROM mensagens WHERE id=?", (mid,)).fetchone()
+        return self._msg(r) if r else None
+
+    def contagem_avaliacoes(self) -> dict:
+        with self._trava:
+            r = self.con.execute("SELECT SUM(avaliacao=1) a, SUM(avaliacao=-1) b FROM mensagens").fetchone()
+        return {"aprovadas": r["a"] or 0, "reprovadas": r["b"] or 0}
+
+    def exemplos_treino(self, sistema: str, contexto: int = 6) -> list[dict]:
+        """Uma conversa de treino para cada resposta com 👍: até `contexto` mensagens antes dela + a resposta."""
+        exemplos = []
+        with self._trava:
+            ids = [r["conversa_id"] for r in self.con.execute(
+                "SELECT DISTINCT conversa_id FROM mensagens WHERE avaliacao=1").fetchall()]
+        for cid in ids:
+            msgs = self.mensagens(cid)
+            for i, m in enumerate(msgs):
+                if m["papel"] != "assistant" or m.get("avaliacao") != 1 or not m["conteudo"].strip():
+                    continue
+                janela = [x for x in msgs[max(0, i - contexto):i + 1] if x["papel"] in ("user", "assistant")]
+                if any(a.get("tipo") == "imagem" for x in janela for a in x["anexos"]):
+                    continue
+                while janela and janela[0]["papel"] != "user":
+                    janela.pop(0)
+                if len(janela) >= 2:
+                    exemplos.append({"messages": [{"role": "system", "content": sistema}] +
+                                     [{"role": x["papel"], "content": x["conteudo"]} for x in janela]})
+        return exemplos
 
     def apagar_mensagens_desde(self, cid: str, mid: str):
         """Apaga a mensagem `mid` e todas as que vieram depois dela (usado para editar e regenerar)."""

@@ -311,3 +311,58 @@ def notificar(titulo: str, texto: str) -> bool:
         return True
     except OSError:
         return False
+
+
+def ler_pdf(dados: bytes) -> str:
+    try:
+        import io
+
+        from pypdf import PdfReader
+    except ImportError:
+        return "Para ler PDF, instale o pacote pypdf (pip install pypdf)."
+    try:
+        leitor = PdfReader(io.BytesIO(dados))
+        return "\n\n".join((p.extract_text() or "") for p in leitor.pages[:200]).strip()
+    except Exception as e:  # noqa: BLE001
+        return f"Não consegui ler o PDF: {e}"
+
+
+FERRAMENTAS = {"info_sistema", "listar_pasta", "ler_arquivo", "procurar_arquivos", "escrever_arquivo", "mover_arquivo",
+               "criar_pasta", "abrir", "executar_comando", "notificar"}
+QUE_MUDAM = {"escrever_arquivo", "mover_arquivo", "criar_pasta", "abrir", "executar_comando"}
+
+
+def executar_ferramenta(nome: str, a: dict, pastas: list[str], somente_leitura: bool = False) -> str:
+    """Roda uma ferramenta do computador. Usado pelo Lumen local e pela ponte (Lumen no servidor)."""
+    if nome not in FERRAMENTAS:
+        return f"A ferramenta '{nome}' não existe."
+    if somente_leitura and nome in QUE_MUDAM:
+        return "Este computador está em modo somente leitura: a ponte não permite mudanças."
+    g = lambda k, p="": str(a.get(k, p) or p)  # noqa: E731
+    try:
+        if nome == "info_sistema":
+            return info_sistema()
+        if nome == "listar_pasta":
+            return listar_pasta(g("caminho", "~"), pastas)
+        if nome == "ler_arquivo":
+            return ler_arquivo(g("caminho"), pastas, ler_pdf)
+        if nome == "procurar_arquivos":
+            return procurar_arquivos(g("termo"), g("pasta", "~"), pastas)
+        if nome == "escrever_arquivo":
+            modo = g("modo", "criar") if g("modo") in ("criar", "substituir", "acrescentar") else "criar"
+            return escrever_arquivo(g("caminho"), g("conteudo"), modo, pastas)
+        if nome == "mover_arquivo":
+            return mover(g("origem"), g("destino"), pastas)
+        if nome == "criar_pasta":
+            return criar_pasta(g("caminho"), pastas)
+        if nome == "abrir":
+            return abrir(g("alvo"), pastas)
+        if nome == "executar_comando":
+            return executar_comando(g("comando"))
+        if nome == "notificar":
+            return "Notificação mostrada." if notificar(g("titulo", "Lumen"), g("texto")) else "Este computador não mostra notificações."
+    except ErroCaminho as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"Erro: {e}"
+    return f"A ferramenta '{nome}' não existe."

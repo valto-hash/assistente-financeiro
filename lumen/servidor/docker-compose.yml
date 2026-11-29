@@ -1,0 +1,24 @@
+# Lumen + Ollama num computador que fica ligado (um PC velho em casa, por exemplo). Grátis.
+# Instale com:  sh instalar.sh      (ou: docker compose up -d --build)
+# O seu computador principal se conecta com o programa ponte.py; o celular, pelo Telegram.
+services:
+  ollama:
+    image: ollama/ollama
+    volumes: [ "ollama:/root/.ollama" ]
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: "10m"
+  lumen:
+    build: ..
+    ports: [ "${LUMEN_PORTA:-7860}:7860" ]
+    env_file: [ .env ]
+    environment:
+      LUMEN_OLLAMA_URL: http://ollama:11434
+      LUMEN_COMPUTADOR: ponte
+      LUMEN_EXIGIR_CHAVE: "1"
+    volumes: [ "lumen:/dados" ]
+    depends_on: [ ollama ]
+    restart: unless-stopped
+volumes:
+  ollama: {}
+  lumen: {}

@@ -77,6 +77,20 @@ class MotorBase:
         self.transporte = transporte
         self.sem_ferramentas: set[str] = set()
         self.sem_pensar: set[str] = set()
+        self.opcoes_extra: dict = {}
+        self.manter_carregado: str | None = None
+
+    def economia(self, nivel: str):
+        """Modo economia: usa menos núcleos do processador e tira o modelo da memória pouco depois de responder."""
+        import os
+
+        nucleos = os.cpu_count() or 4
+        if nivel == "minimo":
+            self.opcoes_extra, self.manter_carregado = {"num_thread": max(1, nucleos // 4)}, "1m"
+        elif nivel == "economico":
+            self.opcoes_extra, self.manter_carregado = {"num_thread": max(2, nucleos // 2)}, "3m"
+        else:
+            self.opcoes_extra, self.manter_carregado = {}, None
 
     def _cliente(self, leitura: float = 900) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -154,8 +168,10 @@ class MotorOllama(MotorBase):
             "model": modelo,
             "messages": self._converter(mensagens),
             "stream": True,
-            "options": {"temperature": temperatura, "num_ctx": contexto},
+            "options": {"temperature": temperatura, "num_ctx": contexto, **self.opcoes_extra},
         }
+        if self.manter_carregado:
+            corpo["keep_alive"] = self.manter_carregado
         if ferramentas and modelo not in self.sem_ferramentas:
             corpo["tools"] = ferramentas
         if modelo not in self.sem_pensar:
