@@ -27,10 +27,15 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `estrategias.py` | Estratégias que a pessoa pode escolher (recomendada, modelo só com ETFs, planos consagrados) e a regra de melhor decisão |
 | `corretora.py` | Corretora simulada: o app dia a dia com ordens, custos, proventos e IR (estilo testador do MetaTrader) |
 | `perfil.py` | Teste de perfil e a definição de cada tipo de investidor (`DEFINICOES`) |
+| `empresa.py` | Versão para empresas: caixa, receber/pagar, previsão, DRE, ponto de equilíbrio, MEI e Simples Nacional |
+| `copiloto.py` | Previsão do saldo dia a dia, conferência com o banco e respostas às perguntas (números conferidos) |
+| `prova.py` | Prova rigorosa das sugestões: fora da amostra, janelas, bootstrap, Sharpe deflacionado, custos, permutação dos sinais |
 | `checagem.py` | Confere se cada número citado pela IA existe nos dados que ela recebeu |
-| `investimentos.py` | Rentabilidade (Dietz modificado), proventos e leitura das planilhas da B3 |
+| `investimentos.py` | Rentabilidade (Dietz modificado), proventos, agenda de proventos e leitura das planilhas da B3 |
+| `ir.py` | Imposto de renda: operações registradas, apuração mensal com DARF e declaração anual |
+| `rendafixa.py` | Comparador de renda fixa líquido (IR, custódia) e vencimentos |
 | `fundamentos.py` | Indicadores de balanço e ranking (Yahoo, com conferências) |
-| `gastos.py`, `contas.py` | Gastos por categoria, contas do mês, boletos, extratos |
+| `gastos.py`, `contas.py` | Gastos por categoria, lançamento por frase (também pelo WhatsApp), cartões e faturas, contas do mês, boletos, extratos |
 | `planos.py`, `usuarios.py`, `armazem.py` | Assinatura, contas de usuário, armazenamento (arquivo ou PostgreSQL) |
 | `ativos.py` | Lista de ativos que o app pode recomendar, setores, ETFs e units |
 
@@ -65,9 +70,19 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
    recomendada passa a segui-la. Não afrouxe a regra (margem de 0,2 ponto por metade, 1 ponto de queda) para "ganhar
    no passado".
 
+10. Mudou qualquer coisa que gera sugestão (carteira, ordens, sinais, plano de compra)? Rode `python3 testes/test_rigor.py 1000`
+   e `node testes/test_plano_tela.js 10000`. Toda regra nova que protege o dinheiro da pessoa vira uma propriedade em
+   `test_rigor.py` (função `violacoes`). Resposta da IA com erro de estrutura é descartada inteira, nunca "consertada".
+
+11. Prova rigorosa (`prova.py`, `ferramentas/prova_rigorosa.py`): critérios escritos antes de rodar; o resultado vai para a
+   tela como saiu e não muda os modelos. Sinais de compra e venda só valem como sugestão (carteira da IA e avisos) quando
+   a prova comprova vantagem (`server.sinais_comprovados`); em 29/11/2026 não comprovou (foram piores que o acaso).
+
 ## Armadilhas de dados já encontradas (o Yahoo erra)
 
 - Cotações absurdas por poucos dias e desdobramentos não ajustados (ex.: XPML11 em jan/2026): `sim.limpar`.
+- Salto de mais de 40% no último pregão não tem como ser confirmado: `sim.ultimo_confirmado` usa o pregão anterior e marca
+  `preco_nao_confirmado` (sem sinal, sem ordem e sem sugerir como ativo novo).
 - ETFs de renda fixa (IMAB11, B5P211, IRFM11, FIXA11) com preço parado de 2023 a 2025 e salto de ~50% em 2026:
   `sim.parado` os marca e eles não entram como ativo novo. Para títulos IPCA+ use a série `IPCA_LONGO`
   (IMA-B 5+ do Banco Central, série 12468, emendada com o ETF IB5M11).
@@ -85,4 +100,6 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 
 - Branch de trabalho, commit com mensagem em português explicando o porquê, pull request para a `main`.
 - Juntar na `main` publica no ar (Render). Antes disso, confira os testes e, para mudanças visíveis, a interface.
-- Não colocar segredos (chaves, `CODIGO_MESTRE`, `DATABASE_URL`) em arquivos do repositório.
+- Não colocar segredos (chaves, `CODIGO_MESTRE`, `DATABASE_URL`, `WHATSAPP_*`) em arquivos do repositório.
+- Regras de imposto em `ir.py` (isenção de R$ 20 mil, alíquotas, DARF) e em `empresa.py` (limite do MEI, tabelas do Simples):
+  mudou a lei, mude o código e os testes (`testes/test_novidades.py`, `testes/test_empresa.py`).

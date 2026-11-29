@@ -61,6 +61,20 @@ def _sem_tz(s):
     return s
 
 
+NAO_CONFIRMADO: set = set()  # códigos cuja cotação do último pregão saltou mais de 40% e ainda não foi confirmada
+
+
+def ultimo_confirmado(bruto, salto=0.4):
+    """O último pregão não tem dias seguintes para confirmar um salto. Se ele variou mais de 40% sobre o anterior, pode
+    ser erro da fonte (ex.: preço 100 vezes maior): o app usa a série até o pregão anterior e marca a cotação como não
+    confirmada. Devolve (série, não_confirmado)."""
+    if len(bruto) >= 3:
+        r = float(bruto.iloc[-1]) / float(bruto.iloc[-2])
+        if not 1 / (1 + salto) <= r <= 1 + salto:
+            return bruto.iloc[:-1], True
+    return bruto, False
+
+
 def limpar(c, salto=0.4, janela=10):
     """Corrige erros de cotação do Yahoo antes de qualquer conta (um único dado errado distorce retornos e o teste):
     1) um salto de mais de 40% num dia que se desfaz em até 10 pregões (o preço volta para perto de onde estava) é
@@ -161,7 +175,9 @@ def baixar(codigos):
                     close, dv, giro = pd.Series(dtype=float), pd.Series(dtype=float), None
                     try:
                         bruto = _sem_tz(df["Close"][s].dropna().astype(float))
-                        close = limpar(bruto[bruto > 0])
+                        conf_, suspeito = ultimo_confirmado(bruto[bruto > 0])
+                        (NAO_CONFIRMADO.add if suspeito else NAO_CONFIRMADO.discard)(c)
+                        close = limpar(conf_)
                         if c not in SIMB:  # índice e câmbio não têm volume que faça sentido
                             giro = giro_diario(bruto, _sem_tz(df["Volume"][s].astype(float)))
                     except Exception:
@@ -240,6 +256,7 @@ def metricas_hist(codigo):
         "dy_12m": round(div12 / p * 100, 1),
         "giro_dia": giro,
         "dados_parados": parado(c),
+        "preco_nao_confirmado": codigo in NAO_CONFIRMADO,
         "anos_hist": round((c.index[-1] - c.index[0]).days / 365.25, 1),
         "tendencia": None if sma200 is None else ("alta" if p > sma200 * 1.02 else "baixa" if p < sma200 * 0.98 else "lateral"),
         "serie": [round(float(x), 2) for x in um_ano.iloc[::5].tolist() + [p]],

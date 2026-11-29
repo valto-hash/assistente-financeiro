@@ -37,6 +37,7 @@ Todas estão em [.env.example](.env.example), com explicação. As principais:
 | `CODIGO_CONVITE` (ou `APP_TOKEN`) | Código exigido para criar conta. Vazio = cadastro aberto (o normal na Play Store). |
 | `GOOGLE_CLIENT_ID` | Liga o "Entrar com o Google" (ID do cliente OAuth do tipo Aplicativo da Web, no Google Cloud). |
 | `SMTP_HOST`, `SMTP_PORTA`, `SMTP_USUARIO`, `SMTP_SENHA`, `SMTP_REMETENTE` | E-mail para o "esqueci minha senha" (código de 6 dígitos). |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_NUMERO` | Lançar gastos pelo WhatsApp (API oficial da Meta, WhatsApp Cloud). Sem as quatro primeiras, o recurso fica desligado e não aparece na tela. Webhook: `/api/whatsapp/webhook`. |
 | `ASSINATURA`, `TESTE_GRATIS_DIAS`, `PRECO_MENSAL`, `PRECO_ANUAL`, `CODIGOS_PREMIUM` | Planos: `ASSINATURA=nao` deixa todos Premium (uso pessoal); dias de teste (7); preços (14,90 e 119,90); códigos promocionais `CODIGO:dias`. |
 | `CODIGO_MESTRE` | Seu código de acesso completo, sem pagar (mínimo 8 caracteres). No app: menu da conta, toque 5 vezes em "Versão" e digite o código. Nunca coloque o valor no código ou no GitHub; trocar o código revoga quem usou o antigo. |
 | `ANDROID_PACKAGE`, `ANDROID_SHA256`, `PLAY_PRODUTO_MENSAL`, `PLAY_PRODUTO_ANUAL`, `GOOGLE_PLAY_CONTA_SERVICO`, `RTDN_CHAVE` | App Android e assinatura pelo Google Play (veja o guia de publicação). |
@@ -174,6 +175,140 @@ ETFs ficam de fora, porque não distribuem). Mostra ao lado o que o histórico d
 são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que foi pago. A carteira recomendada usa isso: a
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
+
+## Prova rigorosa das sugestões de investimento (29/11/2026)
+
+As carteiras e os sinais são bons de verdade ou foi sorte? Seis critérios escritos e registrados antes de rodar
+(`ferramentas/prova_rigorosa.py`, commit anterior ao resultado), com dados reais de 2013 a hoje; a régua (`prova.py`) tem
+testes com valores conferidos à mão (`testes/test_prova.py`). O servidor refaz a prova toda semana (`/api/prova`) e a tela
+mostra cada critério em Mercado > Prova rigorosa.
+
+| | Conservador | Moderado | Arrojado |
+|---|---|---|---|
+| Fora da amostra (2020-hoje), contra o CDI | 12,7% x 10,1% ao ano | 12,0% x 10,1% | 14,8% x 10,1% |
+| Janelas de 5 anos vencendo o CDI | 100% | 86% | 92% |
+| Janelas vencendo a melhor alternativa do perfil | (nenhuma cabe) | 92% (All Weather) | 96% (60/40) |
+| Bootstrap: chance de vencer o CDI | 99% | 98% | 98% |
+| Sharpe deflacionado (mínimo 95%) | 23% (falhou) | 53% (falhou) | 72% (falhou) |
+| Custos 3x ainda vencem o CDI | sim | sim | sim |
+
+Leitura honesta: a vantagem das carteiras sobre o CDI é robusta (fora da amostra, janelas, reembaralhamento e custos),
+mas não dá para afirmar que a carteira escolhida em cada perfil seja melhor que as vizinhas testadas, e não só a que teve
+mais sorte entre ~1.000 tentativas. Nada no modelo mudou por causa disso (seria ajustar até "ganhar no passado").
+
+Sinais de compra e venda (73 ativos, 12 meses depois, 2.000 permutações): depois de um sinal de compra, os ativos
+renderam 2,7 pontos a menos que num mês qualquer; depois de um sinal de venda, 4,96 pontos a mais (p = 0,999 e 1,0).
+Os sinais foram piores que o acaso. Por isso, enquanto uma prova não comprovar vantagem (`server.sinais_comprovados`),
+eles aparecem só como informação: não mudam a carteira da IA e não viram aviso de compra ou venda. Se a prova semanal
+comprovar vantagem com dados novos, voltam a valer sozinhos.
+
+## Testes rigorosos das sugestões (29/11/2026)
+
+É dinheiro de verdade: além dos testes de cada parte, duas baterias conferem propriedades que nunca podem falhar.
+
+`testes/test_rigor.py` (200 carteiras aleatórias e extremas por padrão; `python3 testes/test_rigor.py 1000` para mais):
+pesos somam 100% e nenhum é negativo; só ativos conhecidos; divisão por classe bate com os ativos e respeita a renda fixa
+mínima do perfil; nenhum papel novo acima de 10%; nenhuma checagem que bloqueia reprovada na carteira mostrada; ordens na
+direção do peso recomendado, nunca vendendo mais cotas do que a pessoa tem, em cotas inteiras e com valor = cotas x preço;
+reserva de emergência coberta; prazo e valor do objetivo iguais aos do texto; nenhum número inventado na tela; mesma
+entrada, mesma resposta. Inclui uma IA "maliciosa" que erra de 10 jeitos na carteira e de 6 nos sinais, e uma cotação
+errada (100 vezes maior) no último pregão.
+
+`testes/test_plano_tela.js` (Node + Playwright): roda a função do plano de compra e do rebalanceamento da própria tela
+em milhares de carteiras: total investido + sobra = valor informado, nada negativo, cotas inteiras, nada comprado sem
+cotação, nenhuma venda maior do que a posição.
+
+O que essas baterias acharam e foi corrigido:
+- a busca do nível de risco pela meta podia deixar o conservador abaixo da renda fixa mínima (60% em vez de 70%) e
+  deixar dinheiro de curto prazo com menos de 85% em renda fixa: agora respeita os dois, e dinheiro com prazo de até
+  5 anos só pode ficar mais seguro; se ainda assim reprovar na auditoria, a otimização é descartada;
+- a IA podia entender o objetivo errado (ex.: 5 anos quando a pessoa escreveu 20) e montar a carteira em cima disso:
+  agora prazo, valor e aporte têm de estar no texto; se não estiverem, valem as regras;
+- resposta da IA com pesos que não somam 100%, peso negativo, ativo inexistente ou classes erradas era corrigida em
+  silêncio: agora é descartada inteira e vale a das regras, com o motivo na auditoria;
+- confiança da IA fora de 0 a 100 (ex.: -30% ou 500%) aparecia na tela; decisão inválida virava "manter" com a
+  confiança da resposta inválida: agora a resposta inválida é descartada;
+- cotação com salto de mais de 40% no último pregão (sem dias seguintes para confirmar) era aceita: agora o app usa o
+  preço anterior, não dá sinal e não gera ordem até confirmar;
+- centavos sumiam do plano de compra (ex.: R$ 100 viravam R$ 99,70 nas linhas): agora toda diferença aparece na sobra.
+
+## Versão para empresas (29/11/2026)
+
+Para MEI, microempresa e pequena empresa (`empresa.py`, aba Empresa; troca no topo entre Pessoal e Empresa, ou em Minha
+conta). Fica na mesma conta, com os dados separados das finanças pessoais. É do Premium.
+
+- **Caixa da empresa**: saldo informado + o que foi pago e recebido; quantos dias a empresa aguenta sem vender.
+- **Contas a receber e a pagar**, com os atrasados em destaque, "Recebi"/"Paguei" num toque e despesas que se repetem
+  todo mês (aluguel, contador).
+- **Previsão do caixa** dia a dia por 60 dias; contas atrasadas a pagar entram no dia seguinte e recebimentos atrasados
+  ficam de fora (viram aviso), para a previsão não contar com dinheiro incerto.
+- **Resultado do mês** (DRE pelo caixa): vendas, impostos, custos variáveis, despesas fixas, lucro e margem; retiradas
+  dos sócios, aportes, empréstimos e equipamentos não entram no lucro. **Ponto de equilíbrio** pela média dos meses.
+- **Impostos**: MEI (limite de R$ 81 mil por ano, proporcional no ano de abertura; avisos de 80%, de passar até 20% e de
+  passar mais de 20%) e Simples Nacional (alíquota efetiva pela tabela da LC 155/2016, anexos I a V, fator R do anexo V,
+  DAS estimado do mês). Os valores da lei ficam no começo de `empresa.py`.
+- Lançamento por frase ("vendi 350 no pix para a Maria", "pagar 1200 de aluguel dia 10/12") e planilha para o contador.
+- Não emite nota fiscal nem substitui o contador; a tela diz isso.
+
+## Teste do app inteiro (29/11/2026)
+
+Varredura automática de todas as abas (celular e computador, claro e escuro) e conferência das telas. Corrigido:
+- teste com a sua descrição quebrava (divisão por zero) para quem começa do zero, só com aporte por mês;
+- com prazo maior que o histórico, a tela dizia "meta alcançada em 0% dos períodos"; agora diz que o teste não mede a meta;
+- parcelas futuras do cartão apareciam como "últimos meses" nos gastos e distorciam a média;
+- saldo informado hoje ignorava o que foi lançado depois, no mesmo dia;
+- "Tudo pago este mês" aparecia quando não havia conta no mês;
+- tabelas largas no celular: sombra na borda indica que dá para rolar e células mais compactas em telas pequenas.
+
+## O que nenhum outro app junta (29/11/2026)
+
+Pesquisa de 29/11/2026 nos apps mais usados (Mobills, Organizze, Kinvo, Investidor10) e nas reclamações do Reclame Aqui:
+os problemas mais comuns são saldo do app diferente do banco, sincronização que falha, suporte que não responde e IA que
+promete o que não entrega. Os apps de gastos não cuidam dos investimentos; os de investimentos não cuidam dos gastos.
+O que entrou para resolver isso (`copiloto.py`):
+
+- **Previsão do saldo dia a dia** (aba Contas): parte do saldo que a pessoa informa, soma o salário no dia de costume,
+  tira as contas do mês, as faturas dos cartões e a média dos gastos do dia a dia. Diz **quanto dá para gastar por dia até
+  o salário** sem ficar no vermelho e avisa a data em que a conta ficaria negativa.
+- **Conferência com o banco**: a pessoa digita o saldo que o banco mostra; o app diz a diferença, aponta lançamentos
+  repetidos e o valor igual à diferença, e passa a contar do saldo real (resolve a queixa número um dos concorrentes).
+- **Pergunte ao app** (aba Resumo e WhatsApp): perguntas como "quanto posso gastar por dia?", "tenho imposto para pagar?".
+  A resposta usa só os números da pessoa; se a IA citar um número que não está nos dados dela, vale a resposta das regras
+  (`checagem.py`). Funciona sem IA.
+- **Planejar o imposto do mês** (`ir.planejar`, aba Meus ativos): quanto ainda dá para vender em ações sem imposto
+  (isenção de R$ 20 mil), que lucro cabe nessa folga e quanto um prejuízo não realizado abateria do imposto do mês.
+  Não sugere vender só por causa do imposto.
+
+Open Finance (bancos sincronizados sozinhos) continua pendente: precisa de contrato com um agregador (Belvo, Pluggy) e
+das chaves dele no Render. A documentação da Belvo não pôde ser lida desta sessão, então nada foi escrito por suposição.
+
+## O que veio da comparação com os concorrentes (28/11/2026)
+
+- **Imposto de renda** (`ir.py`, aba Meus ativos): apuração mês a mês das vendas de ações, ETFs, BDRs e FIIs com as regras da
+  Receita (ações isentas quando as vendas do mês somam até R$ 20 mil; 15% em ações, ETFs e BDRs; 20% em FIIs e day trade;
+  prejuízo guardado por tipo e abatido depois; DARF código 6015 até o último dia útil do mês seguinte; abaixo de R$ 10 fica
+  para o mês seguinte). Monta a declaração anual: bens e direitos pelo custo, dividendos e rendimentos de FIIs isentos, JCP
+  em tributação exclusiva. Usa a planilha da B3 e as compras e vendas registradas no app (`/api/operacoes`). Avisa que
+  não substitui um contador.
+- **Lançamento rápido** por frase ou voz ("gastei 52,90 no mercado ontem", "comprei TV 2400 em 10x no cartão"):
+  `gastos.interpretar`, `/api/gastos/rapido`. A voz usa o reconhecimento do navegador.
+- **Cartões de crédito**: fechamento, vencimento e limite; compra parcelada vira uma parcela em cada fatura
+  (`gastos.adicionar_compra`, `gastos.faturas`, `/api/cartoes`).
+- **WhatsApp**: a pessoa liga o número com um código de 6 dígitos ("vincular 123456") e manda os gastos como mensagem;
+  o app confere a assinatura da Meta em cada mensagem e responde o que anotou. Precisa de uma conta do WhatsApp Business
+  (variáveis acima).
+- **Agenda de proventos** (`investimentos.agenda`): o que cada FII e ação pagou em 12 meses e a próxima data-com,
+  estimada pelo costume de cada um (a tela diz que é estimativa).
+- **Comparador de renda fixa** (`rendafixa.py`, aba Mercado): CDB, LCI/LCA, Tesouro Selic, prefixado e IPCA+ pelo valor
+  líquido no fim do prazo (tabela regressiva de IR, isenção de LCI/LCA, custódia de 0,20% ao ano no Tesouro) e quanto
+  cada um equivale em CDB % do CDI. **Vencimentos**: a pessoa informa a data de cada título e o app mostra o que vence.
+- **Planilhas** (CSV para Excel e Google Planilhas): carteira, compras e vendas, imposto e gastos (`/api/exportar/{tipo}`).
+- **Verificação em duas etapas** com app autenticador (TOTP, RFC 6238, em `usuarios.py`): com ela ligada, entrar com
+  senha, com Google ou criar nova senha pede também o código.
+
+Não feito, porque depende de contrato ou conta de quem publica: Open Finance (sincronizar bancos e corretoras
+automaticamente, por um agregador como Pluggy ou Belvo), app nas lojas (contas de desenvolvedor Google Play e Apple),
+fundos de investimento, criptomoedas e conta compartilhada da família.
 
 ## Auditoria das recomendações, planos consagrados e memória
 

@@ -107,7 +107,7 @@ def fake_create(**kw):
             "fatores": ["Fator 1", "Fator 2", "Fator 3"]}))
     if "planejador" in sysp:
         enum = kw["output_config"]["format"]["schema"]["properties"]["carteira"]["items"]["properties"]["ativo"]["enum"]
-        cart = [("TESOURO_SELIC", 20), ("TESOURO_IPCA", 25), ("BOVA11", 10), ("ITUB4", 5), ("HGLG11", 8), ("KNCR11", 7), ("IVVB11", 15), ("GOLD11", 5), ("INVENTADO3", 5)]
+        cart = [("TESOURO_SELIC", 20), ("TESOURO_IPCA", 25), ("BOVA11", 10), ("ITUB4", 5), ("HGLG11", 8), ("KNCR11", 7), ("IVVB11", 15), ("GOLD11", 10)]
         payload = json.loads(kw["messages"][0]["content"])
         if "objetivo" in payload:  # objetivo de prazo médio: a IA deixa a carteira bem mais conservadora
             return Msg(json.dumps({"objetivo_analise": {"resumo": "Você quer juntar R$ 150 mil para a entrada de um apartamento em 5 anos, investindo R$ 2.000 por mês.",
@@ -118,10 +118,14 @@ def fake_create(**kw):
                 "alvo_motivo": "Prazo de 5 anos pede mais renda fixa.", "carteira": [{"ativo": a, "peso": w, "motivo": "Serve à meta: " + a} for a, w in
                 [("TESOURO_IPCA", 45), ("TESOURO_SELIC", 35), ("BOVA11", 10), ("KNCR11", 5), ("IVVB11", 5)]],
                 "acoes": [{"ativo": "PETR4", "acao": "REDUZIR", "motivo": "Risco alto para o prazo."}], "alertas": []}))
+        cart = [(a, w) for a, w in cart if a in enum]  # como a IA de verdade: só ativos permitidos, pesos somando 100%
+        tot = sum(w for _, w in cart)
+        cart = [(a, round(w * 100 / tot, 2)) for a, w in cart]
+        cart[0] = (cart[0][0], round(cart[0][1] + 100 - sum(w for _, w in cart), 2))
         return Msg(json.dumps({"resumo": "Carteira concentrada em ações.", "alvo": {"renda_fixa": 50, "acao": 18, "fii": 15, "exterior": 12, "cambio": 5},
             "alvo_motivo": "Selic alta.", "carteira": [{"ativo": a, "peso": w, "motivo": "Porque " + a,
                 **({"porque": "Rendeu 38,4% em 12 meses, bem acima do CDI.", "contra": "Oscila com a bolsa."} if a == "BOVA11" else {})}
-                for a, w in cart if a in enum or a == "INVENTADO3"],
+                for a, w in cart if a in enum],
             "acoes": [{"ativo": "PETR4", "acao": "REDUZIR", "motivo": "Concentração."}], "alertas": ["Sem reserva de emergência"]}))
     return Msg("{}")
 class FakeStream:

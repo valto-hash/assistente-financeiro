@@ -17,12 +17,17 @@ import acertos
 import armazem
 import avisos
 import checagem
+import copiloto
+import prova
+import empresa as emp
 import corretora
 import estrategias
 import contas as cmod
 import fundamentos
 import gastos as gmod
 import investimentos as inv
+import ir as irmod
+import rendafixa
 import memoria
 import referencias
 import simulador
@@ -104,6 +109,7 @@ class Pos(BaseModel):
     saldo: float = 0
     pct: float = 100
     renda: float = 0  # quanto a pessoa diz que recebe por mês de proventos com o ativo (R$), em ações e FIIs
+    venc: str | None = None  # vencimento do título de renda fixa (AAAA-MM-DD), se a pessoa informar
 
 
 class AnReq(BaseModel):
@@ -302,7 +308,8 @@ def metrics(t):
     tk = yf.Ticker(YF.get(t, t + ".SA"))
     h = tk.history(period="1y")
     bruto = h["Close"].dropna()
-    c = sim.limpar(bruto[bruto > 0])  # tira cotações erradas do Yahoo antes das contas
+    conf_, suspeito = sim.ultimo_confirmado(bruto[bruto > 0])  # salto de mais de 40% no último pregão: usa o anterior
+    c = sim.limpar(conf_)  # tira cotações erradas do Yahoo antes das contas
     if len(c) < 60: raise ValueError("histórico insuficiente para " + t)
     d = c.diff()
     rsi = 100 - 100 / (1 + d.clip(lower=0).rolling(14).mean() / (-d.clip(upper=0)).rolling(14).mean())
@@ -319,7 +326,8 @@ def metrics(t):
             "queda_max_12m": round(float((c / c.cummax() - 1).min() * 100), 1),
             "dividend_yield_12m": round(div12 / p * 100, 2),
             "giro_dia": sim.giro_diario(bruto, h["Volume"]) if "Volume" in h and t not in YF else None,
-            "serie": [round(float(x), 2) for x in c.iloc[::5].tolist() + [p]]}
+            "serie": [round(float(x), 2) for x in c.iloc[::5].tolist() + [p]],
+            "preco_nao_confirmado": suspeito}
 
 
 def news(q, n=6):
@@ -385,13 +393,18 @@ def _market(t, ia=True):
     regra = regras.analise_ativo(m, classe(t))  # as regras sempre rodam: são a segunda opinião da IA
     dados = {"ativo": t, "nome": nome(t), "metricas": {k: v for k, v in m.items() if k != "serie"},
              "noticias": [x["titulo"] for x in n]}
-    a = ask_json(PROMPT, dados, SCH_ATIVO) if ia else {}
+    a = ask_json(PROMPT, dados, SCH_ATIVO) if ia and not m.get("preco_nao_confirmado") else {}
+    if a and str(a.get("decisao", "")).strip().upper() not in ("COMPRAR", "VENDER", "MANTER"):
+        a = {}  # decisão inválida: a resposta inteira da IA é descartada e vale a das regras
     fonte = "ia" if a else "regras"
     if not a: a = regra  # sem IA (ou se ela falhar): indicadores de preço
     dec = str(a.get("decisao", "")).strip().upper()
-    if dec not in ("COMPRAR", "VENDER", "MANTER"): dec = "MANTER"  # resposta inválida nunca vira ação
+    dec_invalida = dec not in ("COMPRAR", "VENDER", "MANTER")
+    if dec_invalida: dec = "MANTER"  # resposta inválida nunca vira ação
     resumo, riscos = str(a.get("resumo", ""))[:600], [str(x)[:200] for x in a.get("riscos", [])][:4]
     confianca, consenso, conf = num(a.get("confianca")), None, None
+    if dec_invalida or confianca is None or not 0 <= confianca <= 100:
+        confianca = None  # confiança fora de 0 a 100 (ou de uma resposta inválida) não é mostrada
     p, alvo, stop = m.get("preco"), num(a.get("alvo")), num(a.get("stop"))
     niveis_ok = bool(p and alvo and stop and p * 0.5 <= stop < p < alvo <= p * 2)
     if fonte == "ia":
@@ -407,7 +420,13 @@ def _market(t, ia=True):
            "alvo": alvo, "stop": stop, "resumo": resumo, "riscos": riscos,
            "metricas": m, "noticias": n, "ia": fonte == "ia", "fonte": fonte,
            "regras": {"decisao": regra["decisao"], "confianca": regra["confianca"]}, "consenso": consenso,
-           "confianca_ia": confianca if consenso == "divergem" else None, "checagem": conf.resumo() if conf else None}
+           "confianca_ia": confianca if consenso == "divergem" else None, "checagem": conf.resumo() if conf else None,
+           "sinal_comprovado": sinais_comprovados().get(dec) if dec in ("COMPRAR", "VENDER") else None}
+    if m.get("preco_nao_confirmado"):  # sem sinal até a cotação se confirmar: nada de ordem em cima de um preço que pode estar errado
+        out.update(decisao="MANTER", confianca=None, consenso=None, alvo=None, stop=None,
+                   resumo="A cotação do último pregão variou mais de 40% e ainda não foi confirmada: o app usa o preço do pregão "
+                          "anterior e não dá sinal de compra ou venda até confirmar. Confira o preço na sua corretora.")
+        return out
     try:  # histórico de acertos: guarda os sinais de compra e venda para conferir depois de 3, 6 e 12 meses
         acertos.registrar(t, regra["decisao"], m.get("preco"), "regras", regra.get("confianca"))
         if fonte == "ia": acertos.registrar(t, dec, m.get("preco"), "ia", confianca, consenso)
@@ -640,6 +659,62 @@ SCH_OBJETIVO = obj(resumo=STR, metas=arr(obj(descricao=STR, prazo_anos=NUM, valo
                    liquidez=enum("ALTA", "MEDIA", "BAIXA"), influencia=STR, atencao=arr(STR))
 
 
+def estrutura_ia(ia, permitidos):
+    """Erros de estrutura na carteira devolvida pela IA. Qualquer um faz a resposta inteira ser descartada (vale a das
+    regras): uma resposta com pesos que não somam 100%, peso negativo ou ativo que não existe indica que a IA falhou, e
+    corrigir os números dela por conta própria esconderia o problema."""
+    p = []
+    cart = ia.get("carteira")
+    if not isinstance(cart, list) or not cart:
+        return ["sem carteira"]
+    vistos, soma = set(), 0.0
+    for x in cart:
+        a = norm(str((x or {}).get("ativo", ""))) if isinstance(x, dict) else ""
+        w = num((x or {}).get("peso")) if isinstance(x, dict) else None
+        if a not in permitidos: p.append(f"ativo desconhecido ({a or '?'})")
+        if w is None or not 0 < w <= 100: p.append(f"peso inválido em {a or '?'} ({w})")
+        if a in vistos: p.append(f"{a} repetido")
+        vistos.add(a); soma += w or 0
+    if abs(soma - 100) > 1: p.append(f"pesos somam {regras.br(soma, 1)}%")
+    alvo = ia.get("alvo")
+    if not isinstance(alvo, dict) or set(alvo) - set(CORE) or any((num(v) or 0) < 0 for v in alvo.values()) \
+            or abs(sum(num(v) or 0 for v in alvo.values()) - 100) > 1:
+        p.append("divisão por classe inválida")
+    return p[:5]
+
+
+def conferir_objetivo(obj_ia, texto):
+    """Os números que a IA tirou do objetivo (prazo, valor da meta, aporte) têm de estar no texto da pessoa. Quando as
+    regras acham o número no texto, vale o das regras. Devolve (análise corrigida, lista de divergências)."""
+    r = regras.objetivo(texto)
+    no_texto = [abs(v) for v in checagem.numeros(texto, crus=True)]
+    tem = lambda v: any(abs(v - n) <= max(0.01 * n, 0.5) for n in no_texto)
+    rm = (r.get("metas") or [{}])[0]
+    div = []
+    metas = obj_ia.get("metas") or []
+    for i, m in enumerate(metas):
+        for campo, ref, nome in (("prazo_anos", rm.get("prazo_anos") or 0, "o prazo"), ("valor_alvo", rm.get("valor_alvo") or 0, "o valor da meta")):
+            v = m.get(campo) or 0
+            if not v:
+                continue
+            if i == 0 and ref and abs(v - ref) > max(0.02 * ref, 0.5):
+                div.append(f"a IA entendeu {nome} como {regras.br(v, 0) if campo == 'prazo_anos' else regras.brl(v, 0)}, "
+                           f"mas o texto diz {regras.br(ref, 0) if campo == 'prazo_anos' else regras.brl(ref, 0)}")
+                m[campo] = ref
+            elif not ref and not tem(v):
+                div.append(f"a IA citou {nome} {regras.br(v, 0)}, que não está no texto")
+                m[campo] = 0
+    ap, ref = obj_ia.get("aporte_mensal") or 0, r.get("aporte_mensal") or 0
+    if ap and ((ref and abs(ap - ref) > max(0.02 * ref, 0.5)) or (not ref and not tem(ap))):
+        div.append(f"a IA entendeu um aporte de {regras.brl(ap, 0)} por mês, que não bate com o texto")
+        obj_ia["aporte_mensal"] = ref
+    if not metas and (rm.get("prazo_anos") or rm.get("valor_alvo")):
+        obj_ia["metas"] = r["metas"]
+    if div:  # o que a IA escreveu a partir dos números errados não vale; a análise passa a ser a das regras
+        obj_ia.update(resumo=r["resumo"], liquidez=r["liquidez"], metas=r["metas"], aporte_mensal=r["aporte_mensal"])
+    return obj_ia, div
+
+
 def ler_objetivo(x):
     """Valida a análise do objetivo devolvida pela IA."""
     if not isinstance(x, dict): return None
@@ -697,7 +772,8 @@ def montar_carteira(ia, perfil_ef, atual, sinais, com_objetivo=False):
         if alvo[c] <= 0: continue
         g = {a: w for a, w in pesos.items() if classe(a) == c}
         if not g:  # IA não escolheu nada nesta classe: usa os atuais que não têm sinal de venda + ETFs padrão
-            meus = {a: v for a, v in atual.items() if classe(a) == c and v > 0 and sinais.get(a) != "VENDER"}
+            meus = {a: v for a, v in atual.items() if classe(a) == c and v > 0
+                    and not (sinais.get(a) == "VENDER" and sinais_comprovados()["VENDER"])}  # sinal sem vantagem comprovada não tira ativo
             g = {k: v * (0.5 if meus else 1) for k, v in {**regras.NUCLEO_PADRAO, **NUCLEOS.get(perfil_ef, {})}[c].items()}
             tot = sum(meus.values())
             for a, v in meus.items():
@@ -739,7 +815,7 @@ CONTRA_PADRAO = {
 PIOR_CRISE = {p: -float(d["limite"]) for p, d in teste_perfil.DEFINICOES.items()}
 
 
-def otimizar_risco(pesos, alvo, perfil_ef, meta, anos, inicial, mensal, pan, pos, risco_anterior=None):
+def otimizar_risco(pesos, alvo, perfil_ef, meta, anos, inicial, mensal, pan, pos, risco_anterior=None, liquidez=None):
     """Testa a carteira com mais e menos risco (renda fixa x resto) em 2.000 cenários e nas crises reais e escolhe,
     entre as que caem menos do que o perfil aceita na pior crise:
     - com meta alcançável: a que mais vezes chega à meta (empate de até 2 p.p.: a menos arriscada);
@@ -750,6 +826,9 @@ def otimizar_risco(pesos, alvo, perfil_ef, meta, anos, inicial, mensal, pan, pos
     if tr <= 0 or tf <= 0 or (inicial <= 0 and mensal <= 0):
         return None
     teto = min(100 - PERFIS[perfil_ef]["renda_fixa"] + 10, 95)  # no máximo 10 p.p. mais arriscada que o perfil
+    teto = min(teto, 100 - teste_perfil.DEFINICOES[perfil_ef]["rf_min"])  # nunca abaixo da renda fixa mínima do perfil
+    if liquidez in ("ALTA", "MEDIA"):  # dinheiro com data em até 5 anos: a busca só pode deixar a carteira mais segura
+        teto = min(teto, tr)
     cands = {}
     for d in (-30, -20, -10, 0, 10):
         nr = min(max(tr + d, 0), teto if d > 0 else 100)
@@ -1025,6 +1104,9 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
             return math.copysign(n * pu, dif), n
         acao_r, motivo_r = regras.acao_mantido({**i, "pl_pct": an.get("pl_pct")}, peso_alvo, total, i["sinal"], aporte)
         x = ia.get(t, {})
+        if m.get("preco_nao_confirmado"):  # cotação de hoje não confirmada: nenhuma ordem com quantidade
+            acao_r, motivo_r, x = "MANTER", ("A cotação de hoje variou mais de 40% e não foi confirmada: antes de comprar ou vender, "
+                                            "confira o preço na corretora. O app volta a sugerir quando o preço se confirmar."), {}
         acao = str(x.get("acao", "")).upper()
         coerente = (acao in VENDAS and dif < 0) or (acao == "AUMENTAR" and dif > 0) or acao == "MANTER"
         if not (acao in ("AUMENTAR", "MANTER") + VENDAS and coerente):  # IA ausente ou incoerente com os pesos: usa as regras
@@ -1256,7 +1338,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             if c != "renda_fixa" and not m: continue
             # ativo novo sem 3 anos de histórico ou que negocia pouco não entra na lista (os que a pessoa já tem, sim)
             if c in ("acao", "fii") and a not in held and a not in ETF_ACAO and not regras.elegivel(m, c): continue
-            if a not in held and m.get("dados_parados"): continue  # preço parado na fonte (ex.: ETFs de renda fixa no Yahoo)
+            if a not in held and (m.get("dados_parados") or m.get("preco_nao_confirmado")): continue  # preço parado ou não confirmado
             if (ad := regras.alerta_dividendos(m, c, taxas.get("cdi"))): extra["alerta"] = ad
             lista.append({"ativo": a, "nome": nm, "classe": c, "descricao": desc, **extra})
         permitidos = sorted({x["ativo"] for x in lista} | set(held))
@@ -1344,6 +1426,10 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         sinais = {i["ticker"]: i["sinal"] for i in itens}
         fonte = "estrategia" if plano_est else "ia" if ia.get("carteira") else "regras"
         otimizacao, ia_reprovada = None, None
+        if fonte == "ia" and (erros_ia := estrutura_ia(ia, set(permitidos))):
+            ia_reprovada = {"motivos": ["A resposta da IA veio com erro: " + "; ".join(erros_ia) + "."]}
+            print("resposta da IA descartada:", erros_ia, flush=True)
+            fonte = "regras"
         if fonte == "estrategia":  # divisão fixa da estratégia escolhida: sem IA e sem ajuste pelo mercado
             obj_an = regras.objetivo(objetivo) if objetivo else None
             alvo, pesos, motivos = dict(plano_est["classes"]), dict(plano_est["ativos"]), dict(plano_est["motivos"])
@@ -1360,8 +1446,13 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             textos = {norm(str(x.get("ativo", ""))): x for x in ia.get("carteira", []) if isinstance(x, dict)}
             obj_da_ia = bool(obj_an)
             if objetivo and not obj_an: obj_an = regras.objetivo(objetivo)  # a IA não analisou o objetivo: usa as regras
+            div_obj = []
+            if objetivo and obj_da_ia:
+                obj_an, div_obj = conferir_objetivo(obj_an, objetivo)
             # auditoria antes de mostrar: se a carteira da IA não passar numa checagem que bloqueia, vale a das regras
             bloq = [c for c in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos)) if c["bloqueia"]]
+            if div_obj:  # a carteira da IA foi montada sobre um prazo ou valor que a pessoa não escreveu
+                bloq.append({"titulo": "A IA entendeu o seu objetivo errado", "detalhe": "; ".join(div_obj) + "."})
             if bloq:
                 ia_reprovada = {"motivos": [f"{c['titulo']}: {c['detalhe']}" for c in bloq]}
                 print("auditoria reprovou a carteira da IA:", ia_reprovada["motivos"], flush=True)
@@ -1386,7 +1477,11 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             if mem_cons and mem_cons["dias"] <= 30 and not any(m.startswith(("perfil", "o objetivo", "a estratégia")) for m in mem_cons["mudancas"]):
                 risco_ant = 100 - mem_cons["anterior"].get("renda_fixa", 0)
             otimizacao = otimizar_risco(pesos, alvo, perfil_ef, meta_p.get("valor_alvo") or 0, meta_p.get("prazo_anos") or 0,
-                                        total, aporte_p, pan, r.pos, risco_ant)
+                                        total, aporte_p, pan, r.pos, risco_ant, (obj_an or {}).get("liquidez"))
+            if otimizacao and any(c["bloqueia"] for c in checagens_duras(otimizacao["pesos"], otimizacao["alvo"], perfil_ef, obj_an, held, univ,
+                                                                         _specs(otimizacao["pesos"], r.pos))):
+                print("otimização descartada: a carteira otimizada não passou na auditoria", flush=True)
+                otimizacao = None  # rede de segurança: a carteira mostrada nunca pode reprovar numa checagem que bloqueia
             if otimizacao:
                 pesos, alvo = otimizacao.pop("pesos"), otimizacao.pop("alvo")
                 alvo_motivo += " " + otimizacao["texto"]
@@ -1609,7 +1704,9 @@ def limpar_carteira(d):
         t = norm(t)
         if OKT.match(t):
             pos[t] = {k: round(min(max(float(v), 0), 1e12), 6) for k, v in p.model_dump(exclude_defaults=True).items()
-                      if v == v}
+                      if k != "venc" and v == v}
+            if p.venc and re.fullmatch(r"20\d{2}-\d{2}-\d{2}", p.venc):
+                pos[t]["venc"] = p.venc
     extra = list(dict.fromkeys(t for t in (norm(x) for x in d.extra[:300]) if OKT.match(t)))
     perfil = d.perfil if d.perfil in PERFIS else "não informado"
     est = {"estrategia": d.estrategia} if d.estrategia in ESTRATEGIA_NOMES and d.estrategia != estrategias.PADRAO else {}
@@ -1899,6 +1996,8 @@ class GastoReq(BaseModel):
     descricao: str
     valor: float
     categoria: str | None = None
+    cartao: str | None = None  # id do cartão: a compra entra na fatura certa
+    parcelas: int = 1
 
 
 class GastoEdReq(BaseModel):
@@ -1921,10 +2020,71 @@ def gastos_criar(req: Request, r: list[GastoReq], authorization: str = Header(""
     uid = auth(req, authorization)
     if not 0 < len(r) <= 200: raise HTTPException(400, "Envie de 1 a 200 lançamentos.")
     try:
-        criados, _ = gmod.adicionar(uid, [x.model_dump() for x in r])
+        comuns = [x.model_dump(exclude={"cartao", "parcelas"}) for x in r if not x.cartao]
+        criados = gmod.adicionar(uid, comuns)[0] if comuns else []
+        for x in r:
+            if x.cartao:
+                criados += gmod.adicionar_compra(uid, x.model_dump())
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"criados": criados}
+
+
+class RapidoReq(BaseModel):
+    texto: str
+    confirmar: bool = True  # False: só mostra como o app entendeu, sem lançar
+
+
+def lancar_texto(uid, texto, confirmar=True):
+    """Frase livre ("gastei 50 no mercado", "comprei TV 2400 em 10x no Nubank") -> lançamento."""
+    x = gmod.interpretar(texto, date.today(), gmod.cartoes(uid))
+    if not x:
+        raise ValueError("Não encontrei o valor. Exemplo: \"gastei 52,90 no mercado ontem\".")
+    if not confirmar:
+        return {"entendido": x, "criados": []}
+    criados = gmod.adicionar_compra(uid, {**x, "origem": "rapido"}) if x.get("cartao") else gmod.adicionar(uid, [x], origem="rapido")[0]
+    return {"entendido": x, "criados": criados}
+
+
+@app.post("/api/gastos/rapido")
+def gastos_rapido(req: Request, r: RapidoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if not 0 < len(r.texto.strip()) <= 300: raise HTTPException(400, "Escreva o gasto em até 300 letras.")
+    try:
+        return lancar_texto(uid, r.texto, r.confirmar)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class CartaoReq(BaseModel):
+    id: str | None = None
+    nome: str = ""
+    fecha: int = 1
+    vence: int = 10
+    limite: float = 0
+
+
+@app.get("/api/cartoes")
+def cartoes_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    return {"cartoes": gmod.faturas(uid)}
+
+
+@app.post("/api/cartoes")
+def cartoes_salvar(req: Request, r: CartaoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        return gmod.salvar_cartao(uid, r.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/cartoes/{cid}")
+def cartoes_apagar(cid: str, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: gmod.apagar_cartao(uid, cid)
+    except KeyError: raise HTTPException(404, "Cartão não encontrado.")
+    return {"ok": True}
 
 
 @app.put("/api/gastos/{gid}")
@@ -2061,6 +2221,377 @@ def b3_apagar(req: Request, authorization: str = Header("")):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- previsão do saldo, conferência com o banco e perguntas
+
+@app.get("/api/previsao")
+def previsao_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    return copiloto.previsao(uid, orcamento(uid), itens_contas(uid))
+
+
+class SaldoReq(BaseModel):
+    valor: float
+
+
+@app.post("/api/saldo")
+def saldo_conferir(req: Request, r: SaldoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        conf = copiloto.conferir(uid, r.valor)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {**conf, "previsao": copiloto.previsao(uid, orcamento(uid), itens_contas(uid))}
+
+
+def contexto_pessoa(uid):
+    """Os números da pessoa que as respostas podem usar (e contra os quais a resposta da IA é conferida)."""
+    hoje = date.today()
+    orc = orcamento(uid)
+    g = gmod.resumo(uid)
+    prev = copiloto.previsao(uid, orc, itens_contas(uid))
+    pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
+    fat = [{**c, "faturas": [{k: f[k] for k in ("mes", "vencimento", "total")} for f in c["faturas"]]} for c in gmod.faturas(uid)]
+    em7 = (hoje + timedelta(days=7)).isoformat()
+    ctx = {"hoje": hoje.isoformat(), "orcamento": orc,
+           "gastos": {k: g[k] for k in ("mes", "receitas", "gastos", "saldo", "categorias", "tem_dados", "media_gastos_3m")},
+           "previsao": {k: v for k, v in prev.items() if k != "serie"}, "cartoes": fat,
+           "contas": [{"nome": e["descricao"], "valor": -e["valor"], "data": e["data"]} for e in prev["proximos"] if e["tipo"] == "conta" and e["data"] <= em7],
+           "carteira_custo": round(sum((p.get("qtd") or 0) * (p.get("pm") or 0) + (p.get("saldo") or 0) for p in pos.values()), 2),
+           "liquidez": round(sum((p.get("saldo") or 0) for t, p in pos.items() if t in LIQUIDOS), 2)}
+    try:
+        x = imposto(uid)
+        ctx["imposto"] = {"a_pagar": x["a_pagar"], "prejuizo_a_compensar": x["prejuizo_a_compensar"]}
+        if x["operacoes"]:
+            pl = plano_imposto(uid)
+            ctx["imposto"]["plano"] = {k: pl[k] for k in ("vendas_acoes_mes", "folga_isencao", "imposto_do_mes")}
+    except Exception as e:
+        print("contexto: imposto indisponível:", repr(e)[:150], flush=True)
+    return ctx
+
+
+class PerguntaReq(BaseModel):
+    pergunta: str
+
+
+@app.post("/api/perguntar")
+def perguntar(req: Request, r: PerguntaReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if not 2 <= len(r.pergunta.strip()) <= 400: raise HTTPException(400, "Escreva a pergunta em até 400 letras.")
+    usa_ia = IA_ATIVA and planos.premium(uid)
+    out = copiloto.responder(r.pergunta, contexto_pessoa(uid), ask_json if usa_ia else None)
+    return {**out, "sugestoes": out.get("sugestoes") or copiloto.SUGESTOES}
+
+
+# ---------------------------------------------------------------- versão para empresas (MEI, ME, EPP)
+
+def _emp_escrita(uid):
+    if not planos.premium(uid):
+        raise HTTPException(402, "A versão para empresas é do Premium. Assine para controlar o caixa da sua empresa.")
+
+
+@app.get("/api/empresa")
+def empresa_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if not emp.tem_empresa(uid):
+        return {"ativa": False, "regimes": {"mei": "MEI", "simples": "Simples Nacional (ME ou EPP)", "outro": "Lucro Presumido ou Real"},
+                "anexos": {k: v["nome"] for k, v in emp.ANEXOS.items()}, "premium": planos.premium(uid)}
+    return {"ativa": True, **emp.painel(uid), "premium": planos.premium(uid)}
+
+
+class EmpPerfilReq(BaseModel):
+    nome: str = ""
+    cnpj: str = ""
+    regime: str = "mei"
+    anexo: str = "III"
+    abertura: str = ""
+    rbt12_informado: float = 0
+    folha_12m_informada: float = 0
+    das_mei: float = 0
+    socios: int = 1
+
+
+@app.put("/api/empresa/perfil")
+def empresa_perfil(req: Request, r: EmpPerfilReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    try:
+        return emp.salvar_perfil(uid, r.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class EmpLancReq(BaseModel):
+    tipo: str
+    descricao: str
+    valor: float
+    vencimento: str
+    pago_em: str | None = None
+    categoria: str | None = None
+    contraparte: str = ""
+    repetir: int = 1
+
+
+@app.post("/api/empresa/lancamentos")
+def empresa_lancar(req: Request, r: EmpLancReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    if not emp.tem_empresa(uid): raise HTTPException(400, "Cadastre a empresa primeiro.")
+    try:
+        return {"criados": emp.adicionar(uid, r.model_dump(exclude={"repetir"}), r.repetir)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class EmpEdReq(BaseModel):
+    descricao: str | None = None
+    valor: float | None = None
+    vencimento: str | None = None
+    pago_em: str | None = None
+    categoria: str | None = None
+    contraparte: str | None = None
+    marcar_pago: bool | None = None  # True: pago/recebido hoje; False: volta a ficar em aberto
+
+
+@app.put("/api/empresa/lancamentos/{mid}")
+def empresa_editar(mid: str, req: Request, r: EmpEdReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    mud = r.model_dump(exclude={"marcar_pago"}, exclude_none=True)
+    if r.marcar_pago is not None:
+        mud["pago_em"] = date.today().isoformat() if r.marcar_pago else None
+    try:
+        return emp.editar(uid, mid, mud)
+    except KeyError:
+        raise HTTPException(404, "Lançamento não encontrado.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/empresa/lancamentos/{mid}")
+def empresa_apagar_lanc(mid: str, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: emp.apagar(uid, mid)
+    except KeyError: raise HTTPException(404, "Lançamento não encontrado.")
+    return {"ok": True}
+
+
+@app.post("/api/empresa/saldo")
+def empresa_saldo(req: Request, r: SaldoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    try: emp.definir_saldo(uid, r.valor)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/empresa/rapido")
+def empresa_rapido(req: Request, r: RapidoReq, authorization: str = Header("")):
+    """Frase livre: "vendi 350 no pix para a Maria", "paguei 1200 de aluguel", "recebo 2000 do cliente X dia 15/12"."""
+    uid = auth(req, authorization)
+    _emp_escrita(uid)
+    if not emp.tem_empresa(uid): raise HTTPException(400, "Cadastre a empresa primeiro.")
+    try:
+        x = gmod.interpretar(r.texto, date.today())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    t = cmod.sem_acento(r.texto).lower()
+    entrada = bool(re.search(r"\b(vendi|venda|recebi|recebo|receber|entrou|caiu|faturei|cliente pagou)\b", t))
+    futuro = bool(re.search(r"\b(vou|vai|recebo|receber|pagar|vence|vencimento|a pagar|a receber)\b", t)) or x["data"] > date.today().isoformat()
+    desc = re.sub(r"(?i)\b(vendi|venda de|paguei|pagar|pago|recebi|recebo|receber|vou|vai|faturei)\b", " ", x["descricao"])
+    desc = " ".join(desc.split()) or ("Venda" if entrada else "Pagamento")
+    desc = desc[:1].upper() + desc[1:]
+    m = {"tipo": "entrada" if entrada else "saida", "descricao": desc, "valor": abs(x["valor"]), "vencimento": x["data"],
+         "pago_em": None if futuro else x["data"]}
+    if not r.confirmar:
+        return {"entendido": {**m, "categoria": emp.categoria_auto(m["descricao"], m["tipo"])}, "criados": []}
+    try:
+        criados = emp.adicionar(uid, m)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"entendido": criados[0], "criados": criados}
+
+
+@app.delete("/api/empresa")
+def empresa_apagar(req: Request, authorization: str = Header("")):
+    emp.apagar_tudo(auth(req, authorization))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- operações, imposto de renda e declaração
+
+class OperacaoReq(BaseModel):
+    data: str
+    ticker: str
+    tipo: str
+    qtd: float
+    preco: float
+
+
+@app.get("/api/operacoes")
+def operacoes_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    return {"itens": irmod.operacoes(uid), "b3": len([m for m in _b3(uid).get("movs", []) if m.get("tipo") in ("compra", "venda")])}
+
+
+@app.post("/api/operacoes")
+def operacoes_criar(req: Request, r: OperacaoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    t = norm(r.ticker)
+    if not OKT.match(t): raise HTTPException(400, "Código de ativo inválido.")
+    try:
+        return irmod.registrar(uid, r.data, t, r.tipo, r.qtd, r.preco)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/operacoes/{oid}")
+def operacoes_apagar(oid: str, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: irmod.apagar(uid, oid)
+    except KeyError: raise HTTPException(404, "Operação não encontrada.")
+    return {"ok": True}
+
+
+def _rf_saldos(uid):
+    pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
+    return {t: p.get("saldo", 0) for t, p in pos.items() if t in RF and p.get("saldo")}
+
+
+def imposto(uid, ano=None):
+    b3 = _b3(uid)
+    movs = irmod.todas(uid, b3.get("movs", []))
+    ano = ano or date.today().year - 1
+    ap = irmod.apurar(movs)
+    pend = [m for m in ap["meses"] if m["darf"] > 0 and m["vencimento"] >= date.today().isoformat()]
+    return {"meses": ap["meses"][-24:], "a_pagar": pend, "prejuizo_a_compensar": ap["prejuizo_a_compensar"],
+            "declaracao": irmod.declaracao(movs, b3.get("proventos", []), ano, _rf_saldos(uid)),
+            "operacoes": len(movs), "tem_b3": bool(b3.get("movs")),
+            "aviso": "Conta feita com as operações que o app conhece (planilha da B3 e as registradas aqui). Confira com o informe "
+                     "de rendimentos da corretora antes de pagar ou declarar: o app não substitui um contador."}
+
+
+def _precos_atuais(ts):
+    ts = [t for t in ts if irmod.tipo_ativo(t)]
+    if not ts: return {}
+    with ThreadPoolExecutor(8) as ex:
+        return {t: p for t, p in zip(ts, ex.map(lambda t: _seguro(sim.ultimo_preco, t), ts)) if p}
+
+
+def _seguro(fn, *a):
+    try: return fn(*a)
+    except Exception: return None
+
+
+def plano_imposto(uid):
+    movs = irmod.todas(uid, _b3(uid).get("movs", []))
+    pos = irmod.apurar(movs)["posicao"]
+    return irmod.planejar(movs, _precos_atuais(list(pos)))
+
+
+@app.get("/api/ir/planejar")
+def ir_planejar(req: Request, authorization: str = Header("")):
+    return plano_imposto(auth(req, authorization))
+
+
+@app.get("/api/ir")
+def ir_ver(req: Request, ano: int = 0, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if ano and not 2000 <= ano <= date.today().year: raise HTTPException(400, "Ano inválido.")
+    return imposto(uid, ano or None)
+
+
+class AgendaReq(BaseModel):
+    pos: dict[str, Pos] = {}
+
+
+@app.post("/api/agenda_proventos")
+def agenda_proventos(req: Request, r: AgendaReq, authorization: str = Header("")):
+    auth(req, authorization)
+    pos = {norm(t): p.model_dump() for t, p in list(r.pos.items())[:80] if OKT.match(norm(t))}
+    chave = "agenda:" + hashlib.sha1(json.dumps(sorted((t, p["qtd"]) for t, p in pos.items())).encode()).hexdigest()
+    try:
+        return cached(chave, 6 * 3600, lambda: {**inv.agenda(pos, excluir=frozenset(ETF_ACAO) | frozenset(ETF_EXT) | frozenset(ETF_RF)),
+                                                 "aviso": "As próximas datas são estimadas pelo costume de cada empresa ou fundo; "
+                                                          "a data e o valor de verdade saem no anúncio oficial."})
+    except Exception as e:
+        raise HTTPException(502, "Não consegui ler os proventos agora: " + str(e)[:120])
+
+
+class RFOpcao(BaseModel):
+    tipo: str
+    taxa: float = 0
+
+
+class RFReq(BaseModel):
+    valor: float = 10000
+    dias: int = 720
+    opcoes: list[RFOpcao] = []
+
+
+@app.post("/api/rendafixa/comparar")
+def rf_comparar(r: RFReq):
+    tx = rates()
+    cdi = tx.get("cdi") or tx.get("selic") or 10.0
+    ipca = tx.get("ipca_esperado") or tx.get("ipca12") or 4.0
+    ops = [o.model_dump() for o in r.opcoes] or [{"tipo": "cdb", "taxa": 100}, {"tipo": "lci", "taxa": 90}, {"tipo": "selic"},
+                                                 {"tipo": "ipca", "taxa": tx.get("juro_real_longo") or 6}]
+    if any(o["tipo"] not in rendafixa.TIPOS for o in ops): raise HTTPException(400, "Tipo de renda fixa inválido.")
+    try:
+        out = rendafixa.comparar(ops, r.valor, r.dias, cdi, ipca, tx.get("selic"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    out["aviso"] = ("Taxas de hoje do Banco Central (CDI e Selic) e IPCA esperado pelo Focus. IPCA e CDI mudam no caminho: "
+                    "é uma comparação, não uma promessa. IOF de resgates antes de 30 dias não entra.")
+    return out
+
+
+@app.get("/api/rendafixa/vencimentos")
+def rf_vencimentos(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
+    return {"itens": rendafixa.vencimentos(pos)}
+
+
+def _csv(linhas, cab):
+    import csv, io
+    b = io.StringIO()
+    w = csv.writer(b, delimiter=";")
+    w.writerow(cab)
+    for l in linhas:
+        w.writerow([str(x).replace(".", ",") if isinstance(x, float) else x for x in l])
+    return "\ufeff" + b.getvalue()  # BOM: o Excel abre com acentos
+
+
+@app.get("/api/exportar/{tipo}")
+def exportar(tipo: str, req: Request, authorization: str = Header("")):
+    """Planilha (CSV, abre no Excel e no Google Planilhas) com os dados da pessoa."""
+    uid = auth(req, authorization)
+    if tipo == "carteira":
+        pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
+        txt = _csv([[t, p.get("qtd", ""), p.get("pm", ""), p.get("saldo", ""), p.get("renda", ""), p.get("venc", "")]
+                    for t, p in sorted(pos.items())], ["ativo", "quantidade", "preco_medio", "saldo_rs", "proventos_mes_rs", "vencimento"])
+    elif tipo == "operacoes":
+        movs = irmod.todas(uid, _b3(uid).get("movs", []))
+        txt = _csv([[m["data"], m["ticker"], m["tipo"], m["qtd"], m.get("preco") or "", m.get("origem", "b3")] for m in movs],
+                   ["data", "ativo", "tipo", "quantidade", "preco", "origem"])
+    elif tipo == "ir":
+        x = imposto(uid)
+        txt = _csv([[m["mes"], m["vendas_acoes"], m["lucro_isento"], m["imposto"], m["darf"], m["vencimento"], m["codigo"]]
+                    for m in x["meses"]], ["mes", "vendas_acoes_rs", "lucro_isento_rs", "imposto_rs", "darf_rs", "vencimento", "codigo_darf"])
+    elif tipo == "empresa":
+        its = sorted(emp.ler(uid)["itens"], key=lambda i: i["vencimento"])
+        txt = _csv([[i["vencimento"], i.get("pago_em") or "", "entrada" if i["tipo"] == "entrada" else "saída", i["descricao"], i["categoria"],
+                     i.get("contraparte", ""), i["valor"]] for i in its],
+                   ["vencimento", "pago_ou_recebido_em", "tipo", "descricao", "categoria", "cliente_ou_fornecedor", "valor_rs"])
+    elif tipo == "gastos":
+        txt = _csv([[g["data"], g["descricao"], g["valor"], g.get("categoria", ""), g.get("parcela", "")]
+                    for g in gmod.ler(uid)["itens"]], ["data", "descricao", "valor_rs", "categoria", "parcela"])
+    else:
+        raise HTTPException(404, "Tipo de exportação desconhecido.")
+    return HTMLResponse(txt, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{tipo}-{date.today().isoformat()}.csv"'})
+
+
 # ---------------------------------------------------------------- simulador do passado (e se alguém tivesse seguido o app?)
 
 _lock_simul = threading.Lock()
@@ -2170,6 +2701,49 @@ def texto_padrao(perfil, pad):
             f"Por isso, a recomendada para o perfil {perfil} segue {nome}.{num}")
 
 
+# ---------------------------------------------------------------- prova rigorosa das sugestões (prova.py)
+_lock_prova = threading.Lock()
+
+
+def _prova():
+    """Os seis testes estatísticos com dados reais. Pesado: guardado no banco por 7 dias."""
+    with _lock_prova:
+        x = armazem.ler("cache", "prova")
+        if (x and x["dados"].get("versao") == prova.VERSAO and x["dados"].get("versao_sim") == simulador.VERSAO
+                and time.time() - (x["dados"].get("calculado") or 0) < 7 * 86400):
+            return x["dados"]
+        alts = {p: {e["nome"]: e["ativos"] for e in estrategias_perfil(p)["estrategias"]
+                    if e["cabe"] and e["id"] not in (estrategias.PADRAO, "cdi", "modelo_fixo")} for p in PERFIS}
+        cods = [a for a in UNIVERSO if a not in RF and a != "DOLAR"]
+        r = prova.tudo(_dados_simulador(), PERFIS, NUCLEOS, alts, cods)
+        r.update(calculado=time.time(), versao_sim=simulador.VERSAO)
+        armazem.gravar("cache", "prova", json.loads(json.dumps(r, default=float)))
+        return r
+
+
+def sinais_comprovados():
+    """Os sinais de compra e venda só valem como sugestão quando a prova rigorosa comprovou vantagem (teste de permutação).
+    Sem isso, aparecem como informação: não mexem na carteira e não viram aviso."""
+    def ler():
+        x = armazem.ler("cache", "prova")
+        s = ((x or {}).get("dados") or {}).get("sinais") or {}
+        return {t: bool((s.get(t) or {}).get("comprovado")) for t in ("COMPRAR", "VENDER")} if s else dict(prova.SINAIS_INICIAL)
+    try:
+        return cached("sinais_comprovados", 3600, ler)
+    except Exception:
+        return dict(prova.SINAIS_INICIAL)
+
+
+@app.get("/api/prova")
+def prova_ep(req: Request, authorization: str = Header("")):
+    auth(req, authorization)
+    try:
+        return cached("prova", 6 * 3600, _prova, ok=lambda v: bool(v.get("perfis")), ttl_falha=600)
+    except Exception as e:
+        print("prova rigorosa falhou:", repr(e)[:300], flush=True)
+        raise HTTPException(502, "Não consegui rodar a prova rigorosa agora. Tente de novo em alguns minutos.")
+
+
 @app.get("/api/corretora")
 def corretora_ep(req: Request, authorization: str = Header("")):
     auth(req, authorization)
@@ -2216,6 +2790,9 @@ def teste_pessoal(perfil, est, inicial, mensal, anos, meta):
     if sua not in cands:
         sua = estrategias.PADRAO
     n_mes = anos_ef * 12
+    meta_pedida = meta
+    if round(anos) > anos_ef:  # prazo maior que o histórico: a chance de chegar à meta não pode ser medida aqui
+        meta = 0
     res = []
     for i, e in cands.items():
         w = e["ativos"]
@@ -2269,6 +2846,9 @@ def teste_pessoal(perfil, est, inicial, mensal, anos, meta):
         texto = texto.replace("com os seus números", "com valores de exemplo (você ainda não informou quanto tem e quanto aplica)")
     if round(anos) > anos_ef:
         texto += f" Seu prazo é de {round(anos)} anos; o histórico disponível permite testar até {anos_ef}."
+        if meta_pedida > 0:
+            texto += (f" Por isso este teste não mede a chance de chegar à sua meta de {br(meta_pedida)}: a Simulação do futuro "
+                      "faz essa conta com o prazo todo.")
     return {"anos": anos_ef, "periodos": len(res[0]["finais"]), "inicial": inicial, "mensal": mensal, "meta": meta or None,
             "aplicado": aplicado, "exemplo": padrao, "estrategias": out, "sua": sua, "texto": texto,
             "melhor": ({"id": melhor["id"], "nome": melhor["nome"],
@@ -2407,7 +2987,8 @@ def _verificar(uid):
             pend[t] = {"dec": dec, "desde": time.time(), "checado": 0}
         elif t in pend and pend[t]["dec"] != dec:
             pend.pop(t)  # as regras mudaram de novo antes da confirmação
-        quer = (t in held and cfg["sinais"]) or (t in recomendados and dec == "COMPRAR" and cfg["recomendados"])
+        vale = dec in ("COMPRAR", "VENDER") and sinais_comprovados().get(dec)  # sinal sem vantagem comprovada não vira aviso
+        quer = vale and ((t in held and cfg["sinais"]) or (t in recomendados and dec == "COMPRAR" and cfg["recomendados"]))
         if t in pend and (not quer or time.time() - pend[t]["desde"] > 14 * 86400):
             pend.pop(t)
         if t in pend:
@@ -2630,6 +3211,7 @@ class GoogleReq(BaseModel):
     convite: str = ""
     uid_anterior: str = ""
     somente_entrar: bool = False
+    codigo: str = ""
 
 
 class EsqueciReq(BaseModel):
@@ -2640,11 +3222,25 @@ class RedefinirReq(BaseModel):
     email: str = ""
     codigo: str = ""
     senha: str = ""
+    codigo_2fa: str = ""
 
 
 class LoginReq(BaseModel):
     email: str = ""
     senha: str = ""
+    codigo: str = ""  # código do app autenticador, se a conta usa duas etapas
+
+
+class CodigoReq(BaseModel):
+    codigo: str = ""
+
+
+def _exigir_2fa(req, uid, codigo):
+    if usuarios.conferir_2fa(uid, codigo):
+        return
+    if codigo: falhou(req)
+    raise HTTPException(401, {"precisa_2fa": True, "msg": "Código incorreto." if codigo else
+                              "Digite o código de 6 números do seu app autenticador."})
 
 
 class SenhaReq(BaseModel):
@@ -2696,6 +3292,7 @@ def conta_google(req: Request, r: GoogleReq):
         idx = armazem.ler("email", usuarios.normalizar_email(info.get("email")))
         uid = (g or idx or {}).get("dados", {}).get("uid")
         if not uid or not armazem.ler("usuario", uid): raise HTTPException(404, "Não há conta do app para este Google.")
+        _exigir_2fa(req, uid, r.codigo)
         return {"token": usuarios.criar_sessao(uid), "usuario": usuarios.publico(uid), "nova": False}
     try:
         uid, nova = usuarios.entrar_google(info, r.convite, r.uid_anterior)
@@ -2703,6 +3300,7 @@ def conta_google(req: Request, r: GoogleReq):
         raise HTTPException(403, {"precisa_convite": True, "msg": str(e) if r.convite else "Para criar a conta, informe o código de convite."})
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if not nova: _exigir_2fa(req, uid, r.codigo)
     return {"token": usuarios.criar_sessao(uid), "usuario": usuarios.publico(uid), "nova": nova}
 
 
@@ -2748,6 +3346,11 @@ def conta_esqueci(req: Request, r: EsqueciReq):
 @app.post("/api/conta/redefinir")
 def conta_redefinir(req: Request, r: RedefinirReq):
     limitar(req)
+    idx = armazem.ler("email", usuarios.normalizar_email(r.email))
+    uid_ = ((idx or {}).get("dados") or {}).get("uid")
+    if uid_ and not usuarios.conferir_2fa(uid_, r.codigo_2fa):  # confere antes de trocar a senha
+        if r.codigo_2fa: falhou(req)
+        raise HTTPException(401, {"precisa_2fa": True, "msg": "Digite também o código do seu app autenticador."})
     try:
         uid = usuarios.redefinir_senha(r.email, r.codigo, r.senha)
     except ValueError as e:
@@ -2763,6 +3366,7 @@ def conta_entrar(req: Request, r: LoginReq):
     if not uid:
         falhou(req)
         raise HTTPException(401, "E-mail ou senha incorretos.")
+    _exigir_2fa(req, uid, r.codigo)
     return {"token": usuarios.criar_sessao(uid), "usuario": usuarios.publico(uid)}
 
 
@@ -2776,6 +3380,135 @@ def conta_sair(req: Request, authorization: str = Header("")):
     auth(req, authorization)
     usuarios.encerrar_sessao(token_de(authorization))
     return {"ok": True}
+
+
+@app.post("/api/conta/2fa/iniciar")
+def dois_fatores_iniciar(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if usuarios.dois_fatores_ativo(uid): raise HTTPException(400, "A verificação em duas etapas já está ligada.")
+    return usuarios.iniciar_2fa(uid)
+
+
+@app.post("/api/conta/2fa/ativar")
+def dois_fatores_ativar(req: Request, r: CodigoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: usuarios.ativar_2fa(uid, r.codigo)
+    except ValueError as e:
+        falhou(req)
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/conta/2fa/desativar")
+def dois_fatores_desativar(req: Request, r: CodigoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: usuarios.desativar_2fa(uid, r.codigo)
+    except ValueError as e:
+        falhou(req)
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- WhatsApp: lançar gastos por mensagem (API oficial da Meta)
+
+WA_TOKEN, WA_PHONE_ID = os.getenv("WHATSAPP_TOKEN", ""), os.getenv("WHATSAPP_PHONE_ID", "")
+WA_VERIFY, WA_SECRET = os.getenv("WHATSAPP_VERIFY_TOKEN", ""), os.getenv("WHATSAPP_APP_SECRET", "")
+WA_NUMERO = os.getenv("WHATSAPP_NUMERO", "")  # número mostrado na tela, ex.: 5511999999999
+
+
+def whatsapp_ligado():
+    return bool(WA_TOKEN and WA_PHONE_ID and WA_VERIFY and WA_SECRET)
+
+
+def wa_enviar(para, texto):
+    try:
+        requests.post(f"https://graph.facebook.com/v21.0/{WA_PHONE_ID}/messages", timeout=15,
+                      headers={"Authorization": f"Bearer {WA_TOKEN}"},
+                      json={"messaging_product": "whatsapp", "to": para, "type": "text", "text": {"body": texto[:4000]}})
+    except Exception as e:
+        print("falha ao responder no WhatsApp:", repr(e)[:200], flush=True)
+
+
+def wa_mensagem(numero, texto):
+    """Uma mensagem recebida -> resposta (texto). Separado para os testes."""
+    texto = " ".join(str(texto).split())[:300]
+    m = re.fullmatch(r"(?i)vincular\s+(\d{6})", texto)
+    if m:
+        c = armazem.ler("whatsapp_codigo", m.group(1))
+        d = (c or {}).get("dados") or {}
+        if not d or d.get("expira", 0) < time.time():
+            return "Código inválido ou vencido. Gere outro no app, em Gastos > WhatsApp."
+        armazem.gravar("whatsapp", numero, {"uid": d["uid"]})
+        armazem.gravar("whatsapp_usuario", d["uid"], {"numero": numero})
+        armazem.apagar("whatsapp_codigo", m.group(1))
+        return "Pronto! Agora é só mandar seus gastos aqui. Exemplo: gastei 52,90 no mercado ontem"
+    v = armazem.ler("whatsapp", numero)
+    uid = ((v or {}).get("dados") or {}).get("uid")
+    if not uid or not armazem.ler("usuario", uid):
+        return "Este número não está ligado a uma conta. No app, abra Gastos > WhatsApp e mande aqui: vincular <código>"
+    if texto.lower() in ("desvincular", "sair"):
+        armazem.apagar("whatsapp", numero)
+        armazem.apagar("whatsapp_usuario", uid)
+        return "Número desligado da sua conta."
+    if "?" in texto or re.match(r"(?i)(quanto|qual|quais|tenho|minha|meu|posso|vai|como est)", texto):
+        return copiloto.responder(texto, contexto_pessoa(uid))["resposta"]  # pergunta: responde pelas regras
+    try:
+        r = lancar_texto(uid, texto)
+    except ValueError as e:
+        return str(e)
+    x = r["entendido"]
+    cat = (r["criados"][0].get("categoria") if r["criados"] else None) or "sem categoria"
+    val = regras.br(abs(x["valor"]), 2)
+    parc = f" em {x['parcelas']}x" if x.get("parcelas", 1) > 1 else ""
+    return (f"Anotado: {'receita' if x['valor'] > 0 else 'gasto'} de R$ {val}{parc}, {x['descricao']} "
+            f"({cat}), dia {x['data'][8:10]}/{x['data'][5:7]}. Para desfazer, apague no app.")
+
+
+@app.get("/api/whatsapp/webhook")
+def wa_verificar(request: Request):
+    q = request.query_params
+    if whatsapp_ligado() and q.get("hub.mode") == "subscribe" and hmac.compare_digest(q.get("hub.verify_token", ""), WA_VERIFY):
+        return HTMLResponse(q.get("hub.challenge", ""))
+    raise HTTPException(403, "não autorizado")
+
+
+@app.post("/api/whatsapp/webhook")
+async def wa_receber(request: Request):
+    if not whatsapp_ligado(): raise HTTPException(404, "WhatsApp não configurado.")
+    corpo = await request.body()
+    assin = request.headers.get("x-hub-signature-256", "")
+    esperado = "sha256=" + hmac.new(WA_SECRET.encode(), corpo, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(assin, esperado): raise HTTPException(403, "assinatura inválida")
+    try:
+        dados = json.loads(corpo)
+        for ent in dados.get("entry", []):
+            for ch in ent.get("changes", []):
+                for msg in (ch.get("value") or {}).get("messages", []) or []:
+                    if msg.get("type") == "text":
+                        de = re.sub(r"\D", "", str(msg.get("from", "")))[:16]
+                        if de:
+                            threading.Thread(target=wa_enviar, args=(de, wa_mensagem(de, msg["text"].get("body", ""))), daemon=True).start()
+    except Exception as e:
+        print("webhook do WhatsApp com erro:", repr(e)[:200], flush=True)
+    return {"ok": True}
+
+
+@app.get("/api/whatsapp")
+def wa_estado(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    v = ((armazem.ler("whatsapp_usuario", uid) or {}).get("dados") or {}).get("numero")
+    return {"ligado": whatsapp_ligado(), "numero_app": WA_NUMERO or None,
+            "vinculado": ("final " + v[-4:]) if v else None}
+
+
+@app.post("/api/whatsapp/codigo")
+def wa_codigo(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if not whatsapp_ligado(): raise HTTPException(404, "O WhatsApp ainda não foi configurado neste servidor.")
+    import secrets as _s
+    c = f"{_s.randbelow(10 ** 6):06d}"
+    armazem.gravar("whatsapp_codigo", c, {"uid": uid, "expira": time.time() + 900})
+    return {"codigo": c, "numero_app": WA_NUMERO or None, "validade_min": 15}
 
 
 @app.post("/api/conta/senha")
