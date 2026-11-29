@@ -14,7 +14,8 @@ from datetime import date
 
 CLASSES = ["renda_fixa", "acao", "fii", "exterior", "cambio"]
 # regras de gestão de risco usadas por gestores profissionais (não tentam adivinhar o mercado; evitam erros caros)
-GIRO_MIN = {"acao": 10.0, "fii": 2.0}   # R$ milhões negociados por dia (mediana de 3 meses) para um ativo NOVO entrar
+GIRO_MIN = {"acao": 10.0, "fii": 2.0, "exterior": 2.0}  # R$ milhões por dia (mediana de 3 meses) para um ativo NOVO entrar (exterior: BDR)
+GIRO_MIN_ETF = 1.0                      # ETFs: o formador de mercado ajuda, mas um ETF quase sem negócio também fica de fora
 VOL_REF = {"acao": 30.0, "fii": 15.0}   # oscilação "normal" da classe; acima dela, o peso do ativo novo diminui
 ANOS_MIN = 3                            # ativo novo precisa de 3 anos de histórico (evita modismo e IPO recente)
 CDI_REF = [12.0]                        # CDI atual (% a.a.); o servidor atualiza ao ler as taxas do Banco Central
@@ -297,10 +298,18 @@ def alerta_dividendos(m, c, cdi=None):
 def elegivel(m, c):
     """Um ativo NOVO só entra como complemento se tiver histórico de 3 anos e negociar o bastante (os que você já
     tem não saem por isso; só recebem o alerta)."""
-    if not m or m.get("dados_parados"): return False  # fonte parou de atualizar o preço: não dá para confiar
+    if not m or m.get("dados_parados") or m.get("preco_nao_confirmado"): return False  # preço parado ou não confirmado
     if (m.get("anos_hist") or 0) < ANOS_MIN or m.get("ret_3a_aa") is None: return False
     g = giro(m)
-    return g is None or g >= GIRO_MIN.get(c, 0)
+    return g is not None and g >= GIRO_MIN.get(c, 0)  # liquidez desconhecida não basta para um ativo novo
+
+
+def elegivel_etf(m):
+    """ETF novo: 3 anos de histórico, preço atualizado e confirmado e algum giro diário."""
+    if not m or m.get("dados_parados") or m.get("preco_nao_confirmado"): return False
+    if (m.get("anos_hist") or 0) < ANOS_MIN or m.get("ret_3a_aa") is None: return False
+    g = giro(m)
+    return g is None or g >= GIRO_MIN_ETF  # índices e câmbio (sem volume no Yahoo) seguem pelo histórico
 
 
 def escala_risco(m, c):
@@ -362,10 +371,14 @@ def escolher_ativos(alvo, cand, atual, sinais, liq, etfs, cdi=10.0, setores=None
         if c == "renda_fixa":
             base = {"ALTA": {"TESOURO_SELIC": .6, "CDB_CDI": .4},
                     "MEDIA": {"TESOURO_SELIC": .3, "LCI_LCA": .3, "TESOURO_IPCA": .4}}.get(liq, nucleos["renda_fixa"])
-            tot_meus = sum(meus.values())
-            parte_meus = min(.5, tot_meus / max(sum(atual.values()), 1) * 100 / alvo_c) if tot_meus else 0
-            for a, v in meus.items():
-                g[a] = parte_meus * v / tot_meus
+            # O que você já tem em renda fixa fica como está (trocar de um título para outro gera IR e custo sem mudar o risco);
+            # só a parte que falta segue o núcleo do perfil. Se o que você tem passa do tamanho da classe, todos diminuem juntos.
+            # Assim, quem seguiu a recomendação recebe a mesma recomendação na próxima vez (sem vai e volta).
+            total_atual = max(sum(atual.values()), 1)
+            frac = {a: v / total_atual * 100 / alvo_c for a, v in meus.items()}
+            parte_meus = min(sum(frac.values()), 1.0)
+            for a, f in frac.items():
+                g[a] = f * parte_meus / sum(frac.values())
                 motivos[a] = "Você já tem: continua como parte da renda fixa e da liquidez da carteira."
             for a, w in base.items():
                 g[a] = g.get(a, 0) + w * (1 - parte_meus)
@@ -379,41 +392,46 @@ def escolher_ativos(alvo, cand, atual, sinais, liq, etfs, cdi=10.0, setores=None
                 nucleo = {next(iter(nucleo)): 1.0}
             individuais = c in ("acao", "fii")
             total_atual = max(sum(atual.values()), 1)
-            # 1º o que você já tem (evita custo e IR), menos o que tem qualidade muito ruim; depois os de melhor qualidade,
-            # um por setor. Sinais de curto prazo não tiram ninguém da carteira: no teste com o passado eles não acertaram mais que o acaso.
-            meus_ok = sorted((a for a in meus if a not in nucleo and pontuacao(cand[a].get("m"), c, cdi) > -1.2), key=lambda a: -meus[a])
+            limite = (10 / alvo_c) if individuais else 1.0  # ação ou FII individual: no máximo 10% da carteira
+            # O que você já tem fica (até o tamanho da classe): vender um papel para comprar outro da mesma classe gera IR e
+            # custo sem mudar o risco. Sai só o que tem qualidade muito ruim ou passa de 10% da carteira (individual).
+            # Sinais de curto prazo não tiram ninguém da carteira: no teste com o passado eles não acertaram mais que o acaso.
+            ficam = sorted((a for a in meus if a in nucleo or pontuacao(cand[a].get("m"), c, cdi) > -1.2), key=lambda a: -meus[a])
+            frac = {a: min(meus[a] / total_atual * 100 / alvo_c, limite if a not in nucleo else 1.0) for a in ficam}
+            soma = sum(frac.values())
+            if soma > 1:  # a classe passou do recomendado: todos diminuem juntos
+                frac = {a: f / soma for a, f in frac.items()}
+                soma = 1.0
             n_sat = 0 if alvo_c < 8 else 1 if alvo_c < 18 else 2 if alvo_c < 28 else 3
-            if individuais and not satelites:  # o perfil não compra ações nem FIIs individuais novos
-                escolhidos = meus_ok[:n_sat]
-            elif individuais:
+            novos = []
+            if individuais and satelites and soma < 1:
+                ja = sum(1 for a in ficam if a not in nucleo and a not in etfs)
                 pont = {a: pontuacao(x.get("m"), c, cdi) for a, x in cand.items()
                         if x.get("classe") == c and a not in nucleo and a not in meus and a not in etfs and elegivel(x.get("m"), c)}
-                usados = {setores.get(a) for a in meus_ok[:n_sat or 2]}
-                novos = []
+                usados = {setores.get(a) for a in ficam}
                 for a, sc in sorted(pont.items(), key=lambda kv: -kv[1]):
+                    if len(novos) >= max(n_sat - ja, 0): break
                     if sc <= -0.3 or (setores.get(a) and setores.get(a) in usados): continue
                     novos.append(a); usados.add(setores.get(a))
-                escolhidos = meus_ok[:max(n_sat, 2)] + novos[:max(n_sat - len(meus_ok[:max(n_sat, 2)]), 0)]
-            else:
-                escolhidos = meus_ok[:1]
-            limite = (10 / alvo_c) if individuais else 0.5  # ação ou FII individual: no máximo 10% da carteira
             parte = 0
-            for a in escolhidos:
-                if a in meus:  # mantém o tamanho atual, só cortando o excesso
-                    w = min(limite, 0.35 if individuais else 0.5, max(meus[a] / total_atual * 100 / alvo_c, 2 / alvo_c))
-                else:
-                    w = min(0.2, limite) * escala_risco(cand[a].get("m"), c)
+            for a in ficam + novos:
+                if a in nucleo and a in meus:
+                    g[a] = frac[a]; parte += frac[a]
+                    continue
+                w = frac[a] if a in meus else min(0.2, limite) * escala_risco(cand[a].get("m"), c)
+                w = min(w, max(1 - parte, 0))
                 g[a] = w; parte += w
                 m = cand[a].get("m") or {}
                 dados = ", ".join(x for x in [f"{pct(m.get('ret_3a_aa'), sinal=True)} ao ano em 3 anos" if m.get("ret_3a_aa") is not None else
                                               f"{pct(m.get('ret_12m'), sinal=True)} em 12 meses" if m.get("ret_12m") is not None else "",
                                               f"oscilação de {pct(m.get('vol_aa'), 0)} ao ano" if m.get("vol_aa") else "",
                                               f"{pct(m.get('dy_12m'))} de dividendos" if (m.get("dy_12m") or 0) > 1 else ""] if x)
-                motivos[a] = (f"Você já tem: fica como complemento de {NOME_MIN[c]}, limitado para não concentrar "
-                              f"(vender agora geraria custo e talvez IR){' — ' + dados if dados else ''}." if a in meus else
+                motivos[a] = (f"Você já tem: continua em {NOME_MIN[c]}, no tamanho atual (até o recomendado para a classe e no máximo 10% "
+                              f"da carteira se for um papel só); vender agora geraria custo e talvez IR{' — ' + dados if dados else ''}." if a in meus else
                               f"Complemento de {NOME_MIN[c]} com a melhor relação entre retorno e risco nos últimos anos"
                               f"{' no setor ' + setores[a].lower() if setores.get(a) else ''}{': ' + dados if dados else ''}; "
                               + ("peso menor porque oscila mais que o normal da classe." if escala_risco(m, c) < 1 else "peso limitado para não concentrar."))
+            parte = min(parte, 1.0)
             for a, w in nucleo.items():
                 g[a] = g.get(a, 0) + w * (1 - parte)
                 desc = cand.get(a, {}).get("descricao", "")

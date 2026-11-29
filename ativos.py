@@ -125,3 +125,44 @@ ETF_EXT = {"IVVB11", "NASD11", "SPXI11", "WRLD11", "ACWI11", "EURP11", "XINA11",
 ETF_ACAO = {"BOVA11", "BOVV11", "BOVX11", "DIVO11", "SMAL11", "BRAX11", "PIBB11", "ECOO11", "NSDV11"}
 ETF_RF = {"IMAB11", "B5P211", "IRFM11", "FIXA11", "IB5M11"}
 UNITS = {"TAEE11", "KLBN11", "SAPR11", "ALUP11", "SANB11", "BPAC11", "ENGI11", "TIET11", "IGTI11", "CPLE11", "AESB11"}
+
+
+# ---------------------------------------------------------------- catálogo completo da B3 (ferramentas/atualizar_catalogo.py)
+# Todos os ativos negociados na B3 aparecem para acompanhar e analisar (CATALOGO). Entram no UNIVERSO (o que pode ser
+# sugerido como compra nova) os que o catálogo marca como recomendáveis; mesmo assim, o ativo novo ainda precisa passar
+# na regra de qualidade do app (regras.elegivel: 3 anos de histórico e liquidez mínima da classe).
+import json as _json
+import os as _os
+
+CATALOGO = {}   # código -> {classe, nome, descricao, tipo, setor, giro_mi, recomendavel}
+BDRS, CRIPTO, SO_ACOMPANHAR, FI_INFRA = set(), set(), set(), set()
+try:
+    with open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "catalogo_b3.json"), encoding="utf-8") as _f:
+        _cat = _json.load(_f)
+    CATALOGO = _cat.get("ativos", {})
+    CATALOGO_DATA = _cat.get("gerado")
+except (OSError, ValueError):
+    CATALOGO_DATA = None
+for _t, _x in CATALOGO.items():
+    if _x["tipo"] == "bdr": BDRS.add(_t)
+    if _x["tipo"] == "cripto": CRIPTO.add(_t)
+    if _x["tipo"] == "fi-infra": FI_INFRA.add(_t)
+    if _t in UNIVERSO or _t in RF:
+        continue
+    if not _x["recomendavel"]:
+        SO_ACOMPANHAR.add(_t)
+        continue
+    UNIVERSO[_t] = (_x["classe"], _x["nome"], _x["descricao"])
+    if _x["setor"]: SETOR.setdefault(_t, _x["setor"])
+    if _x["tipo"] == "etf":
+        {"exterior": ETF_EXT, "acao": ETF_ACAO, "renda_fixa": ETF_RF}.get(_x["classe"], set()).add(_t)
+    if _x["tipo"] == "unit": UNITS.add(_t)
+ETF_EXT |= CRIPTO  # ETFs de cripto são fundos (não papéis individuais), mas nunca entram no UNIVERSO
+
+
+def eh_individual(t, classe=None):
+    """Papel de uma empresa só (ação, unit, FII, Fiagro ou BDR): limitado a 10% quando é novo na carteira."""
+    if t in ETF_ACAO or t in ETF_EXT or t in ETF_RF or t in RF or t in ("DOLAR", "VOO", "GOLD11"):
+        return False
+    c = classe or (UNIVERSO.get(t) or (CATALOGO.get(t, {}).get("classe"),))[0]
+    return c in ("acao", "fii") or t in BDRS

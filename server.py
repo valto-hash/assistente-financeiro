@@ -36,11 +36,13 @@ import perfil as teste_perfil
 import planos
 import regras
 import usuarios
-from ativos import ETF_ACAO, ETF_EXT, ETF_RF, RF, SETOR, UNITS, UNIVERSO
+from ativos import CATALOGO, CRIPTO, ETF_ACAO, ETF_EXT, ETF_RF, RF, SETOR, SO_ACOMPANHAR, UNITS, UNIVERSO, eh_individual
 import simulacao as sim
 
 load_dotenv()
-WATCHLIST = [t.strip().upper() for t in os.getenv("WATCHLIST", "PETR4,ITUB4,BBAS3,GARE11,CPTS11,VOO,DOLAR,TESOURO_SELIC,PORQUINHO").split(",") if t.strip()]
+# Ativos que aparecem para todo mundo em "Meus ativos", mesmo sem posição. Vazio: cada pessoa vê só o que ela tem ou
+# adicionou (antes havia uma lista fixa com a carteira de quem criou o app).
+WATCHLIST = [t.strip().upper() for t in os.getenv("WATCHLIST", "").split(",") if t.strip()]
 TOKEN = os.getenv("APP_TOKEN", "")  # hoje serve de código de convite para o cadastro (ou use CODIGO_CONVITE)
 MODEL = os.getenv("MODEL", "claude-sonnet-5-5")
 # a carteira recomendada (as decisões de compra e venda) usa um modelo mais forte e pensa mais antes de responder
@@ -139,6 +141,7 @@ def norm(t): return t.strip().upper().replace(" ", "_")
 
 def classe(t):
     if t in UNIVERSO: return UNIVERSO[t][0]
+    if t in CATALOGO: return CATALOGO[t]["classe"]
     if t in RF or t in ETF_RF: return "renda_fixa"
     if t == "DOLAR" or t == "GOLD11": return "cambio"
     if t == "VOO" or t in ETF_EXT: return "exterior"
@@ -146,7 +149,7 @@ def classe(t):
     return "fii" if t.endswith("11") else "acao"  # heurística: código terminado em 11 = FII
 
 
-def nome(t): return UNIVERSO[t][1] if t in UNIVERSO else RF.get(t, t)
+def nome(t): return UNIVERSO[t][1] if t in UNIVERSO else CATALOGO[t]["nome"] if t in CATALOGO else RF.get(t, t)
 
 
 def _ip(req):
@@ -659,7 +662,7 @@ SCH_OBJETIVO = obj(resumo=STR, metas=arr(obj(descricao=STR, prazo_anos=NUM, valo
                    liquidez=enum("ALTA", "MEDIA", "BAIXA"), influencia=STR, atencao=arr(STR))
 
 
-def estrutura_ia(ia, permitidos):
+def estrutura_ia(ia, permitidos, held=(), perfil=None):
     """Erros de estrutura na carteira devolvida pela IA. Qualquer um faz a resposta inteira ser descartada (vale a das
     regras): uma resposta com pesos que não somam 100%, peso negativo ou ativo que não existe indica que a IA falhou, e
     corrigir os números dela por conta própria esconderia o problema."""
@@ -676,10 +679,18 @@ def estrutura_ia(ia, permitidos):
         if a in vistos: p.append(f"{a} repetido")
         vistos.add(a); soma += w or 0
     if abs(soma - 100) > 1: p.append(f"pesos somam {regras.br(soma, 1)}%")
+    for x in cart:  # resposta precipitada: concentrar num papel só que a pessoa nem tem
+        a, w = norm(str((x or {}).get("ativo", ""))), num((x or {}).get("peso")) or 0
+        if a not in held and _individual(a) and w > 10.5: p.append(f"propôs {regras.br(w, 0)}% em {a}, um papel só (máximo 10%)")
     alvo = ia.get("alvo")
     if not isinstance(alvo, dict) or set(alvo) - set(CORE) or any((num(v) or 0) < 0 for v in alvo.values()) \
             or abs(sum(num(v) or 0 for v in alvo.values()) - 100) > 1:
         p.append("divisão por classe inválida")
+    elif perfil in PERFIS:  # muito fora do modelo do perfil (mais de 10 pontos para o lado do risco)
+        mod = PERFIS[perfil]
+        fora = [c for c in CORE if c != "renda_fixa" and (num(alvo.get(c)) or 0) > mod[c] + 10.6]
+        if (num(alvo.get("renda_fixa")) or 0) < mod["renda_fixa"] - 10.6: fora.append("renda_fixa")
+        if fora: p.append("divisão por classe fora do perfil (" + ", ".join(fora) + ")")
     return p[:5]
 
 
@@ -924,17 +935,21 @@ def _pior_crise(pesos, specs):
 
 
 def _individual(a):
-    return classe(a) in ("acao", "fii") and a not in ETF_ACAO | ETF_EXT | ETF_RF
+    return eh_individual(a, classe(a))  # ação, unit, FII, Fiagro ou BDR (uma empresa só)
 
 
 def _elegivel_novo(a, univ):
     """Um ativo que a pessoa ainda não tem pode entrar na carteira? (liquidez, histórico e cotação atualizada)"""
     if a in RF:
         return True
+    if a in SO_ACOMPANHAR or a in CRIPTO or a not in UNIVERSO:
+        return False  # cripto, FIP, FIDC, FI-Infra e fora da lista: só para acompanhar
     m = univ.get(a)
+    if a in ("DOLAR",):
+        return bool(m) and not m.get("preco_nao_confirmado")
     if _individual(a):
         return regras.elegivel(m, classe(a))
-    return bool(m) and not m.get("dados_parados")
+    return regras.elegivel_etf(m)
 
 
 def checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, specs, modelo=None):
@@ -1212,8 +1227,11 @@ def estatico(nome: str):
 @app.get("/api/watchlist")
 def watchlist(req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
-    return {"tickers": WATCHLIST, "universo": {k: {"classe": v[0], "nome": v[1], "descricao": v[2], "setor": SETOR.get(k)}
-                                               for k, v in UNIVERSO.items()},
+    uni = {k: {"classe": v[0], "nome": v[1], "descricao": v[2], "setor": SETOR.get(k)} for k, v in UNIVERSO.items()}
+    for k, x in CATALOGO.items():  # o resto da B3: dá para acompanhar e analisar, mas o app não sugere comprar
+        if k not in uni and k not in RF:
+            uni[k] = {"classe": x["classe"], "nome": x["nome"], "descricao": x["descricao"], "setor": x["setor"], "acompanhar": True}
+    return {"tickers": WATCHLIST, "universo": uni,
             "rf": RF, "classes": NOME_CLASSE, "perfis": PERFIS, "ia": IA_ATIVA, "usuario": usuarios.publico(uid),
             "plano": planos.resumo_publico(uid), "versao": VERSAO, "armazenamento": armazem.diagnostico() if usuarios.eh_admin(uid) else None,
             "modelos": {"analises": MODEL, "decisoes": MODELO_DECISOES} if IA_ATIVA else None}
@@ -1337,7 +1355,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
                      {k: m.get(k) for k in ("ret_12m", "ret_3a_aa", "vol_aa", "queda_max_12m", "dy_12m", "tendencia", "giro_dia")})
             if c != "renda_fixa" and not m: continue
             # ativo novo sem 3 anos de histórico ou que negocia pouco não entra na lista (os que a pessoa já tem, sim)
-            if c in ("acao", "fii") and a not in held and a not in ETF_ACAO and not regras.elegivel(m, c): continue
+            if a not in held and a not in RF and not _elegivel_novo(a, univ): continue  # ativo novo: mesma regra da auditoria
             if a not in held and (m.get("dados_parados") or m.get("preco_nao_confirmado")): continue  # preço parado ou não confirmado
             if (ad := regras.alerta_dividendos(m, c, taxas.get("cdi"))): extra["alerta"] = ad
             lista.append({"ativo": a, "nome": nm, "classe": c, "descricao": desc, **extra})
@@ -1426,7 +1444,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         sinais = {i["ticker"]: i["sinal"] for i in itens}
         fonte = "estrategia" if plano_est else "ia" if ia.get("carteira") else "regras"
         otimizacao, ia_reprovada = None, None
-        if fonte == "ia" and (erros_ia := estrutura_ia(ia, set(permitidos))):
+        if fonte == "ia" and (erros_ia := estrutura_ia(ia, set(permitidos), set(held), perfil_ef)):
             ia_reprovada = {"motivos": ["A resposta da IA veio com erro: " + "; ".join(erros_ia) + "."]}
             print("resposta da IA descartada:", erros_ia, flush=True)
             fonte = "regras"
@@ -1486,7 +1504,23 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
                 pesos, alvo = otimizacao.pop("pesos"), otimizacao.pop("alvo")
                 alvo_motivo += " " + otimizacao["texto"]
             if obj_an: obj_an["influencia"] = alvo_motivo
+            # última rede de segurança: se a carteira das regras (que preserva o que você já tem) reprovar numa checagem que
+            # bloqueia, vale o núcleo do perfil sem contar o que você tem (a carteira testada), e a tela explica
+            proteger_mantidos(pesos, atual, total)
+            bloq_r = [c_ for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos)) if c_["bloqueia"]]
+            if bloq_r:
+                pesos, motivos = regras.escolher_ativos(alvo, cand, {}, sinais, (obj_an or {}).get("liquidez"), ETF_ACAO | ETF_EXT | ETF_RF,
+                                                        taxas.get("cdi") or 10.0, SETOR, None, NUCLEOS[perfil_ef], ESCOLHE_ATIVOS[perfil_ef])
+                alvo_motivo += (" Com o que você já tem, a carteira não passaria em: " + "; ".join(c_["titulo"].lower() for c_ in bloq_r)
+                                + ". Por segurança, a recomendação é o núcleo do seu perfil, sem contar os ativos atuais.")
+                print("rede de segurança das regras:", [c_["titulo"] for c_ in bloq_r], flush=True)
             resumo = resumo_regras(perfil_ef, alvo, obj_an)
+        if fonte == "ia":
+            antes_trava = dict(pesos)
+            proteger_mantidos(pesos, atual, total)  # trava única: nada de vender dentro de uma classe abaixo do recomendado
+            if any(c_["bloqueia"] for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos))):
+                pesos = antes_trava  # manter o que a pessoa tem faria a carteira reprovar: segurança vem primeiro
+                print("trava de manutenção desfeita: a carteira não passaria na auditoria", flush=True)
         reserva_ativo = garantir_reserva(pesos, motivos, alvo, atual, orc, total)
         # checagem: cada número citado nos textos da IA tem de existir nos dados que ela recebeu ou no que o app calculou
         conf = checagem.Conferencia(dados, alvo, pesos, orc, {"reserva_atual": reserva_atual, "total": total}) if fonte == "ia" else None
@@ -1809,6 +1843,30 @@ def orcamento(uid):
     renda = fin["renda_mensal"] or 0
     return {**fin, "contas_mensais": mensais, "n_contas": sum(1 for it in itens if it.get("recorrente")),
             "sobra": round(renda - mensais, 2) if renda else None, "reserva_alvo": round(mensais * fin["reserva_meses"], 2)}
+
+
+def proteger_mantidos(pesos, atual, total):
+    """Nada de trocar um ativo por outro da mesma classe (gera IR e custo sem mudar o risco). Em cada classe, o que a
+    pessoa já tem fica no tamanho atual; se a classe passou do recomendado, tudo o que ela tem diminui na mesma proporção.
+    Só o espaço que sobra na classe vai para ativos novos (ou para aumentar os que ela tem). Papel individual continua
+    limitado a 10% da carteira. Vale para a carteira da IA e das regras."""
+    if total <= 0: return
+    cur = {a: v / total * 100 for a, v in atual.items() if v > 0 and a in pesos}
+    for c in CORE:
+        meus = {a: min(p, 10.0) if _individual(a) else p for a, p in cur.items() if classe(a) == c}
+        da_classe = [a for a in pesos if classe(a) == c]
+        alvo_c = sum(pesos[a] for a in da_classe)
+        if not meus or all(pesos[a] >= p - 0.01 for a, p in meus.items()):
+            continue  # ninguém que a pessoa tem seria reduzido
+        if sum(meus.values()) > alvo_c:
+            k_ = alvo_c / sum(meus.values()); meus = {a: p * k_ for a, p in meus.items()}
+        resto = alvo_c - sum(meus.values())
+        excesso = {a: max(pesos[a] - meus.get(a, 0), 0) for a in da_classe}
+        tot_e = sum(excesso.values())
+        for a in da_classe:
+            extra = resto * excesso[a] / tot_e if tot_e > 0 else (resto * meus.get(a, 0) / sum(meus.values()) if a in meus else 0)
+            pesos[a] = round(meus.get(a, 0) + extra, 2)
+    for a in [a for a, w in pesos.items() if w <= 0.01]: pesos.pop(a)
 
 
 def garantir_reserva(pesos, motivos, alvo, atual, orc, total):

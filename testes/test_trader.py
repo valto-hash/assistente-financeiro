@@ -32,7 +32,8 @@ ok(regras.alerta_dividendos({"dy_12m": 8.6, "ret_12m": 42}, "acao") is None, "DY
 ok(regras.alerta_dividendos({"dy_12m": 20.1, "ret_12m": -39}, "fii") is not None, "FII com DY muito acima do CDI: alerta")
 ok(regras.alerta_dividendos({"dy_12m": 13.4, "ret_12m": 1}, "fii") is None, "FII pagando perto do CDI: sem alerta")
 ok(regras.pouca_liquidez({"giro_dia": 0.4}, "acao") and not regras.pouca_liquidez({"giro_dia": 50}, "acao")
-   and not regras.pouca_liquidez({"giro_dia": None}, "acao") and not regras.pouca_liquidez({"giro_dia": 0.1}, "exterior"), "pouca liquidez só com dado e só para ação/FII")
+   and not regras.pouca_liquidez({"giro_dia": None}, "acao") and regras.pouca_liquidez({"giro_dia": 0.1}, "exterior")
+   and not regras.pouca_liquidez({"giro_dia": 0.1}, "cambio"), "pouca liquidez só com dado; vale para ação, FII e BDR (exterior)")
 ok(regras.escala_risco({"vol_aa": 60}, "acao") == 0.5 and regras.escala_risco({"vol_aa": 20}, "acao") == 1.0
    and regras.escala_risco({"vol_aa": 45}, "acao") == 0.67, "peso pelo risco: metade para quem oscila o dobro")
 itens = [{"ticker": "ITUB4", "classe": "acao", "pct": 15}, {"ticker": "BBDC4", "classe": "acao", "pct": 14},

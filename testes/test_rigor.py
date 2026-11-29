@@ -279,4 +279,69 @@ ok(a_t["acao"] == "MANTER" and abs(a_t["valor"]) < 0.01 and abs(v_t - 1000 * rou
 ok(T not in [s_["ticker"] for s_ in r["sugerida"] if s_.get("novo")], f"{T} não é sugerido como ativo novo")
 mocks.serie = serie_orig
 
+# ---------------------------------------------------------------- 7) catálogo inteiro da B3: nada de compra que o app não pode sugerir
+from ativos import CATALOGO, SO_ACOMPANHAR, CRIPTO, BDRS  # noqa: E402
+ok(len(CATALOGO) > 1500 and len(UNIVERSO) > 300, f"catálogo com {len(CATALOGO)} ativos da B3; {len(UNIVERSO)} podem ser sugeridos")
+ok(not server.WATCHLIST, "nenhum ativo fixo aparece para todo mundo em Meus ativos")
+univ_ = server.universo()
+todos_cat = sorted(CATALOGO)
+erros7 = []
+for k in range(max(N // 4, 20)):
+    pos = {t: {"qtd": rng.choice([1, 10, 100, 1000]), "pm": round(rng.uniform(5, 300), 2)} for t in rng.sample(todos_cat, rng.randint(1, 6))}
+    if rng.random() < 0.5: pos["TESOURO_SELIC"] = {"saldo": rng.choice([1000, 20000]), "pct": 100}
+    resp, ent = carteira(pos=pos, perfil=["conservador", "moderado", "arrojado"][k % 3], objetivo=OBJ[k % len(OBJ)])
+    if resp.status_code != 200: erros7.append(f"erro {resp.status_code}"); continue
+    r = resp.json()
+    erros7 += violacoes(r, ent)
+    for x in r["sugerida"]:
+        if x["ticker"] in pos: continue
+        if x["ticker"] in SO_ACOMPANHAR or x["ticker"] in CRIPTO or x["ticker"] not in UNIVERSO:
+            erros7.append(f"sugeriu comprar {x['ticker']}, que é só para acompanhar")
+        elif x["ticker"] not in RF and not server._elegivel_novo(x["ticker"], univ_):
+            erros7.append(f"sugeriu comprar {x['ticker']}, que não passa na regra de qualidade (liquidez, histórico, preço)")
+for e in erros7[:10]: print("     -", e)
+ok(not erros7, f"carteiras com ativos de toda a B3 (BDRs, cripto, FIP, sem negócio): nenhuma compra indevida ({len(erros7)} erros)")
+ok(not server._elegivel_novo("XPTO3", univ_) and all(not server._elegivel_novo(t, univ_) for t in list(CRIPTO)[:5]),
+   "ativo fora da lista e ETF de cripto nunca entram como ativo novo")
+ok(server._individual(next(iter(BDRS))), "BDR conta como papel individual (máximo 10% quando é novo)")
+
+# ---------------------------------------------------------------- 8) sem decisões precipitadas
+def posicoes_da(r, ruido=0.0, rnd=None):
+    """Monta a carteira de quem seguiu a recomendação (com um desvio de até `ruido` em cada peso)."""
+    pos, tot = {}, r["total"]
+    for x in r["sugerida"]:
+        v = x["peso"] / 100 * tot * (1 + (rnd.uniform(-ruido, ruido) if rnd else 0))
+        if x["ticker"] in RF: pos[x["ticker"]] = {"saldo": round(v, 2), "pct": 100}
+        elif x.get("preco_brl"): pos[x["ticker"]] = {"qtd": round(v / x["preco_brl"], 6) if x["ticker"] in ("DOLAR", "VOO") else max(int(v / x["preco_brl"]), 1), "pm": x["preco_brl"]}
+    return pos
+erros8, vistos8 = [], 0
+ia_antes = server.IA_ATIVA
+for usa_ia in (False, True):
+    server.IA_ATIVA = usa_ia
+    for k in range(max(N // 10, 12)):
+        perfil = ["conservador", "moderado", "arrojado"][k % 3]
+        base = {t: {"qtd": 100, "pm": 20} for t in rng.sample(["PETR4", "VALE3", "ITUB4", "BOVA11", "HGLG11", "IVVB11", "WEGE3"], 3)}
+        base["TESOURO_SELIC"] = {"saldo": rng.choice([5000, 50000, 300000]), "pct": 100}
+        r1 = carteira(pos=base, perfil=perfil)[0].json()
+        for ruido in (0.0, 0.02):
+            pos2 = posicoes_da(r1, ruido, rng)
+            if not pos2: continue
+            r2 = carteira(pos=pos2, perfil=perfil)[0].json()
+            vistos8 += 1
+            vendas = [a for a in r2["acoes"] if a["acao"] in VENDAS and abs(a.get("valor") or 0) >= max(50, 0.005 * r2["total"])]
+            if vendas:
+                erros8.append(f"{perfil}{' (IA)' if usa_ia else ''}: seguiu a recomendação (desvio {ruido:.0%}) e o app mandou vender de novo: "
+                              + ", ".join(f"{a['ativo']} {a['acao']} {a['valor']:.0f}" for a in vendas[:3]))
+            erros8 += [f"{perfil}: {v}" for v in violacoes(r2, {"pos": pos2, "perfil": perfil})]
+        # venda só na direção certa: a classe do ativo vendido tem de estar acima do recomendado (ou o ativo saiu da carteira)
+        cl_atual, alvo_ = r1.get("classes") or {}, r1.get("alvo") or {}
+        for a in r1["acoes"]:
+            if a["acao"] in VENDAS and (a.get("peso_alvo") or 0) > 0:
+                c_ = server.classe(a["ativo"])
+                if cl_atual.get(c_, 0) < alvo_.get(c_, 0) - 0.5:
+                    erros8.append(f"{perfil}: vende {a['ativo']} ({c_}) com a classe abaixo do recomendado ({cl_atual.get(c_)}% < {alvo_.get(c_)}%)")
+server.IA_ATIVA = ia_antes
+for e in erros8[:10]: print("     -", e)
+ok(vistos8 > 0 and not erros8, f"sem precipitação: quem segue a recomendação não recebe ordem de venda nova, nem com desvio de 2%; venda só na direção certa ({vistos8} casos, {len(erros8)} erros)")
+
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

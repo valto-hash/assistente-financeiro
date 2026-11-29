@@ -2558,7 +2558,7 @@ async function edit(t, classe) {
 const semAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const GRUPOS_SEL = [['todos', 'Todos'], ['renda_fixa', 'Renda fixa'], ['acao', 'Ações'], ['fii', 'FIIs'], ['exterior', 'Exterior'], ['cambio', 'Dólar e ouro']];
 function catalogo() {
-  const it = Object.entries(st.uni).map(([t, u]) => ({t, nome: u.nome, desc: u.descricao, classe: u.classe, setor: u.setor || ''}));
+  const it = Object.entries(st.uni).map(([t, u]) => ({t, nome: u.nome, desc: u.descricao, classe: u.classe, setor: u.setor || '', acompanhar: !!u.acompanhar}));
   Object.entries(RF).filter(([t]) => !st.uni[t]).forEach(([t, nome]) => it.push({t, nome, desc: '', classe: 'renda_fixa', setor: RF_SETOR[t] || ''}));
   return it;
 }
@@ -2572,11 +2572,14 @@ function abrirSeletor() {
     <div class="row-btns"><button type="button" class="btn primary" data-x>Pronto</button></div></div>`;
   const lista = $('#selLista', d), naLista = t => !!document.getElementById('r-' + t);
   const linha = x => `<button type="button" class="sel-item" data-add="${esc(x.t)}">${dot(x.classe)}<span><b>${esc(RF[x.t] ? x.nome : rot(x.t))}</b>
-      <span class="d">${esc(RF[x.t] ? (x.setor || 'Renda fixa') : x.nome)}${x.desc ? ' · ' + esc(x.desc) : ''}</span></span>${naLista(x.t) ? '<span class="ok">✓ Na lista</span>' : '<span class="add">+ Adicionar</span>'}</button>`;
+      <span class="d">${esc(RF[x.t] ? (x.setor || 'Renda fixa') : x.nome)}${x.desc ? ' · ' + esc(x.desc) : ''}${x.acompanhar ? ' · só acompanhar (o app não sugere comprar)' : ''}</span></span>${naLista(x.t) ? '<span class="ok">✓ Na lista</span>' : '<span class="add">+ Adicionar</span>'}</button>`;
   const desenhar = () => {
     const q = semAcento(busca.trim());
     let itens = catalogo().filter(x => q || grupo === 'todos' || x.classe === grupo);  // com texto digitado, busca em todos os tipos
-    if (q) itens = itens.filter(x => semAcento(`${x.t} ${x.nome} ${x.setor} ${x.desc}`).includes(q));
+    const total = itens.length;
+    if (q) itens = itens.filter(x => semAcento(`${x.t} ${x.nome} ${x.setor} ${x.desc}`).includes(q))
+      .sort((a, b) => (b.t.startsWith(busca.trim().toUpperCase()) - a.t.startsWith(busca.trim().toUpperCase())) || a.acompanhar - b.acompanhar).slice(0, 200);
+    else itens = itens.filter(x => !x.acompanhar);  // sem busca: só os que o app pode sugerir (a B3 inteira aparece na busca)
     const porGrupo = {};
     itens.forEach(x => { const g = `${CLN[x.classe] || x.classe}${x.setor ? ' · ' + x.setor : ''}`; (porGrupo[g] ||= {classe: x.classe, itens: []}).itens.push(x); });
     const codigo = busca.trim().toUpperCase().replace(/\s+/g, '_');
@@ -2584,7 +2587,8 @@ function abrirSeletor() {
       ? `<button type="button" class="sel-item" data-add="${esc(codigo)}">${dot(classeDe(codigo))}<span><b>${esc(codigo)}</b><span class="d">Código da B3 fora da lista: o app busca a cotação</span></span>${naLista(codigo) ? '<span class="ok">✓ Na lista</span>' : '<span class="add">+ Adicionar</span>'}</button>` : '';
     lista.innerHTML = livre + (Object.keys(porGrupo).length ? CL.flatMap(c => Object.entries(porGrupo).filter(([, g]) => g.classe === c))
       .map(([nome, g]) => `<div class="sel-grupo">${dot(g.classe)}${esc(nome)}</div>${g.itens.map(linha).join('')}`).join('')
-      : livre ? '' : `<p class="sel-vazio">Nada encontrado. Digite o código completo da B3 (ex.: MGLU3) para adicionar um ativo fora da lista.</p>`);
+      : livre ? '' : `<p class="sel-vazio">Nada encontrado. Digite o código completo da B3 (ex.: MGLU3) para adicionar um ativo fora da lista.</p>`)
+      + (!q ? `<p class="sel-vazio">Mostrando os ${N(itens.length)} ativos que o app pode sugerir. Busque pelo código ou nome para ver todos os ${N(total)} da B3 (ações, FIIs, ETFs, BDRs, Fiagro e outros).</p>` : '');
   };
   $('#selBusca', d).oninput = e => {
     busca = e.target.value;

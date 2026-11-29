@@ -176,6 +176,33 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Todos os ativos da B3 e decisões sem precipitação (29/11/2026)
+
+- **Sem ativos fixos:** antes, PETR4, ITUB4, BBAS3, GARE11, CPTS11, VOO, dólar, Tesouro Selic e Porquinho do Inter (a carteira
+  de quem criou o app) apareciam em "Meus ativos" de todo mundo. Agora cada pessoa vê só o que tem ou adicionou
+  (`WATCHLIST` vazia; dá para configurar no Render, se um dia for útil).
+- **Catálogo completo** (`catalogo_b3.json`, gerado por `ferramentas/atualizar_catalogo.py` a partir da brapi.dev): 1.930
+  ativos da B3 (ações, units, FIIs, Fiagro, FI-Infra, ETFs, BDRs, FIP, FIDC) para acompanhar e analisar. 444 podem ser
+  sugeridos como compra nova (eram 81): os que negociam pelo menos R$ 1 milhão por dia e não são cripto, FIP, FIDC ou
+  FI-Infra. Mesmo assim, um ativo novo só entra se passar na regra de qualidade: 3 anos de histórico, preço atualizado e
+  confirmado e liquidez mínima da classe (ações R$ 10 mi/dia, FIIs e BDRs R$ 2 mi, ETFs R$ 1 mi). Liquidez desconhecida
+  não basta. BDR conta como papel individual (no máximo 10% quando é novo) e paga 15% de IR sem isenção; FI-Infra é
+  isento para pessoa física.
+- **Sem vai e volta:** os testes acharam que quem seguia a recomendação recebia, na consulta seguinte, ordem de trocar
+  um ativo por outro da mesma classe (ex.: vender Tesouro Selic para comprar IPCA+, vender BOVA11 para comprar DIVO11),
+  com IR e custo. Agora, em cada classe, o que a pessoa tem fica no tamanho atual (até o recomendado; acima dele, tudo
+  diminui na mesma proporção) e só o espaço que falta vai para o núcleo do perfil (`regras.escolher_ativos` e a trava
+  `server.proteger_mantidos`, que vale também para a carteira da IA). Venda só quando a classe passa do recomendado,
+  um papel passa de 10% da carteira ou a qualidade é muito ruim.
+- **Rede de segurança final:** se a carteira das regras (que preserva o que a pessoa tem) reprovar numa checagem que
+  bloqueia, vale o núcleo do perfil sem contar os ativos atuais, e a tela explica.
+- **IA:** resposta que concentra mais de 10% num papel novo ou sai mais de 10 pontos do perfil é descartada inteira.
+- **Simulador do passado** (regra 5), antes e depois, dados reais: conservador R$ 476.634 -> R$ 476.715; moderado
+  R$ 525.370 -> R$ 527.103; arrojado R$ 606.015 -> R$ 611.359; mesmas quedas. A mudança veio dos testes de precipitação,
+  não do resultado do passado.
+- **Testes novos** em `testes/test_rigor.py`: carteiras com ativos de toda a B3 (nenhuma compra indevida), "seguiu a
+  recomendação e perguntou de novo" sem ordem de venda (também com 2% de desvio) e venda só na direção certa.
+
 ## Prova rigorosa das sugestões de investimento (29/11/2026)
 
 As carteiras e os sinais são bons de verdade ou foi sorte? Seis critérios escritos e registrados antes de rodar
