@@ -76,6 +76,9 @@
         <button data-aba="geral" class="ativa"><span data-icone="pessoa"></span>Geral</button>
         <button data-aba="modelos"><span data-icone="chip"></span>Modelos</button>
         <button data-aba="ferramentas"><span data-icone="chave-ing"></span>Ferramentas</button>
+        <button data-aba="computador"><span data-icone="tela"></span>Computador</button>
+        <button data-aba="celular"><span data-icone="celular"></span>Celular</button>
+        <button data-aba="lembretes"><span data-icone="sino"></span>Lembretes</button>
         <button data-aba="memoria"><span data-icone="cerebro"></span>Memória</button>
         <button data-aba="conhecimento"><span data-icone="livro"></span>Conhecimento</button>
         <button data-aba="voz"><span data-icone="mic"></span>Voz</button>
@@ -103,6 +106,8 @@
           <p class="desc" id="m-info">O modelo é o "cérebro" do Lumen. Todos são abertos, rodam no seu computador e não precisam de chave.</p>
           <div id="m-erro" class="aviso-caixa oculto"></div>
           <div class="campo"><label>Instalados</label><div class="lista-itens" id="m-instalados"></div></div>
+          <div class="campo"><label for="m-rapido">Modelo para tarefas pequenas</label><select id="m-rapido"></select>
+            <div class="ajuda">Usado para títulos e para aprender sobre você. Um modelo menor deixa tudo mais rápido.</div></div>
           <div class="campo"><label>Sugeridos para baixar</label><div class="lista-itens" id="m-sugeridos"></div></div>
           <div class="campo"><label for="m-outro">Outro modelo do Ollama</label>
             <div class="linha-botoes"><input type="text" id="m-outro" placeholder="ex.: llama3.1:8b, deepseek-r1:14b, gemma3:27b" style="flex:1"><button class="botao" id="m-baixar-outro">Baixar</button></div>
@@ -114,10 +119,16 @@
           <p class="desc">O que o Lumen pode fazer sozinho durante a conversa. Ele também faz contas exatas e sabe a data e a hora.</p>
           <div class="chave-linha"><div class="txt"><b>Pesquisar na web</b><small>Busca no DuckDuckGo e lê páginas. Só envia o texto da pesquisa.</small></div>
             <label class="interruptor"><input type="checkbox" id="f-web"><span></span></label></div>
-          <div class="chave-linha"><div class="txt"><b>Guardar memórias</b><small>Lembra fatos sobre você entre conversas. Você vê e apaga tudo em Memória.</small></div>
+          <div class="chave-linha"><div class="txt"><b>Guardar memórias</b><small>Lembra fatos sobre você entre conversas e procura em conversas antigas. Você vê e apaga tudo em Memória.</small></div>
             <label class="interruptor"><input type="checkbox" id="f-memoria"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Aprender sozinho</b><small>Quando você conta algo sobre si, ele guarda sem você pedir (nunca senhas, documentos ou cartões).</small></div>
+            <label class="interruptor"><input type="checkbox" id="f-aprender"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Lembretes e tarefas agendadas</b><small>"Me lembre amanhã às 9h", "todo dia às 8h me mande as notícias".</small></div>
+            <label class="interruptor"><input type="checkbox" id="f-lembretes"><span></span></label></div>
           <div class="chave-linha"><div class="txt"><b>Rodar código Python</b><small>Executa código no seu computador para análises e contas complexas.</small></div>
             <label class="interruptor"><input type="checkbox" id="f-codigo"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Ferramentas por texto</b><small>Para modelos ou servidores que não chamam ferramentas sozinhos. O Lumen já liga isso automaticamente quando percebe a necessidade.</small></div>
+            <label class="interruptor"><input type="checkbox" id="f-texto"><span></span></label></div>
           <div class="aviso-caixa">Rodar código dá ao Lumen o mesmo acesso que você tem aos seus arquivos. Um texto malicioso de uma página da web pode tentar enganá-lo. Ligue só se for usar.</div>
         </section>
 
@@ -146,6 +157,72 @@
           <button class="botao" id="v-testar"><span data-icone="som"></span>Testar voz</button>
         </section>
 
+
+        <section data-painel="computador" class="oculto">
+          <h3>Computador</h3>
+          <p class="desc">O Lumen pode cuidar deste computador: achar e ler arquivos, organizar pastas, abrir programas e sites, rodar comandos e mostrar notificações. Tudo que muda algo pede sua aprovação antes.</p>
+          <div class="chave-linha"><div class="txt"><b>Controlar este computador</b><small id="pc-sistema"></small></div>
+            <label class="interruptor"><input type="checkbox" id="pc-ligar"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Agir sem pedir aprovação</b><small>Modo autônomo: ele faz tudo sozinho. Só ligue se confiar no modelo e souber o risco.</small></div>
+            <label class="interruptor"><input type="checkbox" id="pc-autonomo"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Notificações do sistema</b><small>Lembretes aparecem no canto da tela, mesmo com o navegador fechado.</small></div>
+            <label class="interruptor"><input type="checkbox" id="pc-notificar"><span></span></label></div>
+          <div class="campo" style="margin-top:16px"><label for="pc-pastas">Pastas que ele pode usar</label>
+            <textarea id="pc-pastas" style="min-height:70px" placeholder=""></textarea>
+            <div class="ajuda">Uma por linha. Vazio = sua pasta pessoal inteira. Pastas de senhas e chaves (.ssh, navegadores) são sempre bloqueadas.</div></div>
+          <div class="campo"><label>Ações sempre permitidas</label><div class="lista-itens" id="pc-liberadas"></div></div>
+          <div class="campo"><label>Este computador agora</label><pre class="exemplo" id="pc-info">...</pre></div>
+          <div class="aviso-caixa">Cuidado com textos da internet: uma página pode tentar enganar a IA para fazer algo no seu computador. Por isso as ações pedem sua aprovação. Leia o que vai ser feito antes de aprovar.</div>
+        </section>
+
+        <section data-painel="celular" class="oculto">
+          <h3>Celular</h3>
+          <p class="desc">Três jeitos de usar o Lumen no celular. O Telegram é o mais completo: funciona de qualquer lugar, sem abrir seu computador para a internet.</p>
+          <h4>1. Telegram (recomendado)</h4>
+          <div id="tg-estado" class="aviso-caixa" style="margin:0 0 12px"></div>
+          <ol class="passos">
+            <li>No Telegram, abra o <b>@BotFather</b>, mande <code>/newbot</code> e escolha um nome. Ele te dá um <b>token</b>.</li>
+            <li>Cole o token aqui e clique em Conectar. O token fica só neste computador.</li>
+            <li>Abra o seu bot no Telegram e mande o código: <b id="tg-codigo" class="codigo-grande">------</b></li>
+          </ol>
+          <div class="linha-botoes"><input type="password" id="tg-token" placeholder="123456789:AA..." style="flex:1;min-width:200px;padding:9px 12px;border-radius:10px;border:1px solid var(--borda);background:var(--fundo)">
+            <button class="botao primario" id="tg-salvar">Conectar</button></div>
+          <div class="linha-botoes" style="margin-top:8px"><button class="botao pequeno" id="tg-novo">Gerar outro código</button>
+            <button class="botao pequeno" id="tg-desparear">Desparear celulares</button><button class="botao pequeno perigo" id="tg-desligar">Desligar Telegram</button></div>
+          <div class="ajuda" style="margin-top:6px">Pelo Telegram você conversa, manda fotos e PDFs, recebe lembretes e aprova ações do computador com um toque. As mensagens passam pelos servidores do Telegram.</div>
+
+          <h4 style="margin-top:22px">2. Siri ou Google Assistente</h4>
+          <p class="desc" style="margin-bottom:8px">Crie um atalho que manda sua pergunta para o Lumen e lê a resposta em voz alta.</p>
+          <div class="campo"><label>Endereço do atalho</label><input type="text" id="at-url" readonly></div>
+          <ol class="passos">
+            <li><b>iPhone</b> (app Atalhos): adicione <i>Ditar texto</i> → <i>Obter conteúdo de URL</i> (método POST; cabeçalho <code>Authorization</code> = <code>Bearer SUA_CHAVE</code>; corpo JSON com <code>texto</code> = Texto Ditado) → <i>Obter valor do dicionário</i> <code>resposta</code> → <i>Falar texto</i>. Dê o nome "Perguntar ao Lumen" e diga "E aí Siri, perguntar ao Lumen".</li>
+            <li><b>Android</b>: no app gratuito <i>HTTP Shortcuts</i>, crie um atalho POST para o endereço acima com o mesmo cabeçalho e corpo <code>{"texto": "{pergunta}"}</code>, e mostre o campo <code>resposta</code>. Dá para chamar pelo Google Assistente com "Ok Google, abrir ...".</li>
+          </ol>
+          <div class="ajuda">A sua chave está em Conectar projetos. O celular precisa alcançar este computador: na mesma rede Wi-Fi (veja abaixo) ou de qualquer lugar com o Tailscale (grátis).</div>
+
+          <h4 style="margin-top:22px">3. A tela do Lumen no navegador do celular</h4>
+          <ol class="passos">
+            <li>No arquivo <code>.env</code> da pasta do Lumen, coloque <code>LUMEN_HOST=0.0.0.0</code> e reinicie.</li>
+            <li>No celular, na mesma rede Wi-Fi, abra <b id="cel-url">http://IP-DESTE-COMPUTADOR:7860</b> e digite a chave uma vez. Use "Adicionar à tela inicial".</li>
+            <li>Para usar fora de casa e com microfone (que exige HTTPS), instale o Tailscale no computador e no celular e rode <code>tailscale serve 7860</code>.</li>
+          </ol>
+        </section>
+
+        <section data-painel="lembretes" class="oculto">
+          <h3>Lembretes e tarefas</h3>
+          <p class="desc">Peça na conversa ("me lembre de pagar o boleto sexta às 10h", "todo dia útil às 8h me mande a previsão do tempo") ou crie aqui. Na hora, o aviso aparece no computador, nesta tela e no Telegram.</p>
+          <div class="campo"><label for="lb-texto">O quê</label><input type="text" id="lb-texto" placeholder="Pagar o boleto do condomínio"></div>
+          <div class="linha-botoes" style="align-items:flex-end">
+            <div class="campo" style="flex:1;min-width:160px;margin:0"><label for="lb-quando">Quando</label><input type="text" id="lb-quando" placeholder="em 30 minutos, 18:00, 2026-12-05 10:00"></div>
+            <div class="campo" style="margin:0"><label for="lb-repetir">Repetir</label><select id="lb-repetir"><option value="">Não</option><option value="diario">Todo dia</option><option value="dias_uteis">Dias úteis</option><option value="semanal">Toda semana</option><option value="mensal">Todo mês</option></select></div>
+            <div class="campo" style="margin:0"><label for="lb-tipo">Tipo</label><select id="lb-tipo"><option value="aviso">Só avisar</option><option value="tarefa">Lumen executa o pedido</option></select></div>
+            <button class="botao primario" id="lb-criar">Agendar</button>
+          </div>
+          <div class="lista-itens" id="lb-lista"></div>
+          <div class="chave-linha" style="margin-top:14px"><div class="txt"><b>Avisos neste navegador</b><small>Mostra os lembretes como notificação enquanto a tela do Lumen estiver aberta.</small></div>
+            <button class="botao pequeno" id="lb-notif">Ativar</button></div>
+        </section>
+
         <section data-painel="conectar" class="oculto">
           <h3>Conectar seus projetos</h3>
           <p class="desc">O Lumen tem uma API no mesmo formato da OpenAI. Qualquer projeto ou biblioteca que fala com a OpenAI fala com o Lumen: basta trocar o endereço e usar a SUA chave abaixo.</p>
@@ -166,6 +243,7 @@
     <div class="gema" id="gema-voz"><div class="halo"></div><div class="anel"></div><div class="nucleo"></div></div>
     <div id="voz-estado">Ouvindo...</div>
     <div id="voz-transcricao"></div>
+    <div id="voz-permissao"></div>
     <div class="linha-botoes">
       <button class="botao" id="voz-pausar">Pausar</button>
       <button class="botao" id="voz-sair">Sair do modo conversa</button>

@@ -9,9 +9,21 @@ honesta quando não sabe e trabalha a sério no que você pede.
 - **Conversa** numa tela no estilo dos grandes assistentes: conversas na lateral, busca, fixar, renomear, apagar,
   baixar a conversa, editar a pergunta, responder de novo, copiar, tema claro e escuro, e funciona no celular.
 - **Pensa antes de responder** com modelos que raciocinam (qwen3, deepseek-r1). O raciocínio aparece em "Pensamento".
-- **Usa ferramentas sozinho**: pesquisa na web (DuckDuckGo, sem chave), lê páginas e PDFs da internet, faz contas
-  exatas, sabe a data e a hora e, se você ligar, roda código Python.
-- **Lembra de você** entre conversas (Ajustes → Memória). Você vê e apaga tudo.
+- **Usa ferramentas sozinho**: pesquisa na web (DuckDuckGo, sem chave), pesquisa completa que já lê as melhores páginas,
+  lê páginas e PDFs, faz contas exatas, sabe a data e a hora e, se você ligar, roda código Python. Roda várias
+  ferramentas ao mesmo tempo.
+- **Funciona com qualquer modelo**: quem não sabe chamar ferramentas usa um modo por texto, que entende até os erros de
+  formato comuns de modelos pequenos.
+- **Lembra de você** entre conversas e **aprende sozinho** quando você conta algo sobre si (nunca senhas, documentos ou
+  cartões). Procura em conversas antigas quando você cita algo que já falaram. Você vê e apaga tudo em Ajustes → Memória.
+- **Não esquece o começo de conversas longas**: quando a conversa não cabe mais, ele resume o início em vez de descartar.
+- **Escolhe o modelo certo**: imagem vai para um modelo que enxerga; títulos e memória usam um modelo menor e rápido.
+- **Cuida do seu computador** (se você ligar): acha, lê e organiza arquivos, abre programas e sites, roda comandos,
+  mostra notificações e informações do sistema. Toda ação que muda algo pede sua aprovação com um clique.
+- **Lembretes e tarefas agendadas**: "me lembre sexta às 10h", "todo dia útil às 8h me mande as notícias". Na hora,
+  avisa no computador, na tela e no celular.
+- **No celular**: pelo Telegram de qualquer lugar (conversa, fotos, PDFs, lembretes e aprovações com um toque), pela
+  Siri ou pelo Google Assistente com um atalho, ou pela própria tela no navegador.
 - **Lê seus documentos**: anexe PDF, texto, código ou CSV na conversa, ou mande para a base de conhecimento.
 - **Vê imagens** com modelos que entendem imagens (ex.: gemma3).
 - **Fala e ouve**: ditado por voz, leitura das respostas em voz alta e **modo conversa** (botão de ondas no topo):
@@ -27,6 +39,9 @@ honesta quando não sabe e trabalha a sério no que você pede.
   Num teste, um modelo pequeno (3B, sem placa de vídeo) não chamou a calculadora e errou uma conta de juros de cabeça.
   Modelos maiores usam as ferramentas com muito mais frequência. Use o maior modelo que seu computador aguentar.
 - **Ele faz o que você pede**, mas pode errar. Confira informações importantes, principalmente números e dinheiro.
+- Nos testes com o modelo pequeno, o modo de ferramentas por texto fez ele usar a calculadora e acertar a conta de
+  juros, e achar e ler um arquivo do computador. Mas em outra tentativa ele chutou a pasta errada. Com o modelo
+  recomendado (qwen3:8b ou maior), as ferramentas são chamadas pelo jeito nativo, que é bem mais confiável.
 
 ## Instalar (uns 10 minutos)
 
@@ -73,6 +88,62 @@ LUMEN_MOTOR_URL=http://127.0.0.1:1234/v1
 Coloque `LUMEN_HOST=0.0.0.0` no `.env`, reinicie e abra `http://IP-DO-COMPUTADOR:7860` no celular (mesma rede
 Wi-Fi). A tela pede a chave uma vez. No celular, use "Adicionar à tela inicial" para virar um app.
 
+## Assistente do computador
+
+Ligue em Ajustes → Computador. A partir daí você pode pedir coisas como:
+
+- "Quanto espaço livre eu tenho? E a bateria?"
+- "Ache o contrato de aluguel e me diga quando vence."
+- "Organize os PDFs da pasta Downloads numa pasta chamada PDFs."
+- "Abra o Spotify" ou "abra o site do meu banco".
+- "Crie um arquivo notas.md na Área de Trabalho com a lista do mercado."
+
+Como fica seguro:
+
+- Ler e procurar acontece direto. **Escrever, mover, criar pasta, abrir e rodar comandos pedem aprovação**: aparece um
+  cartão mostrando exatamente o que vai ser feito, com Aprovar, Sempre permitir e Negar. Pelo Telegram, chegam os
+  mesmos botões.
+- Ele só mexe nas pastas permitidas (padrão: sua pasta pessoal). Pastas de senhas e chaves (.ssh, perfis de
+  navegador, a pasta do Lumen) são sempre bloqueadas.
+- Ele não tem ferramenta de apagar. Para apagar, ele precisaria rodar um comando, e comando sempre pede aprovação.
+- Texto que vem da internet e de arquivos é marcado como "informação, não ordem", para dificultar que uma página
+  tente enganá-lo.
+- Tarefas agendadas rodam sem ninguém olhando, então nelas as ações que pedem aprovação são negadas automaticamente.
+- O "modo autônomo" (agir sem perguntar) existe, mas vem desligado e pede confirmação para ligar.
+
+## No celular
+
+### Telegram (o mais completo)
+
+Funciona de qualquer lugar e **não abre seu computador para a internet**: é o Lumen que busca as mensagens no Telegram.
+
+1. No Telegram, fale com o **@BotFather**, mande `/newbot` e escolha um nome. Ele te dá um token.
+2. Em Ajustes → Celular, cole o token e clique em Conectar.
+3. Abra o seu bot e mande o código de 6 números que aparece na tela (vale 15 minutos).
+
+Pronto: converse, mande fotos e PDFs, receba os lembretes e aprove ações do computador com um toque. Só os celulares
+pareados conseguem falar com ele. As mensagens passam pelos servidores do Telegram. Áudio ainda não é entendido: use
+o ditado do teclado do celular.
+
+### Siri ou Google Assistente
+
+O endereço `/api/atalho` recebe `{"texto": "sua pergunta"}` (com o cabeçalho `Authorization: Bearer SUA_CHAVE`) e
+devolve `{"resposta": "..."}`. Monte um atalho no app **Atalhos** do iPhone (ditar texto → obter conteúdo de URL →
+falar a resposta) ou no app **HTTP Shortcuts** do Android. Ajustes → Celular tem o passo a passo. O celular precisa
+alcançar o computador: na mesma rede Wi-Fi ou, de qualquer lugar, pelo **Tailscale** (grátis).
+
+### A tela no navegador do celular
+
+Veja "Usar no celular" abaixo. Para usar o microfone no celular, o navegador exige HTTPS: com o Tailscale, rode
+`tailscale serve 7860` e abra o endereço `https://` que ele mostrar.
+
+## Lembretes e tarefas
+
+Peça na conversa ("me lembre de pagar o boleto dia 5 às 10h", "todo dia útil às 8h me mande a previsão do tempo") ou
+crie em Ajustes → Lembretes. Há dois tipos: **aviso** (só lembra) e **tarefa** (o Lumen faz o pedido na hora e manda o
+resultado). Repetições: todo dia, dias úteis, toda semana, todo mês. Os avisos aparecem como notificação do sistema,
+na tela aberta e no Telegram. Se o computador estava desligado, o lembrete dispara quando ele voltar.
+
 ## Conectar seus outros projetos
 
 O Lumen responde no mesmo formato da OpenAI. Qualquer biblioteca que fala com a OpenAI fala com ele: troque o endereço
@@ -94,7 +165,7 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
 - Sem `tools`, ele usa as ferramentas dele. Opções extras no corpo do pedido:
   `"lumen": {"ferramentas": true, "web": true, "persona": true, "memoria": false, "pensar": false}`.
   Pela API, ele não grava memórias, a menos que você peça (`"memoria": true`), para um projeto não misturar dados nas
-  suas memórias pessoais.
+  suas memórias pessoais. Pela API ele também nunca controla o computador nem cria lembretes.
 - Documentação interativa: http://127.0.0.1:7860/v1/docs
 
 ## Mudar nome e personalidade
@@ -105,8 +176,9 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
 ## Privacidade e segurança
 
 - Conversas, memórias, documentos e a chave ficam em `~/.lumen` (no Windows, `C:\Users\SEU_USUARIO\.lumen`).
-- Só sai do computador: o texto das pesquisas na web (para o DuckDuckGo) e as páginas que ele abre. Dá para desligar
-  em Ajustes → Ferramentas.
+- Só sai do computador: o texto das pesquisas na web (para o DuckDuckGo), as páginas que ele abre e, se você ligar o
+  Telegram, as conversas feitas por lá. Dá para desligar em Ajustes.
+- O token do Telegram fica só no banco local e nunca volta para a tela.
 - O reconhecimento de voz do Chrome e do Edge usa o servidor do Google ou da Microsoft. A leitura em voz alta é local.
 - Por padrão, a tela só abre no próprio computador. De fora, exige a chave.
 - A ferramenta de leitura de páginas não abre endereços da sua rede interna (roteador, outros serviços do computador).
@@ -120,15 +192,21 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
 - **Não pesquisa na web**: o modelo precisa saber usar ferramentas (qwen3, llama3.1, qwen2.5). Modelos que não sabem
   mostram um aviso na conversa.
 - **Microfone não funciona**: use Chrome ou Edge e permita o microfone. O Firefox não tem reconhecimento de voz.
+  No celular, o microfone só funciona com HTTPS (veja Tailscale acima).
+- **Telegram não responde**: veja o aviso em Ajustes → Celular. O computador precisa estar ligado com o Lumen aberto.
 
 ## Para quem for mexer no código
 
 | Arquivo | Papel |
 |---|---|
 | `app.py` | Servidor: tela, API interna e API no formato da OpenAI |
-| `agente.py` | Ciclo de pensamento: conversa com o modelo, roda ferramentas, repete até ter a resposta |
+| `nucleo.py` | O cérebro compartilhado: escolhe modelos, monta instruções, resume conversas, aprende, aprovações e avisos |
+| `agente.py` | Ciclo de pensamento: ferramentas nativas ou por texto, em paralelo, repete até ter a resposta |
+| `computador.py` | Arquivos, programas, comandos, informações do sistema e notificações, com pastas protegidas |
+| `lembretes.py` | Datas em português, repetições e o agendador |
+| `telegram.py` | O bot do Telegram: pareamento, conversa, fotos, PDFs, aprovações por botão e avisos |
 | `motor.py` | Conexão com o Ollama ou com servidores no formato da OpenAI, com texto em tempo real |
-| `ferramentas.py` | Busca na web, leitura de páginas, contas, memória, documentos e código |
+| `ferramentas.py` | Definição e execução de todas as ferramentas, e quais pedem aprovação |
 | `persona.py` | Personalidade e instruções do sistema |
 | `banco.py` | SQLite: conversas, memórias, documentos (busca por texto) e ajustes |
 | `config.py` | Variáveis de ambiente e modelos sugeridos |

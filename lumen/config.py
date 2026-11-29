@@ -32,6 +32,9 @@ if not OLLAMA_URL.startswith("http"):
     OLLAMA_URL = "http://" + OLLAMA_URL
 MOTOR_URL = os.getenv("LUMEN_MOTOR_URL", "http://127.0.0.1:8080/v1").rstrip("/")
 MODELO = os.getenv("LUMEN_MODELO", "auto")
+# Servidores no formato da OpenAI nem sempre chamam ferramentas direito (ex.: llama.cpp sem --jinja).
+# Por padrão o Lumen usa o modo de ferramentas por texto com eles; ligue isto se o seu servidor suporta bem.
+FERRAMENTAS_NATIVAS = os.getenv("LUMEN_FERRAMENTAS_NATIVAS", "0") == "1"
 
 HOST = os.getenv("LUMEN_HOST", "127.0.0.1")
 PORTA = int(os.getenv("LUMEN_PORTA", "7860"))

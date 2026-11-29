@@ -33,6 +33,10 @@
     lixo: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     pino: '<path d="M9 4h6l-1 6 4 3H6l4-3-1-6ZM12 13v8"/>',
     check: '<path d="m5 12 5 5 9-10"/>',
+    tela: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    celular: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
+    sino: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/>',
+    cadeado: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   };
   const icone = (n) => `<svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ""}</svg>`;
   const pintarIcones = (raiz = document) => $$("[data-icone]", raiz).forEach((el) => { el.innerHTML = icone(el.dataset.icone); });
@@ -92,6 +96,7 @@
     ligarEventos();
     await carregarEstado();
     await carregarConversas();
+    ouvirAvisos();
     const id = location.hash.slice(1);
     if (id && E.conversas.some((c) => c.id === id)) abrirConversa(id); else mostrarVazio();
     if (window.innerWidth <= 820) document.body.classList.remove("lateral-aberta");
@@ -285,6 +290,29 @@
     return d;
   }
 
+  function cartaoPermissao(ev) {
+    const d = document.createElement("div");
+    d.className = "permissao"; d.dataset.pid = ev.id; d.dataset.nome = ev.nome;
+    d.innerHTML = `<div class="perm-topo">${icone("cadeado")}<b>Posso fazer isto?</b> ${esc(ev.resumo)}</div>
+      ${ev.detalhes ? `<pre>${esc(ev.detalhes)}</pre>` : ""}
+      <div class="linha-botoes"><button class="botao primario pequeno" data-perm="sim">Aprovar</button>
+      <button class="botao pequeno" data-perm="sempre" title="Não perguntar de novo para este tipo de ação">Sempre permitir</button>
+      <button class="botao pequeno perigo" data-perm="nao">Negar</button></div>`;
+    return d;
+  }
+
+  async function responderPermissao(botao) {
+    const card = botao.closest(".permissao"); const tipo = botao.dataset.perm;
+    const aprovar = tipo !== "nao";
+    try {
+      await api(`/api/permissoes/${card.dataset.pid}`, { method: "POST", json: { aprovar, sempre: tipo === "sempre" } });
+    } catch (e) { avisar(e.message); }
+    const txt = aprovar ? (tipo === "sempre" ? "Aprovado (e liberado para as próximas vezes)." : "Aprovado.") : "Negado.";
+    $$(`.permissao[data-pid="${CSS.escape(card.dataset.pid)}"] .linha-botoes`).forEach((l) => (l.outerHTML = `<div class="decisao">${txt}</div>`));
+    if (E.vozAtiva) { $("#voz-permissao").innerHTML = ""; $("#voz-estado").textContent = "Pensando..."; }
+    if (tipo === "sempre") { E.ajustes.ferramentas_liberadas = [...(E.ajustes.ferramentas_liberadas || []), card.dataset.nome]; }
+  }
+
   function rolarFim(forcar) {
     const r = $("#rolagem");
     const perto = r.scrollHeight - r.scrollTop - r.clientHeight < 160;
@@ -343,7 +371,7 @@
 
     E.controlador = new AbortController();
     try {
-      const corpo = { acao, texto, mensagem_id: mensagemId, modelo: $("#modelo").value || null };
+      const corpo = { acao, texto, mensagem_id: mensagemId, modelo: $("#modelo").value || null, canal: E.vozAtiva ? "voz" : "web" };
       if (anexos) corpo.anexos = anexos.map((a) => ({ tipo: a.tipo, nome: a.nome, dados: a.dados, texto: a.texto, mime: a.mime }));
       const r = await api(`/api/conversas/${E.conversaId}/responder`, { method: "POST", json: corpo, cru: true, signal: E.controlador.signal });
       if (!r.ok) { let m = `Erro ${r.status}`; try { m = (await r.json()).detail || m; } catch (e) {} throw new Error(m); }
@@ -368,6 +396,16 @@
         } else if (ev.tipo === "resultado") {
           const f = $(`.ferramenta[data-id="${CSS.escape(ev.id)}"]`, div);
           if (f) { $("summary", f).firstElementChild.outerHTML = icone("check"); $("pre", f).textContent = ev.resultado; }
+        } else if (ev.tipo === "permissao") {
+          const card = cartaoPermissao(ev);
+          $(".ferramentas", div).appendChild(card); rolarFim();
+          if (E.vozAtiva) {
+            $("#voz-estado").textContent = "Preciso da sua aprovação";
+            $("#voz-permissao").innerHTML = ""; $("#voz-permissao").appendChild(cartaoPermissao(ev));
+            falar("Preciso da sua aprovação para " + ev.resumo.toLowerCase());
+          } else if (document.hidden && window.Notification && Notification.permission === "granted") {
+            new Notification(`${E.nome} precisa da sua aprovação`, { body: ev.resumo });
+          }
         } else if (ev.tipo === "aviso") {
           $(".avisos", div).insertAdjacentHTML("beforeend", `<div class="aviso-inline">${esc(ev.texto)}</div>`);
         } else if (ev.tipo === "titulo") {
@@ -418,6 +456,8 @@
   }
 
   async function acaoMensagem(ev) {
+    const bp = ev.target.closest("[data-perm]");
+    if (bp) return responderPermissao(bp);
     const b = ev.target.closest("[data-acao]");
     if (ev.target.classList.contains("copiar-codigo")) {
       const cod = ev.target.closest(".codigo").querySelector("code").innerText;
@@ -628,6 +668,7 @@
   function aposResponderVoz(texto) {
     if (!E.vozAtiva) return;
     $("#voz-transcricao").textContent = limparParaFala(texto).slice(0, 400);
+    $("#voz-permissao").innerHTML = "";
     $("#voz-estado").textContent = "Falando...";
     const continuar = () => { if (E.vozAtiva) setTimeout(ouvir, 300); };
     if (speechSynthesis.speaking || speechSynthesis.pending) E.aoFimFala = continuar; else continuar();
@@ -641,6 +682,7 @@
     $("#a-temperatura").value = a.temperatura; $("#a-temp-valor").textContent = a.temperatura;
     $("#a-pensar").checked = !!a.pensar;
     $("#f-web").checked = !!a.ferramenta_web; $("#f-memoria").checked = !!a.ferramenta_memoria; $("#f-codigo").checked = !!a.ferramenta_codigo;
+    $("#f-aprender").checked = !!a.aprender_sozinho; $("#f-texto").checked = !!a.ferramentas_por_texto; $("#f-lembretes").checked = !!a.ferramenta_lembretes;
     $("#v-falar").checked = !!a.falar_respostas;
     trocarAba(aba);
     $("#ajustes").showModal();
@@ -649,7 +691,8 @@
   function trocarAba(aba) {
     $$("#abas button").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === aba));
     $$("[data-painel]").forEach((p) => p.classList.toggle("oculto", p.dataset.painel !== aba));
-    ({ modelos: painelModelos, memoria: painelMemoria, conhecimento: painelDocs, voz: painelVoz, conectar: painelConectar }[aba] || (() => {}))();
+    ({ modelos: painelModelos, memoria: painelMemoria, conhecimento: painelDocs, voz: painelVoz, conectar: painelConectar,
+       computador: painelComputador, celular: painelCelular, lembretes: painelLembretes }[aba] || (() => {}))();
   }
 
   let salvarT = null;
@@ -669,7 +712,11 @@
     $("#m-info").innerHTML = `O modelo é o "cérebro" do ${esc(E.nome)}. Todos são abertos, rodam no seu computador e não precisam de chave. Seu computador tem <b>${d.ram_gb} GB</b> de memória.`;
     const erro = $("#m-erro"); erro.classList.toggle("oculto", !d.erro); erro.textContent = d.erro || "";
     const padrao = E.ajustes.modelo || "";
-    $("#m-instalados").innerHTML = d.instalados.length ? d.instalados.map((m) => `<div class="item"><div class="txt"><b>${esc(m.nome)}</b>${m.nome === padrao ? '<span class="selo">padrão</span>' : ""}
+    const SELOS = { tools: "ferramentas", vision: "enxerga imagens", thinking: "pensa", embedding: "busca" };
+    const rapido = E.ajustes.modelo_rapido || "";
+    $("#m-rapido").innerHTML = '<option value="">Automático (o menor instalado)</option>' + d.instalados.map((m) => `<option value="${esc(m.nome)}">${esc(m.nome)}</option>`).join("");
+    $("#m-rapido").value = d.instalados.some((m) => m.nome === rapido) ? rapido : "";
+    $("#m-instalados").innerHTML = d.instalados.length ? d.instalados.map((m) => `<div class="item"><div class="txt"><b>${esc(m.nome)}</b>${m.nome === padrao ? '<span class="selo">padrão</span>' : ""}${(m.capacidades || []).filter((c) => SELOS[c]).map((c) => `<span class="selo cinza">${SELOS[c]}</span>`).join("")}
       <small>${[m.parametros, m.tamanho ? (m.tamanho / 1e9).toFixed(1) + " GB" : ""].filter(Boolean).join(" · ")}</small></div>
       ${m.nome === padrao ? "" : `<button class="botao pequeno" data-usar="${esc(m.nome)}">Usar como padrão</button>`}</div>`).join("")
       : `<div class="item"><div class="txt"><small>Nenhum modelo ainda.</small></div></div>`;
@@ -694,6 +741,57 @@
       await carregarEstado();
       if ($("#ajustes").open) painelModelos();
     } catch (e) { avisar("Falhou: " + e.message, 5000); if (info) info.textContent = "Falhou: " + e.message; }
+  }
+
+  async function painelComputador() {
+    const a = E.ajustes;
+    $("#pc-ligar").checked = !!a.computador; $("#pc-autonomo").checked = !!a.modo_autonomo; $("#pc-notificar").checked = !!a.notificar_computador;
+    $("#pc-pastas").value = (a.pastas_permitidas || []).join("\n");
+    const lib = a.ferramentas_liberadas || [];
+    $("#pc-liberadas").innerHTML = lib.length ? lib.map((n) => `<div class="item"><div class="txt">${esc(n)}</div><button class="botao pequeno" data-tirar="${esc(n)}">Voltar a perguntar</button></div>`).join("")
+      : `<div class="item"><div class="txt"><small>Nenhuma. Toda ação pede aprovação.</small></div></div>`;
+    try {
+      const c = await api("/api/computador");
+      $("#pc-sistema").textContent = `${c.sistema} · pasta pessoal ${c.pasta}`;
+      $("#pc-pastas").placeholder = c.pasta;
+      $("#pc-info").textContent = c.info;
+    } catch (e) { $("#pc-info").textContent = e.message; }
+  }
+
+  async function painelCelular() {
+    const [t, k, c] = await Promise.all([api("/api/telegram"), api("/api/chave"), api("/api/computador")]);
+    $("#tg-codigo").textContent = t.codigo;
+    const est = $("#tg-estado");
+    est.innerHTML = !t.configurado ? "Telegram ainda não conectado."
+      : t.erro ? `Problema: ${esc(t.erro)}`
+      : `Conectado como <b>@${esc(t.bot || "seu bot")}</b> · ${t.pareados} celular(es) pareado(s).`;
+    $("#at-url").value = k.url_atalho;
+    const ip = (c.info.match(/IP na rede local: ([\d.]+)/) || [])[1];
+    $("#cel-url").textContent = `http://${ip || "IP-DESTE-COMPUTADOR"}:${location.port || 7860}`;
+  }
+
+  async function painelLembretes() {
+    const lista = await api("/api/lembretes");
+    $("#lb-lista").innerHTML = lista.length ? lista.map((l) => `<div class="item"><div class="txt">${esc(l.texto)}<small>${esc(l.descricao.replace(/^\[[^\]]+\]\s*/, "").split(":")[0])}</small></div>
+      <button class="botao-icone" data-cancelar="${l.id}" aria-label="Cancelar">${icone("lixo")}</button></div>`).join("")
+      : `<div class="item"><div class="txt"><small>Nada agendado.</small></div></div>`;
+    const n = window.Notification ? Notification.permission : "denied";
+    $("#lb-notif").textContent = n === "granted" ? "Ativado" : n === "denied" ? "Bloqueado no navegador" : "Ativar";
+    $("#lb-notif").disabled = n !== "default";
+  }
+
+  function ouvirAvisos() {
+    if (!window.EventSource) return;
+    const k = chave();
+    const es = new EventSource("/api/eventos" + (k ? `?chave=${encodeURIComponent(k)}` : ""));
+    es.onmessage = (m) => {
+      let ev; try { ev = JSON.parse(m.data); } catch (e) { return; }
+      if (ev.tipo !== "aviso") return;
+      avisar(`${ev.titulo}: ${ev.texto}`.slice(0, 180), 8000);
+      if (window.Notification && Notification.permission === "granted") new Notification(ev.titulo, { body: ev.texto.slice(0, 300), icon: "/static/icone.svg" });
+      if (E.ajustes.falar_respostas || E.vozAtiva) falar(limparParaFala(`${ev.titulo.replace(/[^\p{L}\p{N} ]/gu, "")}. ${ev.texto}`).slice(0, 400));
+      if (ev.conversa_id) carregarConversas($("#busca").value.trim());
+    };
   }
 
   async function painelMemoria() {
@@ -835,6 +933,47 @@ console.log((await r.json()).choices[0].message.content);`;
       salvarAjuste({ ferramenta_codigo: e.target.checked });
     };
     $("#v-falar").onchange = (e) => salvarAjuste({ falar_respostas: e.target.checked });
+    $("#f-aprender").onchange = (e) => salvarAjuste({ aprender_sozinho: e.target.checked });
+    $("#f-texto").onchange = (e) => salvarAjuste({ ferramentas_por_texto: e.target.checked });
+    $("#f-lembretes").onchange = (e) => salvarAjuste({ ferramenta_lembretes: e.target.checked });
+    $("#m-rapido").onchange = (e) => salvarAjuste({ modelo_rapido: e.target.value });
+    $("#voz-permissao").onclick = (e) => { const b = e.target.closest("[data-perm]"); if (b) responderPermissao(b); };
+    // computador
+    $("#pc-ligar").onchange = (e) => salvarAjuste({ computador: e.target.checked });
+    $("#pc-autonomo").onchange = (e) => {
+      if (e.target.checked && !confirm("No modo autônomo, o Lumen move arquivos, abre programas e roda comandos SEM perguntar. Um erro do modelo ou um texto malicioso da internet pode causar estragos. Ligar mesmo assim?")) { e.target.checked = false; return; }
+      salvarAjuste({ modo_autonomo: e.target.checked });
+    };
+    $("#pc-notificar").onchange = (e) => salvarAjuste({ notificar_computador: e.target.checked });
+    $("#pc-pastas").oninput = (e) => salvarAjuste({ pastas_permitidas: e.target.value.split("\n").map((x) => x.trim()).filter(Boolean) });
+    $("#pc-liberadas").onclick = (e) => {
+      const b = e.target.closest("[data-tirar]"); if (!b) return;
+      salvarAjuste({ ferramentas_liberadas: (E.ajustes.ferramentas_liberadas || []).filter((n) => n !== b.dataset.tirar) });
+      setTimeout(painelComputador, 500);
+    };
+    // celular
+    $("#tg-salvar").onclick = async () => {
+      const token = $("#tg-token").value.trim(); if (!token) return;
+      $("#tg-salvar").disabled = true;
+      try { await api("/api/telegram", { method: "PUT", json: { token } }); $("#tg-token").value = ""; avisar("Telegram conectado. Agora mande o código para o seu bot."); }
+      catch (e) { avisar(e.message, 6000); }
+      $("#tg-salvar").disabled = false; painelCelular();
+    };
+    $("#tg-novo").onclick = async () => { await api("/api/telegram/codigo", { method: "POST" }); painelCelular(); };
+    $("#tg-desparear").onclick = async () => { if (confirm("Desparear todos os celulares do Telegram?")) { await api("/api/telegram/pareados", { method: "DELETE" }); painelCelular(); } };
+    $("#tg-desligar").onclick = async () => { if (confirm("Desligar o Telegram e apagar o token?")) { await api("/api/telegram", { method: "PUT", json: { token: "" } }); painelCelular(); } };
+    // lembretes
+    $("#lb-criar").onclick = async () => {
+      const texto = $("#lb-texto").value.trim(), quando = $("#lb-quando").value.trim();
+      if (!texto || !quando) { avisar("Diga o quê e quando."); return; }
+      try {
+        const l = await api("/api/lembretes", { method: "POST", json: { texto, quando, repetir: $("#lb-repetir").value, tipo: $("#lb-tipo").value } });
+        avisar("Agendado: " + l.descricao.replace(/^\[[^\]]+\]\s*/, ""), 5000);
+        $("#lb-texto").value = ""; $("#lb-quando").value = ""; painelLembretes();
+      } catch (e) { avisar(e.message, 6000); }
+    };
+    $("#lb-lista").onclick = async (e) => { const b = e.target.closest("[data-cancelar]"); if (b) { await api(`/api/lembretes/${b.dataset.cancelar}`, { method: "DELETE" }); painelLembretes(); } };
+    $("#lb-notif").onclick = async () => { if (window.Notification) await Notification.requestPermission(); painelLembretes(); };
     $("#v-voz").onchange = (e) => salvarAjuste({ voz: e.target.value });
     $("#v-testar").onclick = () => { pararFala(); falar(`Olá${E.ajustes.nome_usuario ? ", " + E.ajustes.nome_usuario : ""}. Eu sou o ${E.nome}. É assim que eu falo.`); };
     $("#m-instalados").onclick = (e) => { const b = e.target.closest("[data-usar]"); if (b) { salvarAjuste({ modelo: b.dataset.usar }); setTimeout(() => { preencherModelos(); painelModelos(); }, 500); } };

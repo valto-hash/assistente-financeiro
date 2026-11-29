@@ -1,9 +1,11 @@
-"""Servidor do Lumen: a tela de conversa, a API interna e uma API no formato da OpenAI para seus outros projetos.
+"""Servidor do Lumen: a tela de conversa, a API interna, os atalhos do celular, o Telegram, os lembretes
+e uma API no formato da OpenAI para seus outros projetos.
 
 Rodar:  python app.py      (depois abra http://127.0.0.1:7860)
 """
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import re
@@ -21,11 +23,14 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 import agente  # noqa: E402
+import computador as pc  # noqa: E402
 import config  # noqa: E402
 import ferramentas as fer  # noqa: E402
-import persona  # noqa: E402
+import lembretes as lb  # noqa: E402
 from banco import Banco  # noqa: E402
 from motor import MotorErro, criar_motor  # noqa: E402
+from nucleo import Nucleo  # noqa: E402
+from telegram import Telegram  # noqa: E402
 
 LOCAIS = {"127.0.0.1", "::1", "localhost"}
 LIMITE_ANEXO = 12 * 1024 * 1024
@@ -35,17 +40,32 @@ def _sse(d: dict) -> str:
     return f"data: {json.dumps(d, ensure_ascii=False)}\n\n"
 
 
-def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave: str | None = None) -> FastAPI:
+def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave: str | None = None,
+              transporte_telegram=None, iniciar_tarefas: bool = True) -> FastAPI:
     banco = banco or Banco(config.PASTA_DADOS / "lumen.db")
     motor = motor or criar_motor(config.MOTOR, config.OLLAMA_URL, config.MOTOR_URL)
     chave = chave or config.chave_api()
-    app = FastAPI(title=config.NOME, docs_url="/v1/docs", redoc_url=None)
-    cache = {"modelos": [], "quando": 0.0, "erro": ""}
+    nucleo = Nucleo(banco, motor, transporte_web)
+    telegram = Telegram(nucleo, transporte_telegram)
+    agendador = lb.Agendador(banco, nucleo.disparar_lembrete)
+
+    @contextlib.asynccontextmanager
+    async def ciclo(_app):
+        if iniciar_tarefas:
+            agendador.iniciar()
+            telegram.iniciar()
+        yield
+        agendador.parar()
+        telegram.parar()
+
+    app = FastAPI(title=config.NOME, docs_url="/v1/docs", redoc_url=None, lifespan=ciclo)
+    app.state.nucleo, app.state.telegram, app.state.agendador = nucleo, telegram, agendador
 
     # ---------------- segurança ----------------
     def _chave_ok(request: Request) -> bool:
         h = request.headers.get("authorization", "")
         token = h[7:].strip() if h.lower().startswith("bearer ") else request.headers.get("x-chave", "")
+        token = token or request.query_params.get("chave", "")
         return bool(token) and secrets.compare_digest(token, chave)
 
     def _local(request: Request) -> bool:
@@ -54,40 +74,12 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
     @app.middleware("http")
     async def guarda(request: Request, call_next):
         p = request.url.path
-        if p.startswith("/v1/") and p != "/v1/docs" and p != "/openapi.json" and not _chave_ok(request):
+        if p.startswith("/v1/") and p not in ("/v1/docs",) and not _chave_ok(request):
             return JSONResponse({"error": {"message": "Chave inválida. Use 'Authorization: Bearer <sua chave do Lumen>'."}},
                                 status_code=401)
         if p.startswith("/api/") and p != "/api/saude" and not (_local(request) or _chave_ok(request)):
             return JSONResponse({"detail": "chave"}, status_code=401)
         return await call_next(request)
-
-    # ---------------- modelos ----------------
-    async def modelos_instalados(forcar=False) -> list[dict]:
-        if forcar or time.time() - cache["quando"] > 20:
-            try:
-                cache["modelos"] = await motor.modelos()
-                cache["erro"] = ""
-            except MotorErro as e:
-                cache["modelos"], cache["erro"] = [], str(e)
-            cache["quando"] = time.time()
-        return cache["modelos"]
-
-    async def resolver_modelo(pedido: str | None = None) -> str:
-        instalados = [m["nome"] for m in await modelos_instalados()]
-        desejado = (pedido or banco.ajustes().get("modelo") or config.MODELO or "auto").strip()
-        if desejado not in ("", "auto", "lumen"):
-            if not instalados or desejado in instalados or f"{desejado}:latest" in instalados:
-                return desejado
-        for pref in config.PREFERENCIA:
-            for n in instalados:
-                if n == pref or n.startswith(pref):
-                    return n
-        if instalados:
-            return instalados[0]
-        raise MotorErro(cache["erro"] or "Nenhum modelo instalado. Abra Ajustes → Modelos e baixe um.")
-
-    def _sistema(ajustes, com_ferramentas):
-        return persona.montar_sistema(config.NOME, ajustes, banco.memorias(), com_ferramentas)
 
     # ---------------- páginas ----------------
     @app.get("/")
@@ -109,17 +101,18 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
         return {"ok": True, "nome": config.NOME}
 
     @app.get("/api/estado")
-    async def estado(request: Request):
-        instalados = await modelos_instalados(forcar=True)
+    async def estado():
+        instalados = await nucleo.modelos_instalados(forcar=True)
         try:
-            modelo = await resolver_modelo()
+            modelo = await nucleo.resolver_modelo()
         except MotorErro:
             modelo = ""
         return {
-            "nome": config.NOME, "motor": motor.nome, "motor_ok": not cache["erro"], "erro_motor": cache["erro"],
+            "nome": config.NOME, "motor": motor.nome, "motor_ok": not nucleo.erro_motor, "erro_motor": nucleo.erro_motor,
             "modelo": modelo, "modelos": instalados, "ajustes": banco.ajustes(),
             "ram_gb": round(config.memoria_ram_gb(), 1), "recomendado": config.modelo_recomendado(),
             "sugeridos": config.MODELOS_SUGERIDOS, "tem_documentos": bool(banco.documentos()),
+            "sistema": pc.sistema(), "telegram": telegram.estado(), "lembretes": len(banco.lembretes()),
         }
 
     # ---------------- ajustes, memória, documentos ----------------
@@ -167,14 +160,14 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
     @app.get("/api/chave")
     async def ver_chave(request: Request):
         base = str(request.base_url).rstrip("/")
-        return {"chave": chave, "url_base": f"{base}/v1"}
+        return {"chave": chave, "url_base": f"{base}/v1", "url_atalho": f"{base}/api/atalho"}
 
     # ---------------- modelos ----------------
     @app.get("/api/modelos")
     async def ver_modelos():
-        return {"instalados": await modelos_instalados(forcar=True), "sugeridos": config.MODELOS_SUGERIDOS,
+        return {"instalados": await nucleo.modelos_instalados(forcar=True), "sugeridos": config.MODELOS_SUGERIDOS,
                 "recomendado": config.modelo_recomendado(), "ram_gb": round(config.memoria_ram_gb(), 1),
-                "erro": cache["erro"]}
+                "erro": nucleo.erro_motor}
 
     @app.post("/api/modelos/baixar")
     async def baixar_modelo(d: dict = Body(...)):
@@ -186,7 +179,7 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
             try:
                 async for p in motor.baixar(nome):
                     yield _sse(p)
-                cache["quando"] = 0
+                nucleo.esquecer_modelos()
                 yield _sse({"status": "pronto", "porcentagem": 100, "fim": True})
             except MotorErro as e:
                 yield _sse({"erro": str(e), "fim": True})
@@ -264,118 +257,126 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
                 saida.append({"tipo": "texto", "nome": a.get("nome", "arquivo"), "texto": _texto_de_anexo(a)})
         return saida
 
-    async def _titulo(cid: str, modelo: str, pergunta: str, resposta: str) -> str:
-        reserva = " ".join(re.sub(r"\s+", " ", pergunta).split()[:7])[:60] or "Conversa"
-        try:
-            t = await asyncio.wait_for(motor.completar([
-                {"papel": "system", "conteudo": "Crie um título curto (até 6 palavras, sem aspas, sem ponto final) "
-                                                "em português para esta conversa. Responda só com o título."},
-                {"papel": "user", "conteudo": f"Pergunta: {pergunta[:800]}\n\nResposta: {resposta[:800]}"},
-            ], modelo, temperatura=0.2), timeout=30)
-            t = re.sub(r"(?s)<think>.*?</think>", "", t).strip().strip('"\'*#.').split("\n")[0][:70]
-            return t or reserva
-        except Exception:  # noqa: BLE001
-            return reserva
-
     @app.post("/api/conversas/{cid}/responder")
     async def responder(cid: str, d: dict = Body(...)):
-        c = banco.conversa(cid)
-        if not c:
-            raise HTTPException(404, "Conversa não encontrada.")
-        acao = d.get("acao", "nova")
-        texto = str(d.get("texto") or "")
-        historico = banco.mensagens(cid)
-        msg_usuario = None
-        if acao == "regenerar":
-            ultimas = [m for m in historico if m["papel"] == "assistant"]
-            if ultimas:
-                banco.apagar_mensagens_desde(cid, ultimas[-1]["id"])
-        elif acao == "editar":
-            original = next((m for m in historico if m["id"] == d.get("mensagem_id")), None)
-            if not original:
-                raise HTTPException(404, "Mensagem não encontrada.")
-            anexos = original["anexos"] if d.get("anexos") is None else _preparar_anexos(d["anexos"])
-            banco.apagar_mensagens_desde(cid, original["id"])
-            msg_usuario = banco.adicionar_mensagem(cid, "user", texto, anexos=anexos)
-        else:
-            anexos = _preparar_anexos(d.get("anexos") or [])
-            if not texto.strip() and not anexos:
-                raise HTTPException(400, "Mensagem vazia.")
-            msg_usuario = banco.adicionar_mensagem(cid, "user", texto, anexos=anexos)
-
-        ajustes = banco.ajustes()
         try:
-            modelo = await resolver_modelo(d.get("modelo"))
-        except MotorErro as e:
-            erro = str(e)
-
-            async def so_erro():
-                yield _sse({"tipo": "inicio", "mensagem_usuario": msg_usuario, "modelo": ""})
-                yield _sse({"tipo": "erro", "texto": erro})
-
-            return StreamingResponse(so_erro(), media_type="text/event-stream")
-
-        definicoes = fer.ativas(ajustes, bool(banco.documentos()))
-        msgs = [{"papel": "system", "conteudo": _sistema(ajustes, True)}] + agente.converter_historico(banco.mensagens(cid))
-        msgs = agente.recortar(msgs)
-        executor = fer.Executor(banco, ajustes, transporte_web, config.TEMPO_LIMITE_CODIGO)
-        primeira = c["titulo"] == "Nova conversa"
-        pergunta = next((m["conteudo"] for m in reversed(banco.mensagens(cid)) if m["papel"] == "user"), texto)
+            msg_usuario = nucleo.registrar(cid, d, _preparar_anexos)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        canal = d.get("canal") if d.get("canal") in ("web", "voz") else "web"
 
         async def gerar():
-            acum = {"texto": "", "pensamento": "", "ferramentas": [], "salvo": False}
-
-            def salvar():
-                if acum["salvo"]:
-                    return None
-                acum["salvo"] = True
-                if not (acum["texto"].strip() or acum["ferramentas"]):
-                    return None
-                return banco.adicionar_mensagem(cid, "assistant", acum["texto"].strip(), acum["pensamento"].strip(),
-                                                acum["ferramentas"], modelo=modelo)
-
-            try:
-                yield _sse({"tipo": "inicio", "mensagem_usuario": msg_usuario, "modelo": modelo})
-                async for ev in agente.responder(motor, modelo, msgs, definicoes, executor,
-                                                 temperatura=float(ajustes.get("temperatura", 0.6)),
-                                                 pensar=bool(ajustes.get("pensar", True)),
-                                                 sistema_sem_ferramentas=_sistema(ajustes, False),
-                                                 max_rodadas=config.MAX_RODADAS_FERRAMENTAS):
-                    t = ev["tipo"]
-                    if t == "texto":
-                        acum["texto"] += ev["texto"]
-                    elif t == "pensamento":
-                        acum["pensamento"] += ev["texto"]
-                    elif t == "desfazer_texto":
-                        acum["texto"] = acum["texto"][: len(acum["texto"]) - ev["tamanho"]]
-                    elif t == "ferramenta":
-                        acum["ferramentas"].append({"id": ev["id"], "nome": ev["nome"], "resumo": ev["resumo"],
-                                                    "argumentos": ev["argumentos"], "resultado": ""})
-                    elif t == "resultado":
-                        for f in acum["ferramentas"]:
-                            if f["id"] == ev["id"]:
-                                f["resultado"] = ev["resultado"][:1500]
-                    yield _sse(ev)
-                salva = salvar()
-                if primeira and salva:
-                    titulo = await _titulo(cid, modelo, pergunta, acum["texto"])
-                    banco.atualizar_conversa(cid, titulo=titulo)
-                    yield _sse({"tipo": "titulo", "titulo": titulo})
-                yield _sse({"tipo": "fim", "mensagem": salva})
-            except MotorErro as e:
-                salva = salvar()
-                yield _sse({"tipo": "erro", "texto": str(e), "mensagem": salva})
-            finally:
-                salvar()  # se a pessoa clicou em parar, guarda o que já veio
+            async for ev in nucleo.gerar(cid, d.get("modelo"), canal):
+                if ev["tipo"] == "inicio":
+                    ev = dict(ev, mensagem_usuario=msg_usuario)
+                yield _sse(ev)
 
         return StreamingResponse(gerar(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    # ---------------- aprovações e avisos ----------------
+    @app.post("/api/permissoes/{pid}")
+    async def aprovar(pid: str, d: dict = Body(...)):
+        aprovado = bool(d.get("aprovar"))
+        info = nucleo.permissoes.responder(pid, aprovado)
+        if not info:
+            raise HTTPException(404, "Esse pedido já foi respondido ou expirou.")
+        if aprovado and d.get("sempre"):
+            lib = banco.ajustes().get("ferramentas_liberadas") or []
+            if info["nome"] not in lib:
+                banco.salvar_ajustes({"ferramentas_liberadas": lib + [info["nome"]]})
+        return {"ok": True}
+
+    @app.get("/api/eventos")
+    async def eventos(request: Request):
+        fila = nucleo.avisos.ouvir()
+
+        async def gerar():
+            try:
+                yield _sse({"tipo": "conectado"})
+                while True:
+                    try:
+                        ev = await asyncio.wait_for(fila.get(), timeout=25)
+                        yield _sse(ev)
+                    except asyncio.TimeoutError:
+                        yield ": ping\n\n"
+                    if await request.is_disconnected():
+                        break
+            finally:
+                nucleo.avisos.sair(fila)
+
+        return StreamingResponse(gerar(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    # ---------------- celular: atalhos (Siri, Google Assistente) e Telegram ----------------
+    @app.post("/api/atalho")
+    async def atalho(d: dict = Body(...)):
+        """Pergunta simples -> resposta em texto. Para Atalhos do iPhone, 'HTTP Shortcuts' do Android etc."""
+        texto = str(d.get("texto") or d.get("pergunta") or "").strip()
+        if not texto:
+            raise HTTPException(400, "Mande {\"texto\": \"sua pergunta\"}.")
+        cid = banco.kv("atalho_conversa")
+        ultima = banco.kv("atalho_quando", 0) or 0
+        if d.get("nova") or not cid or not banco.conversa(cid) or time.time() - ultima > 30 * 60:
+            cid = banco.criar_conversa("Pelo atalho do celular")["id"]
+            banco.kv_salvar("atalho_conversa", cid)
+        banco.kv_salvar("atalho_quando", time.time())
+        banco.adicionar_mensagem(cid, "user", texto)
+        r = await nucleo.responder_completo(cid, canal="atalho", pode_pedir=False)
+        resposta = r["texto"] or r["erro"] or "Não consegui responder agora."
+        return {"resposta": re.sub(r"[*_`#]", "", resposta), "conversa_id": cid}
+
+    @app.get("/api/telegram")
+    async def ver_telegram():
+        return telegram.estado()
+
+    @app.put("/api/telegram")
+    async def configurar_telegram(d: dict = Body(...)):
+        try:
+            return await telegram.configurar(str(d.get("token", "")))
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, f"Não deu certo: {e}")
+
+    @app.post("/api/telegram/codigo")
+    async def novo_codigo():
+        telegram.novo_codigo()
+        return telegram.estado()
+
+    @app.delete("/api/telegram/pareados")
+    async def desparear():
+        telegram.desparear()
+        return telegram.estado()
+
+    # ---------------- lembretes e computador ----------------
+    @app.get("/api/lembretes")
+    async def ver_lembretes():
+        return [dict(l, descricao=lb.descrever(l)) for l in banco.lembretes()]
+
+    @app.post("/api/lembretes")
+    async def novo_lembrete(d: dict = Body(...)):
+        try:
+            quando = lb.interpretar_quando(str(d.get("quando", "")))
+        except lb.ErroData as e:
+            raise HTTPException(400, str(e))
+        repetir = d.get("repetir") if d.get("repetir") in lb.REPETICOES else ""
+        l = banco.criar_lembrete(quando.timestamp(), str(d.get("texto", "")), repetir,
+                                 "tarefa" if d.get("tipo") == "tarefa" else "aviso")
+        return dict(l, descricao=lb.descrever(l))
+
+    @app.delete("/api/lembretes/{lid}")
+    async def cancelar_lembrete(lid: str):
+        return {"ok": banco.cancelar_lembrete(lid)}
+
+    @app.get("/api/computador")
+    async def ver_computador():
+        return {"sistema": pc.sistema(), "pasta": str(Path.home()), "info": await asyncio.to_thread(pc.info_sistema)}
 
     # ---------------- API compatível com a OpenAI (para seus outros projetos) ----------------
     @app.get("/v1/models")
     async def v1_modelos():
         lista = [{"id": "lumen", "object": "model", "owned_by": "voce"}]
-        lista += [{"id": m["nome"], "object": "model", "owned_by": "voce"} for m in await modelos_instalados()]
+        lista += [{"id": m["nome"], "object": "model", "owned_by": "voce"} for m in await nucleo.modelos_instalados()]
         return {"object": "list", "data": lista}
 
     def _de_openai(m: dict) -> dict:
@@ -411,34 +412,39 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
     async def v1_conversar(d: dict = Body(...)):
         opcoes = d.get("lumen") or {}
         try:
-            modelo = await resolver_modelo(d.get("model"))
+            modelo = await nucleo.resolver_modelo(d.get("model"))
         except MotorErro as e:
             return JSONResponse({"error": {"message": str(e)}}, status_code=503)
         msgs = [_de_openai(m) for m in d.get("messages") or []]
         if not msgs:
             return JSONResponse({"error": {"message": "Envie 'messages'."}}, status_code=400)
         ajustes = banco.ajustes()
+        # Pela API, um projeto não controla o computador nem grava memórias pessoais, a menos que peça.
         ajustes_api = dict(ajustes, ferramenta_memoria=bool(opcoes.get("memoria", False)),
                            ferramenta_codigo=bool(opcoes.get("codigo", False)) and ajustes.get("ferramenta_codigo", False),
-                           ferramenta_web=bool(opcoes.get("web", True)) and ajustes.get("ferramenta_web", True))
+                           ferramenta_web=bool(opcoes.get("web", True)) and ajustes.get("ferramenta_web", True),
+                           computador=False, modo_autonomo=False)
         ferramentas_cliente = d.get("tools")
         usar_nossas = not ferramentas_cliente and bool(opcoes.get("ferramentas", True))
-        definicoes = ferramentas_cliente or (fer.ativas(ajustes_api, bool(banco.documentos())) if usar_nossas else [])
+        definicoes = ferramentas_cliente or (fer.ativas(ajustes_api, bool(banco.documentos()), api=True) if usar_nossas else [])
         if opcoes.get("persona", True) and msgs[0]["papel"] != "system":
-            msgs.insert(0, {"papel": "system", "conteudo": _sistema(ajustes_api, usar_nossas)})
+            consulta = next((m["conteudo"] for m in reversed(msgs) if m["papel"] == "user"), "")
+            msgs.insert(0, {"papel": "system", "conteudo": nucleo.sistema(ajustes_api, usar_nossas, consulta, "api")})
+        caps = await nucleo.capacidades(modelo)
+        por_texto = nucleo.usar_por_texto(caps, ajustes) and not ferramentas_cliente
         temperatura = float(d.get("temperature", ajustes.get("temperatura", 0.6)))
-        pensar = bool(opcoes.get("pensar", False))
+        pensar = bool(opcoes.get("pensar", False)) and (caps is None or "thinking" in caps)
         executor = fer.Executor(banco, ajustes_api, transporte_web, config.TEMPO_LIMITE_CODIGO)
         ident, criado = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
 
-        async def eventos():
+        async def eventos_api():
             if ferramentas_cliente:  # o projeto trouxe as próprias ferramentas: devolvemos as chamadas para ele rodar
                 async for ev in motor.conversar(msgs, modelo, ferramentas=ferramentas_cliente, temperatura=temperatura,
                                                 pensar=pensar, contexto=agente.tamanho_contexto(msgs)):
                     yield ev
             else:
                 async for ev in agente.responder(motor, modelo, msgs, definicoes, executor, temperatura, pensar,
-                                                 _sistema(ajustes_api, False), config.MAX_RODADAS_FERRAMENTAS):
+                                                 max_rodadas=config.MAX_RODADAS_FERRAMENTAS, por_texto=por_texto):
                     yield ev
 
         def chamadas_openai(chamadas):
@@ -455,7 +461,7 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
                 yield pedaco({"role": "assistant", "content": ""})
                 chamadas = []
                 try:
-                    async for ev in eventos():
+                    async for ev in eventos_api():
                         if ev["tipo"] == "texto":
                             yield pedaco({"content": ev["texto"]})
                         elif ev["tipo"] == "chamadas":
@@ -472,7 +478,7 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
 
         texto, chamadas, usadas = "", [], []
         try:
-            async for ev in eventos():
+            async for ev in eventos_api():
                 if ev["tipo"] == "texto":
                     texto += ev["texto"]
                 elif ev["tipo"] == "desfazer_texto":

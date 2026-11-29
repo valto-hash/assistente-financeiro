@@ -97,6 +97,10 @@ class MotorBase:
     async def modelos(self) -> list[dict]:
         raise NotImplementedError
 
+    async def capacidades(self, modelo: str) -> set[str] | None:
+        """O que o modelo sabe fazer: tools, vision, thinking, embedding. None = não dá para saber."""
+        return None
+
     async def baixar(self, nome: str) -> AsyncIterator[dict]:
         raise MotorErro("Este motor não baixa modelos pelo Lumen. Baixe pelo próprio programa (ex.: LM Studio).")
         yield  # pragma: no cover
@@ -133,6 +137,17 @@ class MotorOllama(MotorBase):
             lista.append({"nome": m.get("name") or m.get("model"), "tamanho": m.get("size", 0),
                           "parametros": det.get("parameter_size", ""), "familia": det.get("family", "")})
         return lista
+
+    async def capacidades(self, modelo: str) -> set[str] | None:
+        async with self._cliente(15) as c:
+            try:
+                r = await c.post(f"{self.url}/api/show", json={"model": modelo})
+                if r.status_code >= 400:
+                    return None
+                caps = r.json().get("capabilities")
+            except (httpx.HTTPError, ValueError):
+                return None
+        return set(caps) if isinstance(caps, list) else None
 
     async def conversar(self, mensagens, modelo, ferramentas=None, temperatura=0.6, pensar=True, contexto=8192):
         corpo = {

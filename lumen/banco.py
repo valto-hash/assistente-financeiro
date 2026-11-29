@@ -18,6 +18,15 @@ AJUSTES_PADRAO = {
     "falar_respostas": False,
     "voz": "",
     "pensar": True,  # modelos que "pensam antes de responder" (qwen3, deepseek-r1)
+    "aprender_sozinho": True,  # tira fatos duradouros das suas mensagens e guarda na memória
+    "modelo_rapido": "",
+    "ferramentas_por_texto": False,  # forçar o modo de ferramentas por texto (para servidores sem suporte nativo)  # modelo para tarefas pequenas (títulos, memória); vazio = automático
+    "ferramenta_lembretes": True,
+    "computador": False,  # controlar este computador (arquivos, programas, comandos)
+    "modo_autonomo": False,  # agir sem pedir aprovação (perigoso)
+    "pastas_permitidas": [],  # vazio = sua pasta pessoal
+    "ferramentas_liberadas": [],  # ações que você mandou "sempre permitir"
+    "notificar_computador": True,  # lembretes aparecem como notificação do sistema
 }
 
 
@@ -57,14 +66,23 @@ class Banco:
                 CREATE VIRTUAL TABLE IF NOT EXISTS trechos USING fts5(documento_id UNINDEXED, nome UNINDEXED, texto,
                     tokenize='unicode61 remove_diacritics 2');
                 CREATE TABLE IF NOT EXISTS ajustes(chave TEXT PRIMARY KEY, valor TEXT);
+                CREATE TABLE IF NOT EXISTS kv(chave TEXT PRIMARY KEY, valor TEXT);
+                CREATE TABLE IF NOT EXISTS lembretes(
+                    id TEXT PRIMARY KEY, quando REAL, texto TEXT, repetir TEXT DEFAULT '', tipo TEXT DEFAULT 'aviso',
+                    ativo INTEGER DEFAULT 1, criado REAL, disparos INTEGER DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS ix_lemb ON lembretes(ativo, quando);
                 """
             )
+            colunas = {r["name"] for r in self.con.execute("PRAGMA table_info(conversas)")}
+            if "resumo" not in colunas:
+                self.con.execute("ALTER TABLE conversas ADD COLUMN resumo TEXT DEFAULT ''")
+                self.con.execute("ALTER TABLE conversas ADD COLUMN resumo_ate INTEGER DEFAULT 0")
 
     # ---------- conversas ----------
     def criar_conversa(self, titulo: str = "Nova conversa") -> dict:
-        c = {"id": _id(), "titulo": titulo, "criada": _agora(), "atualizada": _agora(), "fixada": 0}
+        c = {"id": _id(), "titulo": titulo, "criada": _agora(), "atualizada": _agora(), "fixada": 0, "resumo": "", "resumo_ate": 0}
         with self._trava, self.con:
-            self.con.execute("INSERT INTO conversas VALUES(:id,:titulo,:criada,:atualizada,:fixada)", c)
+            self.con.execute("INSERT INTO conversas(id,titulo,criada,atualizada,fixada) VALUES(:id,:titulo,:criada,:atualizada,:fixada)", c)
         return c
 
     def conversas(self) -> list[dict]:
@@ -78,7 +96,7 @@ class Banco:
         return dict(r) if r else None
 
     def atualizar_conversa(self, cid: str, **campos):
-        permitidos = {k: v for k, v in campos.items() if k in ("titulo", "fixada", "atualizada")}
+        permitidos = {k: v for k, v in campos.items() if k in ("titulo", "fixada", "atualizada", "resumo", "resumo_ate")}
         if not permitidos:
             return
         sets = ",".join(f"{k}=?" for k in permitidos)
@@ -135,6 +153,65 @@ class Banco:
                 "DELETE FROM mensagens WHERE conversa_id=? AND (criada>? OR (criada=? AND rowid>=?))",
                 (cid, r["criada"], r["criada"], r["rowid"]),
             )
+
+    def buscar_mensagens(self, consulta: str, excluir: str = "", limite: int = 6) -> list[dict]:
+        """Procura palavras em conversas antigas. Devolve trechos com título e data."""
+        palavras = [p for p in re.findall(r"\w+", consulta.lower()) if len(p) > 3][:8]
+        if not palavras:
+            return []
+        cond = " OR ".join("lower(m.conteudo) LIKE ?" for _ in palavras)
+        with self._trava:
+            rows = self.con.execute(
+                f"""SELECT m.conteudo, m.papel, m.criada, c.titulo, c.id AS conversa_id FROM mensagens m
+                    JOIN conversas c ON c.id=m.conversa_id WHERE c.id<>? AND ({cond})
+                    ORDER BY m.criada DESC LIMIT 300""",
+                (excluir, *[f"%{p}%" for p in palavras]),
+            ).fetchall()
+        pontuados = []
+        for r in rows:
+            t = r["conteudo"].lower()
+            nota = sum(t.count(p) > 0 for p in palavras)
+            pontuados.append((nota, r["criada"], dict(r)))
+        pontuados.sort(key=lambda x: (-x[0], -x[1]))
+        return [p[2] for p in pontuados[:limite]]
+
+    # ---------- kv (estado interno: Telegram, atalhos) ----------
+    def kv(self, chave: str, padrao=None):
+        with self._trava:
+            r = self.con.execute("SELECT valor FROM kv WHERE chave=?", (chave,)).fetchone()
+        return json.loads(r["valor"]) if r else padrao
+
+    def kv_salvar(self, chave: str, valor):
+        with self._trava, self.con:
+            self.con.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (chave, json.dumps(valor, ensure_ascii=False)))
+
+    # ---------- lembretes ----------
+    def criar_lembrete(self, quando: float, texto: str, repetir: str = "", tipo: str = "aviso") -> dict:
+        l = {"id": _id()[:8], "quando": quando, "texto": texto.strip()[:1000], "repetir": repetir, "tipo": tipo,
+             "ativo": 1, "criado": _agora(), "disparos": 0}
+        with self._trava, self.con:
+            self.con.execute("INSERT INTO lembretes VALUES(:id,:quando,:texto,:repetir,:tipo,:ativo,:criado,:disparos)", l)
+        return l
+
+    def lembretes(self, so_ativos: bool = True) -> list[dict]:
+        with self._trava:
+            q = "SELECT * FROM lembretes" + (" WHERE ativo=1" if so_ativos else "") + " ORDER BY quando"
+            return [dict(r) for r in self.con.execute(q).fetchall()]
+
+    def lembretes_vencidos(self, agora: float) -> list[dict]:
+        with self._trava:
+            return [dict(r) for r in self.con.execute(
+                "SELECT * FROM lembretes WHERE ativo=1 AND quando<=? ORDER BY quando", (agora,)).fetchall()]
+
+    def atualizar_lembrete(self, lid: str, **campos):
+        ok = {k: v for k, v in campos.items() if k in ("quando", "ativo", "disparos", "texto")}
+        if ok:
+            with self._trava, self.con:
+                self.con.execute(f"UPDATE lembretes SET {','.join(f'{k}=?' for k in ok)} WHERE id=?", (*ok.values(), lid))
+
+    def cancelar_lembrete(self, lid: str) -> bool:
+        with self._trava, self.con:
+            return self.con.execute("UPDATE lembretes SET ativo=0 WHERE id=? AND ativo=1", (lid,)).rowcount > 0
 
     # ---------- memórias ----------
     def memorias(self) -> list[dict]:
@@ -205,6 +282,8 @@ class Banco:
                 padrao = AJUSTES_PADRAO[k]
                 if isinstance(padrao, bool):
                     v = bool(v)
+                elif isinstance(padrao, list):
+                    v = [str(x).strip()[:500] for x in (v if isinstance(v, list) else str(v).splitlines()) if str(x).strip()][:50]
                 elif isinstance(padrao, float):
                     v = max(0.0, min(2.0, float(v)))
                 else:

@@ -25,8 +25,10 @@ CAB = {"X-Chave": CHAVE}
 
 # ---------------- Ollama simulado ----------------
 class OllamaFalso:
-    def __init__(self, modelos=("qwen3:8b",), sem_ferramentas=(), sem_pensar=()):
+    def __init__(self, modelos=("qwen3:8b",), sem_ferramentas=(), sem_pensar=(), caps=None, tamanhos=None):
         self.modelos = list(modelos)
+        self.caps = caps or {}
+        self.tamanhos = tamanhos or {}
         self.sem_ferramentas = set(sem_ferramentas)
         self.sem_pensar = set(sem_pensar)
         self.pedidos = []
@@ -37,7 +39,10 @@ class OllamaFalso:
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         if req.url.path == "/api/tags":
-            return httpx.Response(200, json={"models": [{"name": m, "size": 5e9, "details": {"parameter_size": "8B"}} for m in self.modelos]})
+            return httpx.Response(200, json={"models": [{"name": m, "size": self.tamanhos.get(m, 5e9), "details": {"parameter_size": "8B"}} for m in self.modelos]})
+        if req.url.path == "/api/show":
+            m = json.loads(req.content)["model"]
+            return httpx.Response(200, json={"capabilities": self.caps[m]}) if m in self.caps else httpx.Response(404, json={"error": "x"})
         if req.url.path == "/api/pull":
             return httpx.Response(200, content=self._linhas({"status": "baixando", "total": 100, "completed": 50},
                                                             {"status": "success"}))
@@ -86,6 +91,7 @@ def eventos_sse(resposta):
 def ambiente(tmp_path):
     falso = OllamaFalso()
     banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"aprender_sozinho": False})
     motor = MotorOllama("http://ollama", httpx.MockTransport(falso))
     app = criar_app(banco=banco, motor=motor, chave=CHAVE)
     return TestClient(app), banco, falso
@@ -144,7 +150,7 @@ def test_codigo_desligado_por_padrao(tmp_path):
     import asyncio
     b = Banco(tmp_path / "x.db")
     ex = fer.Executor(b, b.ajustes())
-    assert "desligado" in asyncio.run(ex.rodar("executar_python", {"codigo": "print(1)"}))
+    assert "desligada" in asyncio.run(ex.rodar("executar_python", {"codigo": "print(1)"}))
     nomes = {d["function"]["name"] for d in fer.ativas(b.ajustes(), False)}
     assert "executar_python" not in nomes and "buscar_documentos" not in nomes and "buscar_na_web" in nomes
 
@@ -173,6 +179,18 @@ def test_recortar_mantem_sistema_e_ultima():
 def test_chamada_escrita_como_texto():
     assert agente.chamada_escrita_como_texto('{"name": "calcular", "arguments": {"expressao": "2+2"}}', {"calcular"})[0]["nome"] == "calcular"
     assert agente.chamada_escrita_como_texto("Olá, tudo bem?", {"calcular"}) == []
+    # JSON torto de modelo pequeno (faltou "argumentos"), visto num teste com modelo real
+    torto = 'Vamos calcular.\n<ferramenta>{"nome": "calcular", {"expressao": "1500 * (1 + 0.01)**12"}}</ferramenta>'
+    c, inicio = agente.chamadas_no_texto(torto, {"calcular"})
+    assert c[0]["argumentos"] == {"expressao": "1500 * (1 + 0.01)**12"} and torto[:inicio].strip() == "Vamos calcular."
+    # outro formato inventado por modelo pequeno: a própria ferramenta como marca
+    c, inicio = agente.chamadas_no_texto('Vou olhar.\n\n<listar_pasta>{"caminho": "~/"}>\n\nAguarde.', {"listar_pasta"})
+    assert c == [{"id": "g0", "nome": "listar_pasta", "argumentos": {"caminho": "~/"}}]
+    # nome inventado: sinônimo vira a ferramenta certa; ação perigosa nunca é adivinhada
+    c, _ = agente.chamadas_no_texto('<pesquisar_arquivos>{"termo": "contrato"}</pesquisar_arquivos>', {"procurar_arquivos"})
+    assert c[0]["nome"] == "procurar_arquivos"
+    assert agente.nome_valido("executar_comandos", {"executar_comando"}) is None
+    assert agente.nome_valido("buscar_na_webb", {"buscar_na_web"}) == "buscar_na_web"
 
 
 def test_motor_openai_com_ferramentas_em_pedacos():
