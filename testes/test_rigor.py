@@ -88,6 +88,10 @@ def violacoes(r, ent):
             if pc and abs(abs(val) - cotas * pc) > max(0.02, 0.002 * abs(val)): v.append(f"{t}: valor {val} ≠ {cotas} x {pc}")
             if pc and (a["acao"] in VENDAS) != (val < 0) and abs(val) > 0.01: v.append(f"{t}: sinal do valor não bate com a ordem")
         if a["acao"] in VENDAS and abs(val) > (next((x["valor"] for x in ativos if x["ticker"] == t), 0) + 0.02): v.append(f"{t}: vende mais do que vale a posição")
+        if a["acao"] in VENDAS and r.get("total") and abs(val) / r["total"] * 100 > server.VENDA_GRANDE + 1e-9 and not a.get("grande"):
+            v.append(f"{t}: venda de {abs(val) / r['total'] * 100:.1f}% do patrimônio sem o pedido de confirmação")
+        if a.get("grande") and (a["acao"] not in VENDAS or abs(val) / (r.get("total") or 1) * 100 <= server.VENDA_GRANDE):
+            v.append(f"{t}: marcada como venda grande sem ser")
     # reserva de emergência: a parte de resgate imediato cobre a reserva (até o tamanho da renda fixa recomendada)
     orc = r.get("orcamento") or {}
     if orc.get("reserva_alvo") and r.get("total") and r.get("fonte") != "estrategia":
@@ -279,6 +283,53 @@ ok(a_t["acao"] == "MANTER" and abs(a_t["valor"]) < 0.01 and abs(v_t - 1000 * rou
 ok(T not in [s_["ticker"] for s_ in r["sugerida"] if s_.get("novo")], f"{T} não é sugerido como ativo novo")
 mocks.serie = serie_orig
 
+# ---------------------------------------------------------------- 6a) segunda fonte de cotação (brapi): preço que não bate não gera ordem
+def limpar_cache(t):
+    server.sim._hist.pop(t, None)
+    for k in [k for k in list(server.cache) if t in str(k) or str(k).startswith("universo")]: server.cache.pop(k, None)
+T2 = next(t for t in ["ITUB4", "WEGE3", "BBAS3"] if t in UNIVERSO)
+pos2 = {T2: {"qtd": 500, "pm": 20}, "TESOURO_SELIC": {"saldo": 2000, "pct": 100}}
+for fator, deve in ((1.0, "confere"), (1.02, "confere"), (1.10, "diverge"), (0.85, "diverge")):
+    mocks.BRAPI_DESVIO[T2] = fator; limpar_cache(T2)
+    m2 = server.metrics(T2)
+    sit = m2["conferencia_preco"]["situacao"]
+    ok(sit == deve and m2["preco_nao_confirmado"] == (deve == "diverge"),
+       f"{T2}: segunda fonte {fator:.0%} do Yahoo → {sit} (esperado {deve})")
+    if deve == "diverge":
+        x = sinal(T2)
+        r2 = carteira(pos=pos2, perfil=["conservador", "moderado", "arrojado"][int(fator * 10) % 3])[0].json()
+        a2 = next(a for a in r2["acoes"] if a["ativo"] == T2)
+        ok(x["decisao"] == "MANTER" and x["alvo"] is None and "segunda fonte" in x["resumo"]
+           and a2["acao"] == "MANTER" and abs(a2["valor"]) < 0.01 and T2 not in [s_["ticker"] for s_ in r2["sugerida"] if s_.get("novo")],
+           f"{T2}: preços divergentes → sem sinal, sem ordem com quantidade e sem sugestão como ativo novo ({a2['acao']}, R$ {a2['valor']})")
+mocks.BRAPI_DESVIO.clear()
+orig_get = mocks.requests.get
+def get_sem_brapi(url, *a, **kw):
+    if "brapi" in url: raise ConnectionError("fora do ar")
+    return orig_get(url, *a, **kw)
+server.requests.get = get_sem_brapi; limpar_cache(T2)
+m2 = server.metrics(T2)
+ok(m2["conferencia_preco"]["situacao"] == "so_yahoo" and not m2["preco_nao_confirmado"],
+   f"{T2}: segunda fonte fora do ar → o app segue com o Yahoo e avisa ('conferido só no Yahoo'), sem travar")
+server.requests.get = orig_get; server._brapi_falha[0] = 0; limpar_cache(T2)
+
+# ---------------------------------------------------------------- 6b) a IA explica, quem decide os pesos é o modelo testado
+dif_ia = []
+for k in range(max(N // 10, 15)):
+    pos = {t: {"qtd": rng.choice([10, 100, 500]), "pm": 30} for t in rng.sample(["PETR4", "VALE3", "ITUB4", "BOVA11", "HGLG11", "IVVB11", "WEGE3", "KNCR11"], 3)}
+    pos["TESOURO_SELIC"] = {"saldo": rng.choice([5000, 50000]), "pct": 100}
+    perfil = ["conservador", "moderado", "arrojado"][k % 3]
+    server.IA_ATIVA = True; server.cache.clear()
+    com = carteira(pos=pos, perfil=perfil)[0].json()
+    server.IA_ATIVA = False; server.cache.clear()
+    sem = carteira(pos=pos, perfil=perfil)[0].json()
+    server.IA_ATIVA = ia_antes
+    pc = {x["ticker"]: x["peso"] for x in com["sugerida"]}; ps = {x["ticker"]: x["peso"] for x in sem["sugerida"]}
+    if com.get("fonte") == "ia" and pc != ps:
+        dif_ia.append(f"{perfil}: com IA {pc} x regras {ps}")
+for e in dif_ia[:3]: print("     -", e)
+ok(not dif_ia, f"com IA, os percentuais são exatamente os do modelo testado e das regras (a IA só explica) ({len(dif_ia)} diferenças)")
+
 # ---------------------------------------------------------------- 7) catálogo inteiro da B3: nada de compra que o app não pode sugerir
 from ativos import CATALOGO, SO_ACOMPANHAR, CRIPTO, BDRS  # noqa: E402
 ok(len(CATALOGO) > 1500 and len(UNIVERSO) > 300, f"catálogo com {len(CATALOGO)} ativos da B3; {len(UNIVERSO)} podem ser sugeridos")
@@ -338,10 +389,42 @@ for usa_ia in (False, True):
         for a in r1["acoes"]:
             if a["acao"] in VENDAS and (a.get("peso_alvo") or 0) > 0:
                 c_ = server.classe(a["ativo"])
+                if server._individual(a["ativo"]) and (a.get("peso_atual") or 0) > 10 and (a.get("peso_alvo") or 0) >= 9.9:
+                    continue  # papel individual acima de 10% da carteira: reduzir até 10% é a regra de concentração
                 if cl_atual.get(c_, 0) < alvo_.get(c_, 0) - 0.5:
                     erros8.append(f"{perfil}: vende {a['ativo']} ({c_}) com a classe abaixo do recomendado ({cl_atual.get(c_)}% < {alvo_.get(c_)}%)")
 server.IA_ATIVA = ia_antes
 for e in erros8[:10]: print("     -", e)
 ok(vistos8 > 0 and not erros8, f"sem precipitação: quem segue a recomendação não recebe ordem de venda nova, nem com desvio de 2%; venda só na direção certa ({vistos8} casos, {len(erros8)} erros)")
+
+# ---------------------------------------------------------------- 9) freio nas vendas: venda grande e queda forte do mercado
+server.cache.clear(); server.IA_ATIVA = False
+conc = {"PETR4": {"qtd": 4000, "pm": 20}, "VALE3": {"qtd": 1500, "pm": 50}, "TESOURO_SELIC": {"saldo": 3000, "pct": 100}}
+r9 = carteira(pos=conc, perfil="conservador")[0].json()
+gr = [a for a in r9["acoes"] if a.get("grande")]
+ok(gr and all(a["acao"] in VENDAS and a.get("custo") for a in gr),
+   f"carteira concentrada: vendas acima de 10% do patrimônio marcadas para confirmação, com o IR estimado ({[(a['ativo'], round(a['valor'])) for a in gr]})")
+queda_orig, gravar_orig = server.queda_mercado, server.memoria._gravar
+server.memoria._gravar = lambda uid, d: None  # as duas consultas partem da mesma memória: só a queda do mercado muda
+erros9 = []
+for k in range(max(N // 20, 9)):
+    perfil = ["conservador", "moderado", "arrojado"][k % 3]
+    pos9 = {t: {"qtd": rng.choice([200, 1000, 3000]), "pm": 25} for t in rng.sample(["PETR4", "VALE3", "ITUB4", "BOVA11", "HGLG11", "IVVB11", "WEGE3"], 3)}
+    pos9["TESOURO_SELIC"] = {"saldo": rng.choice([1000, 20000]), "pct": 100}
+    server.queda_mercado = queda_orig; server.cache.clear()
+    normal = carteira(pos=pos9, perfil=perfil)[0].json()
+    server.queda_mercado = lambda: -7.5; server.cache.clear()
+    tenso = carteira(pos=pos9, perfil=perfil)[0].json()
+    n_, t_ = {a["ativo"]: (a["acao"], a["valor"]) for a in normal["acoes"]}, {a["ativo"]: (a["acao"], a["valor"]) for a in tenso["acoes"]}
+    if n_ != t_: erros9.append(f"{perfil}: a queda do mercado mudou as ordens {n_} → {t_}")
+    for a in tenso["acoes"]:
+        venda_rv = a["acao"] in VENDAS and abs(a["valor"]) >= 1 and a["classe"] != "renda_fixa"
+        if venda_rv and not (a.get("esperar_24h") and "24 horas" in (a.get("aviso_espera") or "")):
+            erros9.append(f"{perfil}: venda de {a['ativo']} depois de queda de 7,5% sem a sugestão de esperar 24 horas")
+        if a.get("esperar_24h") and not venda_rv: erros9.append(f"{perfil}: espera de 24h em {a['ativo']} sem ser venda")
+    erros9 += [f"{perfil}: {v}" for v in violacoes(tenso, {"pos": pos9, "perfil": perfil})]
+server.queda_mercado = queda_orig; server.memoria._gravar = gravar_orig; server.cache.clear(); server.IA_ATIVA = ia_antes
+for e in erros9[:5]: print("     -", e)
+ok(not erros9, f"queda forte do mercado: as vendas continuam no plano, iguais, com a sugestão de esperar 24 horas ({len(erros9)} erros)")
 
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

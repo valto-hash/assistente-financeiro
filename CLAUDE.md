@@ -83,6 +83,11 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
    (`regras.escolher_ativos`, `server.proteger_mantidos`); se isso reprovar na auditoria, vale o núcleo do perfil.
    `test_rigor.py` confere com centenas de carteiras. Nenhum ativo fixo para todo mundo (`WATCHLIST` vazia).
 
+13. A IA explica, quem decide os percentuais é o modelo testado (`IA_DECIDE_PESOS = False`): não volte a deixar a IA
+   escolher pesos sem que isso passe na prova rigorosa. Preço que não bate entre Yahoo e brapi (`conferir_preco`) não gera
+   sinal nem ordem com quantidade. Venda acima de `VENDA_GRANDE` (10% do patrimônio) pede confirmação com o IR; queda forte
+   (`QUEDA_MERCADO`, `QUEDA_ATIVO`) só acrescenta a sugestão de esperar 24 horas: o freio nunca tira nem muda a sugestão.
+
 ## Armadilhas de dados já encontradas (o Yahoo erra)
 
 - Cotações absurdas por poucos dias e desdobramentos não ajustados (ex.: XPML11 em jan/2026): `sim.limpar`.

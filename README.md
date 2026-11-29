@@ -45,6 +45,7 @@ Todas estão em [.env.example](.env.example), com explicação. As principais:
 | `ANTHROPIC_API_KEY` | Opcional. Com ela, o Premium tem análises com IA (Claude). Sem ela, tudo funciona pelo motor de regras. `USAR_IA=nao` desliga a IA mesmo com a chave. |
 | `MODEL`, `MODELO_DECISOES`, `EFFORT_DECISOES` | Modelos do Claude: análises (padrão `claude-sonnet-5-5`) e carteira recomendada (padrão `claude-opus-5-5`, `high`). Para gastar menos: `MODELO_DECISOES=claude-haiku-5-5` e `EFFORT_DECISOES=low`. |
 | `CRON_CHAVE`, `AVISOS_INTERVALO_MIN`, `AVISOS_AUTOMATICOS` | Avisos automáticos (a cada 30 min). Em hospedagens que desligam o servidor sem uso, chame `POST /api/cron/avisos` com o cabeçalho `X-Cron-Chave` de um agendador externo. |
+| `BRAPI_TOKEN` | Opcional. Chave da brapi.dev, a segunda fonte de cotação (dados da B3) usada para conferir o preço do Yahoo antes de calcular ordens. Sem ela, a brapi só responde alguns papéis; os outros ficam "conferidos só no Yahoo" (a tela mostra quantos). |
 | `VAPID_CHAVE_PRIVADA`, `VAPID_CONTATO` | Notificações push (a chave é gerada e guardada sozinha se não for definida). |
 
 Notificações no celular exigem o app servido por HTTPS. No iPhone, só funcionam com o app adicionado à Tela de Início
@@ -175,6 +176,20 @@ ETFs ficam de fora, porque não distribuem). Mostra ao lado o que o histórico d
 são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que foi pago. A carteira recomendada usa isso: a
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
+
+## Mais segurança nas sugestões, sem tirar nenhuma (29/11/2026)
+
+1. **A IA explica, o modelo testado decide os percentuais.** A carteira recomendada usa sempre os pesos do modelo do perfil e
+   das regras (os que passaram no simulador, na corretora simulada e na prova rigorosa). A IA continua escrevendo os motivos,
+   o "por quê" e o "contra" de cada ativo, e os números dela continuam conferidos. Na tela: "Pesos testados · textos da IA".
+   (`server.IA_DECIDE_PESOS = False`; `test_rigor.py` confere que, com ou sem IA, os percentuais são exatamente os mesmos.)
+2. **Cotação conferida em duas fontes.** O preço do Yahoo é comparado com o da brapi.dev (B3). Bate se ficar a até 3% do
+   preço de agora ou do fechamento anterior, ou dentro da faixa do dia. Se não bater, o ativo fica sem sinal e sem ordem
+   com quantidade (e não é sugerido como novo) até as fontes concordarem; a tela diz o porquê. Se a segunda fonte não
+   responder, o app segue com o Yahoo e mostra "só no Yahoo" (`server.conferir_preco`).
+3. **Freio nas vendas.** Venda acima de 10% do patrimônio só entra no plano copiado depois de a pessoa marcar que leu o IR
+   estimado. Depois de queda forte (Ibovespa −5% ou o próprio ativo −10% em 5 pregões), as vendas continuam no plano, iguais,
+   com a sugestão de esperar 24 horas e conferir de novo: vender no susto costuma sair no pior preço (`server.freio_venda`).
 
 ## Todos os ativos da B3 e decisões sem precipitação (29/11/2026)
 

@@ -45,7 +45,10 @@ kw = next(k for k in mocks.CALLS if "planejador" in k["system"])
 print("carteira:", p["fonte"], "| modelo:", kw["model"], "| effort:", kw["output_config"]["effort"], "| max_tokens:", kw["max_tokens"],
       "| modelo na resposta:", p["modelo"])
 assert kw["model"] == "claude-opus-5-5" and kw["output_config"]["effort"] == "high" and kw["max_tokens"] == 32000
-bova = next(s for s in p["sugerida"] if s["ticker"] == "BOVA11")
+assert p.get("pesos_de") == "modelo"  # a IA explica; os percentuais vêm do modelo testado e das regras
+p_b = c.post("/api/portfolio", headers=H, json={"pos": {"PORQUINHO": {"saldo": 50000, "pct": 100}}, "perfil": "moderado", "objetivo": ""}).json()
+bova = next(s for s in p_b["sugerida"] if s["ticker"] == "BOVA11")
+p = p_b
 print("BOVA11 porque:", bova["porque"][:110], "| contra:", bova["contra"])
 print("checagem carteira:", p["checagem"])
 assert "38,4" not in bova["porque"] and bova["contra"] == "Oscila com a bolsa." and any("BOVA11" in d["onde"] for d in p["checagem"]["detalhes"])

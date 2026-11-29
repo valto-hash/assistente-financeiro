@@ -84,7 +84,15 @@ def fake_get(url, params=None, timeout=None, **kw):
         hoje = pd.Timestamp.today()
         return R([{"data": f"01/{m:02d}/{a}", "valor": f"{0.75 + 0.35 * ((a * 12 + m) % 7) / 6:.2f}".replace(".", ",")}
                   for a in range(a0, a1 + 1) for m in range(1, 13) if pd.Timestamp(a, m, 1) <= hoje])
+    if "brapi.dev/api/quote/" in url:  # segunda fonte de cotação: o mesmo preço da série (ou o desvio pedido pelo teste)
+        t = url.rsplit("/", 1)[-1]
+        x = serie(t + ".SA", IDX).dropna()
+        if len(x) < 2: return R({"results": []})
+        f = BRAPI_DESVIO.get(t, 1.0)
+        return R({"results": [{"symbol": t, "regularMarketPrice": float(x.iloc[-1]) * f, "regularMarketPreviousClose": float(x.iloc[-2]) * f,
+                               "regularMarketDayLow": float(x.iloc[-1]) * f * 0.99, "regularMarketDayHigh": float(x.iloc[-1]) * f * 1.01}]})
     raise RuntimeError("rede bloqueada no teste: " + url)
+BRAPI_DESVIO = {}  # ticker -> fator: simula a segunda fonte mostrando outro preço
 requests.get = fake_get
 
 import server

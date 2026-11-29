@@ -100,6 +100,10 @@ NUCLEOS = {"conservador": {"renda_fixa": {"TESOURO_SELIC": .7, "LCI_LCA": .3}, "
            "arrojado": {"renda_fixa": {"TESOURO_SELIC": .15, "TESOURO_IPCA": .85}}}
 # o app escolhe ações e FIIs individuais além dos ETFs? Só onde isso melhorou os dois testes com dados reais (em nenhum)
 ESCOLHE_ATIVOS = {"conservador": False, "moderado": False, "arrojado": False}
+# Quem decide os percentuais: o modelo testado de cada perfil e as regras (o que passou na prova rigorosa). A IA continua
+# sugerindo e explicando (por que cada ativo, prós e contras, o que fazer com o que você tem), com cada número conferido,
+# mas os pesos que ela propõe não entram: nunca foram testados com o passado. Mude só com uma prova que mostre vantagem.
+IA_DECIDE_PESOS = False
 TEMAS = {"juros": ("Copom Selic juros", "renda_fixa"), "inflacao": ("inflação IPCA", "renda_fixa"),
          "bolsa": ("Ibovespa bolsa de valores", "acao"), "fii": ("fundos imobiliários IFIX", "fii"),
          "exterior": ("Wall Street S&P 500 Fed", "exterior"), "cambio": ("dólar real câmbio", "cambio")}
@@ -307,6 +311,43 @@ def usd_brl():
     return cached("usd", 1800, calc)
 
 
+BRAPI_TOKEN = os.getenv("BRAPI_TOKEN", "")
+TOLERANCIA_FONTES = 3.0  # % de diferença aceita entre o Yahoo e a segunda fonte (atraso de 15 a 30 minutos nas cotações)
+_brapi_falha = [0.0]
+
+
+def segunda_cotacao(t):
+    """Cotação do mesmo ativo numa segunda fonte (brapi.dev, dados da B3). Devolve {preco, anterior, minima, maxima}
+    ou None se a fonte não responder (aí o preço fica conferido só no Yahoo, e a tela diz isso)."""
+    if time.time() - _brapi_falha[0] < 300: return None  # fonte fora do ar há pouco: não atrasa a consulta
+    def calc():
+        try:
+            r = requests.get(f"https://brapi.dev/api/quote/{t}", timeout=6,
+                             headers={"Authorization": f"Bearer {BRAPI_TOKEN}"} if BRAPI_TOKEN else None)
+            x = (r.json().get("results") or [{}])[0]
+            v = {"preco": num(x.get("regularMarketPrice")), "anterior": num(x.get("regularMarketPreviousClose")),
+                 "minima": num(x.get("regularMarketDayLow")), "maxima": num(x.get("regularMarketDayHigh"))}
+            return v if v["preco"] and v["preco"] > 0 else None
+        except Exception:
+            _brapi_falha[0] = time.time()
+            return None
+    return cached("brapi:" + t, 600, calc, ok=lambda v: v is not None, ttl_falha=300)
+
+
+def conferir_preco(t, p):
+    """Confere o preço do Yahoo com a segunda fonte. 'confere': bate com o preço de agora, com o fechamento anterior
+    (o Yahoo às vezes ainda não tem o pregão de hoje) ou fica dentro da faixa do dia; 'diverge': nenhum dos três bate
+    (aí nenhuma ordem com quantidade é calculada); 'so_yahoo': a segunda fonte não respondeu."""
+    if t in YF or t in RF or not p: return {"situacao": "so_yahoo", "fonte": None}
+    q = segunda_cotacao(t)
+    if not q: return {"situacao": "so_yahoo", "fonte": None}
+    perto = lambda x: bool(x) and abs(p / x - 1) * 100 <= TOLERANCIA_FONTES
+    na_faixa = bool(q["minima"] and q["maxima"]) and q["minima"] * 0.99 <= p <= q["maxima"] * 1.01
+    ok_ = perto(q["preco"]) or perto(q["anterior"]) or na_faixa
+    return {"situacao": "confere" if ok_ else "diverge", "fonte": "brapi.dev", "preco_fonte": round(q["preco"], 2),
+            "diferenca_pct": round((p / q["preco"] - 1) * 100, 2)}
+
+
 def metrics(t):
     tk = yf.Ticker(YF.get(t, t + ".SA"))
     h = tk.history(period="1y")
@@ -319,18 +360,22 @@ def metrics(t):
     dv = tk.dividends
     div12 = float(dv[dv.index > dv.index.max() - pd.Timedelta(days=365)].sum()) if len(dv) else 0.0
     p = float(c.iloc[-1])
+    conf_p = conferir_preco(t, round(p, 2)) if not suspeito else {"situacao": "salto", "fonte": None}
+    motivo_nc = ("A cotação do último pregão variou mais de 40% e ainda não foi confirmada" if suspeito else
+                 f"O preço do Yahoo (R$ {regras.br(p)}) não bate com o da segunda fonte (R$ {regras.br(conf_p['preco_fonte'])}, "
+                 f"diferença de {regras.br(abs(conf_p['diferenca_pct']), 1)}%)" if conf_p["situacao"] == "diverge" else None)
     ret = lambda n: round((p / float(c.iloc[-n - 1]) - 1) * 100, 2)
     return {"preco": round(p, 2), "sma20": round(float(c.rolling(20).mean().iloc[-1]), 2),
             "sma50": round(float(c.rolling(50).mean().iloc[-1]), 2),
             "sma200": round(float(c.rolling(200).mean().iloc[-1]), 2) if len(c) >= 200 else None,
-            "rsi14": round(float(rsi.iloc[-1]), 1), "ret_1m": ret(21), "ret_3m": ret(63),
+            "rsi14": round(float(rsi.iloc[-1]), 1), "ret_5d": ret(5), "ret_1m": ret(21), "ret_3m": ret(63),
             "ret_12m": round((p / float(c.iloc[0]) - 1) * 100, 2),
             "volatilidade_anual": round(float(c.pct_change().std() * 252 ** 0.5 * 100), 1),
             "queda_max_12m": round(float((c / c.cummax() - 1).min() * 100), 1),
             "dividend_yield_12m": round(div12 / p * 100, 2),
             "giro_dia": sim.giro_diario(bruto, h["Volume"]) if "Volume" in h and t not in YF else None,
             "serie": [round(float(x), 2) for x in c.iloc[::5].tolist() + [p]],
-            "preco_nao_confirmado": suspeito}
+            "preco_nao_confirmado": bool(motivo_nc), "motivo_nao_confirmado": motivo_nc, "conferencia_preco": conf_p}
 
 
 def news(q, n=6):
@@ -427,8 +472,8 @@ def _market(t, ia=True):
            "sinal_comprovado": sinais_comprovados().get(dec) if dec in ("COMPRAR", "VENDER") else None}
     if m.get("preco_nao_confirmado"):  # sem sinal até a cotação se confirmar: nada de ordem em cima de um preço que pode estar errado
         out.update(decisao="MANTER", confianca=None, consenso=None, alvo=None, stop=None,
-                   resumo="A cotação do último pregão variou mais de 40% e ainda não foi confirmada: o app usa o preço do pregão "
-                          "anterior e não dá sinal de compra ou venda até confirmar. Confira o preço na sua corretora.")
+                   resumo=(m.get("motivo_nao_confirmado") or "A cotação não foi confirmada") + ": o app não dá sinal de "
+                          "compra ou venda até a cotação se confirmar. Confira o preço na sua corretora.")
         return out
     try:  # histórico de acertos: guarda os sinais de compra e venda para conferir depois de 3, 6 e 12 meses
         acertos.registrar(t, regra["decisao"], m.get("preco"), "regras", regra.get("confianca"))
@@ -1094,10 +1139,42 @@ def explicar_novo(s, m, x, alvo, classes, pan, total):
     return {"porque": porque, "contra": str(x.get("contra", "")).strip()[:300] or contra_padrao(a, c), "fatos": fs[:10]}
 
 
+VENDA_GRANDE = 10.0  # % do patrimônio: venda acima disso pede confirmação na tela, com o IR estimado à vista
+QUEDA_MERCADO = -5.0  # % do Ibovespa em 5 pregões: abaixo disso, as vendas vêm com a sugestão de esperar 24 horas
+QUEDA_ATIVO = -10.0   # % do próprio ativo em 5 pregões
+
+
+def queda_mercado():
+    """Variação do Ibovespa nos últimos 5 pregões (None se a fonte não responder)."""
+    def calc():
+        try:
+            c = yf.Ticker("^BVSP").history(period="1mo")["Close"].dropna()
+            return round((float(c.iloc[-1]) / float(c.iloc[-6]) - 1) * 100, 2) if len(c) >= 6 else None
+        except Exception:
+            return None
+    return cached("ibov5d", 900, calc, ok=lambda v: v is not None)
+
+
+def freio_venda(t, c, venda, total, m, ibov5):
+    """Mais segurança nas vendas, sem tirar a sugestão: venda grande pede confirmação; depois de queda forte do mercado
+    ou do ativo, a sugestão é esperar 24 horas (vender no susto costuma sair no pior preço)."""
+    out = {"grande": bool(venda and total and venda / total * 100 > VENDA_GRANDE), "esperar_24h": False, "aviso_espera": None}
+    if not venda or c == "renda_fixa": return out
+    r5 = (m or {}).get("ret_5d")
+    if ibov5 is not None and ibov5 <= QUEDA_MERCADO:
+        out.update(esperar_24h=True, aviso_espera=f"O Ibovespa caiu {regras.br(abs(ibov5), 1)}% nos últimos 5 pregões.")
+    elif r5 is not None and r5 <= QUEDA_ATIVO:
+        out.update(esperar_24h=True, aviso_espera=f"{t} caiu {regras.br(abs(r5), 1)}% nos últimos 5 pregões.")
+    if out["esperar_24h"]:
+        out["aviso_espera"] += (" Vendas feitas logo depois de uma queda forte costumam sair no pior preço: se a venda ainda "
+                                "fizer sentido, espere 24 horas e confira de novo antes de executar.")
+    return out
+
+
 def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_ia, fonte, conf=None, aporte=0):
     """O que fazer com cada ativo que você já tem, por quê, quanto movimentar e o IR estimado da venda."""
     ia = {norm(str(x.get("ativo", ""))): x for x in acoes_ia if isinstance(x, dict)} if fonte == "ia" else {}
-    out = []
+    out, ibov5 = [], queda_mercado()
     for i in itens:
         t, c = i["ticker"], i["classe"]
         an = analises.get(t, {})
@@ -1120,8 +1197,9 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
         acao_r, motivo_r = regras.acao_mantido({**i, "pl_pct": an.get("pl_pct")}, peso_alvo, total, i["sinal"], aporte)
         x = ia.get(t, {})
         if m.get("preco_nao_confirmado"):  # cotação de hoje não confirmada: nenhuma ordem com quantidade
-            acao_r, motivo_r, x = "MANTER", ("A cotação de hoje variou mais de 40% e não foi confirmada: antes de comprar ou vender, "
-                                            "confira o preço na corretora. O app volta a sugerir quando o preço se confirmar."), {}
+            acao_r, motivo_r, x = "MANTER", ((m.get("motivo_nao_confirmado") or "A cotação de hoje não foi confirmada") +
+                                            ": antes de comprar ou vender, confira o preço na corretora. O app volta a "
+                                            "sugerir quando o preço se confirmar."), {}
         acao = str(x.get("acao", "")).upper()
         coerente = (acao in VENDAS and dif < 0) or (acao == "AUMENTAR" and dif > 0) or acao == "MANTER"
         if not (acao in ("AUMENTAR", "MANTER") + VENDAS and coerente):  # IA ausente ou incoerente com os pesos: usa as regras
@@ -1196,7 +1274,8 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
         out.append({"ativo": t, "nome": i.get("nome", t), "classe": c, "acao": acao,
                     "motivo": (str(x.get("motivo", "")).strip() or motivo_r)[:320], "porque": porque, "contra": contra,
                     "fatos": fs[:11], "custo": custo, "valor": round(mov, 2), "cotas": cotas, "preco_cota": round(pu, 2) if pu else None,
-                    "fracionavel": pu is None or t in FRACIONAVEIS, "peso_atual": i["pct"], "peso_alvo": peso_alvo})
+                    "fracionavel": pu is None or t in FRACIONAVEIS, "peso_atual": i["pct"], "peso_alvo": peso_alvo,
+                    **freio_venda(t, c, venda if acao in VENDAS else 0, total, m, ibov5)})
     ordem = {"VENDER": 0, "REALIZAR_LUCRO": 1, "REDUZIR": 2, "AUMENTAR": 3, "MANTER": 4}
     return sorted(out, key=lambda d: (ordem.get(d["acao"], 5), -abs(d["valor"])))
 
@@ -1443,7 +1522,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         atual = {i["ticker"]: i["valor"] for i in itens}
         sinais = {i["ticker"]: i["sinal"] for i in itens}
         fonte = "estrategia" if plano_est else "ia" if ia.get("carteira") else "regras"
-        otimizacao, ia_reprovada = None, None
+        otimizacao, ia_reprovada, ia_explica = None, None, None
         if fonte == "ia" and (erros_ia := estrutura_ia(ia, set(permitidos), set(held), perfil_ef)):
             ia_reprovada = {"motivos": ["A resposta da IA veio com erro: " + "; ".join(erros_ia) + "."]}
             print("resposta da IA descartada:", erros_ia, flush=True)
@@ -1475,6 +1554,9 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
                 ia_reprovada = {"motivos": [f"{c['titulo']}: {c['detalhe']}" for c in bloq]}
                 print("auditoria reprovou a carteira da IA:", ia_reprovada["motivos"], flush=True)
                 fonte = "regras"
+            elif not IA_DECIDE_PESOS:  # a IA explica; os pesos vêm das regras (abaixo) e os textos dela são conferidos
+                ia_explica = {"motivos": motivos, "textos": textos, "obj_an": obj_an, "obj_da_ia": obj_da_ia}
+                fonte = "regras"
         if fonte == "regras":  # sem IA, se ela falhar ou se a auditoria reprovar a carteira dela: motor de regras
             obj_an = regras.objetivo(objetivo) if objetivo else None
             alvo, alvo_motivo = regras.alvo_classes(PERFIS[perfil_ef], pan["classes"], obj_an)
@@ -1493,7 +1575,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             aporte_p = (obj_an or {}).get("aporte_mensal") or max(orc.get("sobra") or 0, 0)
             risco_ant = None
             if mem_cons and mem_cons["dias"] <= 30 and not any(m.startswith(("perfil", "o objetivo", "a estratégia")) for m in mem_cons["mudancas"]):
-                risco_ant = 100 - mem_cons["anterior"].get("renda_fixa", 0)
+                risco_ant = 100 - (mem_cons.get("anterior_comparavel") or mem_cons["anterior"]).get("renda_fixa", 0)  # já com a revisão do modelo
             otimizacao = otimizar_risco(pesos, alvo, perfil_ef, meta_p.get("valor_alvo") or 0, meta_p.get("prazo_anos") or 0,
                                         total, aporte_p, pan, r.pos, risco_ant, (obj_an or {}).get("liquidez"))
             if otimizacao and any(c["bloqueia"] for c in checagens_duras(otimizacao["pesos"], otimizacao["alvo"], perfil_ef, obj_an, held, univ,
@@ -1515,7 +1597,13 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
                                 + ". Por segurança, a recomendação é o núcleo do seu perfil, sem contar os ativos atuais.")
                 print("rede de segurança das regras:", [c_["titulo"] for c_ in bloq_r], flush=True)
             resumo = resumo_regras(perfil_ef, alvo, obj_an)
-        if fonte == "ia":
+        if ia_explica:  # pesos das regras + textos da IA para os ativos que ficaram (os números deles são conferidos abaixo)
+            fonte = "ia"
+            motivos = {a: (ia_explica["motivos"].get(a) or m_) for a, m_ in motivos.items()}
+            textos = {a: x for a, x in ia_explica["textos"].items() if a in pesos}
+            obj_an, obj_da_ia = ia_explica["obj_an"] or obj_an, ia_explica["obj_da_ia"]
+            if obj_an and objetivo: obj_an["influencia"] = alvo_motivo
+        if fonte == "ia" and not ia_explica:  # com ia_explica, os pesos já são os das regras (a trava já passou neles)
             antes_trava = dict(pesos)
             proteger_mantidos(pesos, atual, total)  # trava única: nada de vender dentro de uma classe abaixo do recomendado
             if any(c_["bloqueia"] for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos))):
@@ -1553,10 +1641,15 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             moeda = "USD" if a == "VOO" else "BRL"
             preco = m.get("preco") or (an.get("metricas") or {}).get("preco")
             if a in RF: preco = None
+            cp = (an.get("metricas") or {}).get("conferencia_preco")
+            if preco and not cp and a not in held: cp = conferir_preco(a, round(preco, 2))  # ativo novo: confere numa segunda fonte
+            if cp and cp.get("situacao") == "diverge" or (an.get("metricas") or {}).get("preco_nao_confirmado"):
+                preco = None  # preço não confirmado: o plano de compra não calcula cotas em cima dele
             fx = (usd or usd_brl()) if moeda == "USD" else 1
             sugerida.append({"ticker": a, "nome": nome(a), "classe": classe(a), "peso": w, "motivo": motivos.get(a, ""),
                              "descricao": UNIVERSO[a][2] if a in UNIVERSO else "", "moeda": moeda, "preco": preco,
                              "preco_brl": round(preco * fx, 2) if preco else None,
+                             "conferencia_preco": (cp or {}).get("situacao") if a not in RF else None,
                              "ret_12m": m.get("ret_12m"), "vol_aa": m.get("vol_aa"), "dy_12m": m.get("dy_12m"),
                              "tendencia": m.get("tendencia"), "serie": m.get("serie"),
                              "taxa_aa": an.get("taxa") or taxa_rf(a, taxas),
@@ -1622,9 +1715,10 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
                 "classes": classes, "ativos": sorted(itens, key=lambda i: -i["valor"]),
                 "perfil": perfil_ef, "perfil_informado": r.perfil in PERFIS,
                 "alvo": alvo, "alvo_perfil": PERFIS[perfil_ef], "alvo_motivo": alvo_motivo,
-                "sugerida": sugerida, "acoes": acoes, "resumo": resumo,
+                "sugerida": sugerida, "acoes": acoes, "resumo": resumo, "mercado_5d": queda_mercado(),
                 "alertas": (alertas + ia_alertas)[:5],
                 "ia": fonte == "ia", "fonte": fonte, "ia_configurada": usar_ia, "classes_padrao": list(origem), "usd": usd,
+                "pesos_de": "ia" if (fonte == "ia" and IA_DECIDE_PESOS) else "modelo",
                 "modelo": MODELO_DECISOES if fonte == "ia" else None, "checagem": conf.resumo() if conf else None,
                 "otimizacao": otimizacao, "auditoria": auditoria, "mudancas": txt_mud, "estrategia": est_info,
                 "objetivo": objetivo, "objetivo_analise": obj_an,
