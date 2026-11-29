@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lumen</title>
+  <meta name="theme-color" content="#0b0d17">
+  <link rel="icon" href="/static/icone.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/estilo.css">
+  <script>
+    try { const t = localStorage.getItem("lumen_tema"); if (t) document.documentElement.dataset.tema = t;
+      else if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.tema = "claro"; } catch (e) {}
+  </script>
+</head>
+<body>
+  <aside id="lateral" aria-label="Conversas">
+    <div class="marca">
+      <img class="gema-mini" src="/static/icone.svg" alt="">
+      <b id="nome-ia">Lumen</b>
+      <button class="botao-icone" id="fechar-lateral" title="Recolher a barra lateral" aria-label="Recolher a barra lateral" data-icone="painel"></button>
+    </div>
+    <button class="nova" id="nova-conversa"><span data-icone="mais"></span> Nova conversa</button>
+    <div class="busca"><span data-icone="lupa"></span><input id="busca" type="search" placeholder="Buscar conversas" aria-label="Buscar conversas"></div>
+    <nav id="lista-conversas"></nav>
+    <div class="rodape-lateral">
+      <button class="usuario" id="abrir-ajustes"><span class="avatar" id="avatar">?</span><span id="nome-usuario">Ajustes</span></button>
+      <button class="botao-icone" id="trocar-tema" title="Tema claro ou escuro" aria-label="Trocar tema" data-icone="lua"></button>
+    </div>
+  </aside>
+  <div id="sombra-lateral"></div>
+
+  <main>
+    <header class="topo">
+      <button class="botao-icone" id="abrir-lateral" title="Abrir conversas" aria-label="Abrir conversas" data-icone="painel"></button>
+      <div class="seletor-modelo">
+        <select id="modelo" aria-label="Modelo de IA"></select><span data-icone="baixo"></span>
+      </div>
+      <span class="estado-motor" id="estado-motor" title=""></span>
+      <span class="espaco"></span>
+      <button class="botao-icone" id="exportar" title="Baixar esta conversa" aria-label="Baixar esta conversa" data-icone="baixar"></button>
+      <button class="botao-icone" id="abrir-voz" title="Modo conversa por voz" aria-label="Modo conversa por voz" data-icone="onda"></button>
+    </header>
+
+    <div id="rolagem">
+      <section id="vazio">
+        <div class="gema" id="gema-grande"><div class="halo"></div><div class="anel"></div><div class="nucleo"></div></div>
+        <h1 id="saudacao">Olá. Em que posso ajudar hoje?</h1>
+        <p class="sub">Uma mente que roda no seu computador. Pesquisa, calcula, lembra de você e conversa por voz.</p>
+        <div id="aviso-motor" class="aviso-motor oculto"></div>
+        <div class="sugestoes" id="sugestoes"></div>
+      </section>
+      <div class="coluna"><div id="mensagens"></div></div>
+    </div>
+
+    <div class="compositor">
+      <div class="caixa" id="caixa">
+        <div id="anexos"></div>
+        <textarea id="entrada" rows="1" placeholder="Escreva para o Lumen..." aria-label="Mensagem"></textarea>
+        <div class="linha-caixa">
+          <button class="botao-icone" id="anexar" title="Anexar arquivo ou imagem" aria-label="Anexar arquivo" data-icone="clipe"></button>
+          <input type="file" id="arquivo" multiple class="oculto" accept="image/*,.pdf,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.sql,.log,.ini,.toml,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.bat,.ofx">
+          <span class="espaco"></span>
+          <button class="botao-icone" id="microfone" title="Falar em vez de escrever" aria-label="Ditado por voz" data-icone="mic"></button>
+          <button id="enviar" title="Enviar (Enter)" aria-label="Enviar" disabled data-icone="seta"></button>
+        </div>
+      </div>
+      <div class="legenda">O Lumen pode errar. Confira informações importantes.</div>
+    </div>
+  </main>
+
+  <dialog id="ajustes">
+    <div class="janela">
+      <nav class="abas" id="abas">
+        <h2>Ajustes</h2>
+        <button data-aba="geral" class="ativa"><span data-icone="pessoa"></span>Geral</button>
+        <button data-aba="modelos"><span data-icone="chip"></span>Modelos</button>
+        <button data-aba="ferramentas"><span data-icone="chave-ing"></span>Ferramentas</button>
+        <button data-aba="memoria"><span data-icone="cerebro"></span>Memória</button>
+        <button data-aba="conhecimento"><span data-icone="livro"></span>Conhecimento</button>
+        <button data-aba="voz"><span data-icone="mic"></span>Voz</button>
+        <button data-aba="conectar"><span data-icone="elo"></span>Conectar projetos</button>
+      </nav>
+      <div class="painel">
+        <button class="botao-icone fechar" id="fechar-ajustes" aria-label="Fechar" data-icone="x"></button>
+
+        <section data-painel="geral">
+          <h3>Geral</h3>
+          <p class="desc">Como o Lumen deve chamar você e se comportar.</p>
+          <div class="campo"><label for="a-nome">Seu nome</label><input type="text" id="a-nome" placeholder="Como devo chamar você?"></div>
+          <div class="campo"><label for="a-instrucoes">Instruções personalizadas</label>
+            <textarea id="a-instrucoes" placeholder="Ex.: Sou programador Python e trabalho com finanças. Responda de forma direta e com exemplos."></textarea>
+            <div class="ajuda">O Lumen segue isto em todas as conversas.</div></div>
+          <div class="campo"><label for="a-temperatura">Criatividade: <span id="a-temp-valor"></span></label>
+            <input type="range" id="a-temperatura" min="0" max="1.2" step="0.1" style="width:100%">
+            <div class="ajuda">Mais baixo: respostas mais exatas e repetíveis. Mais alto: mais variadas e criativas.</div></div>
+          <div class="chave-linha"><div class="txt"><b>Pensar antes de responder</b><small>Modelos como qwen3 raciocinam primeiro (mostrado em "Pensamento"). Fica mais lento, porém melhor.</small></div>
+            <label class="interruptor"><input type="checkbox" id="a-pensar"><span></span></label></div>
+        </section>
+
+        <section data-painel="modelos" class="oculto">
+          <h3>Modelos</h3>
+          <p class="desc" id="m-info">O modelo é o "cérebro" do Lumen. Todos são abertos, rodam no seu computador e não precisam de chave.</p>
+          <div id="m-erro" class="aviso-caixa oculto"></div>
+          <div class="campo"><label>Instalados</label><div class="lista-itens" id="m-instalados"></div></div>
+          <div class="campo"><label>Sugeridos para baixar</label><div class="lista-itens" id="m-sugeridos"></div></div>
+          <div class="campo"><label for="m-outro">Outro modelo do Ollama</label>
+            <div class="linha-botoes"><input type="text" id="m-outro" placeholder="ex.: llama3.1:8b, deepseek-r1:14b, gemma3:27b" style="flex:1"><button class="botao" id="m-baixar-outro">Baixar</button></div>
+            <div class="ajuda">Lista completa em ollama.com/search.</div></div>
+        </section>
+
+        <section data-painel="ferramentas" class="oculto">
+          <h3>Ferramentas</h3>
+          <p class="desc">O que o Lumen pode fazer sozinho durante a conversa. Ele também faz contas exatas e sabe a data e a hora.</p>
+          <div class="chave-linha"><div class="txt"><b>Pesquisar na web</b><small>Busca no DuckDuckGo e lê páginas. Só envia o texto da pesquisa.</small></div>
+            <label class="interruptor"><input type="checkbox" id="f-web"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Guardar memórias</b><small>Lembra fatos sobre você entre conversas. Você vê e apaga tudo em Memória.</small></div>
+            <label class="interruptor"><input type="checkbox" id="f-memoria"><span></span></label></div>
+          <div class="chave-linha"><div class="txt"><b>Rodar código Python</b><small>Executa código no seu computador para análises e contas complexas.</small></div>
+            <label class="interruptor"><input type="checkbox" id="f-codigo"><span></span></label></div>
+          <div class="aviso-caixa">Rodar código dá ao Lumen o mesmo acesso que você tem aos seus arquivos. Um texto malicioso de uma página da web pode tentar enganá-lo. Ligue só se for usar.</div>
+        </section>
+
+        <section data-painel="memoria" class="oculto">
+          <h3>Memória</h3>
+          <p class="desc">Fatos que o Lumen lembra em todas as conversas. Ele guarda sozinho quando você conta algo importante, ou você adiciona aqui.</p>
+          <div class="linha-botoes"><input type="text" id="mem-nova" placeholder="Ex.: Prefiro respostas curtas." style="flex:1;padding:9px 12px;border-radius:10px;border:1px solid var(--borda);background:var(--fundo)"><button class="botao primario" id="mem-adicionar">Adicionar</button></div>
+          <div class="lista-itens" id="mem-lista"></div>
+        </section>
+
+        <section data-painel="conhecimento" class="oculto">
+          <h3>Conhecimento</h3>
+          <p class="desc">Envie documentos (PDF, texto, código, planilhas em CSV). O Lumen procura neles quando for útil para responder.</p>
+          <button class="botao primario" id="doc-enviar"><span data-icone="clipe"></span>Enviar documentos</button>
+          <input type="file" id="doc-arquivo" multiple class="oculto" accept=".pdf,.txt,.md,.csv,.json,.py,.js,.html,.xml,.yaml,.yml,.sql,.log">
+          <div class="lista-itens" id="doc-lista"></div>
+        </section>
+
+        <section data-painel="voz" class="oculto">
+          <h3>Voz</h3>
+          <p class="desc">Fale com o Lumen e ouça as respostas. Use o botão de ondas no topo para o modo conversa, sem usar as mãos.</p>
+          <div class="chave-linha"><div class="txt"><b>Ler as respostas em voz alta</b><small>Também nas conversas escritas.</small></div>
+            <label class="interruptor"><input type="checkbox" id="v-falar"><span></span></label></div>
+          <div class="campo" style="margin-top:16px"><label for="v-voz">Voz</label><select id="v-voz"></select>
+            <div class="ajuda" id="v-ajuda">As vozes vêm do seu sistema. No Windows e no Chrome há vozes em português de boa qualidade.</div></div>
+          <button class="botao" id="v-testar"><span data-icone="som"></span>Testar voz</button>
+        </section>
+
+        <section data-painel="conectar" class="oculto">
+          <h3>Conectar seus projetos</h3>
+          <p class="desc">O Lumen tem uma API no mesmo formato da OpenAI. Qualquer projeto ou biblioteca que fala com a OpenAI fala com o Lumen: basta trocar o endereço e usar a SUA chave abaixo.</p>
+          <div class="campo"><label>Endereço da API</label><input type="text" id="c-url" readonly></div>
+          <div class="campo"><label>Sua chave</label>
+            <div class="linha-botoes"><input type="password" id="c-chave" readonly style="flex:1"><button class="botao" id="c-mostrar">Mostrar</button><button class="botao" id="c-copiar">Copiar</button></div>
+            <div class="ajuda">Guarde como segredo. Ela fica em ~/.lumen/chave_api.txt; apague o arquivo para gerar outra.</div></div>
+          <div class="campo"><label>Python</label><pre class="exemplo" id="c-ex-python"></pre></div>
+          <div class="campo"><label>JavaScript</label><pre class="exemplo" id="c-ex-js"></pre></div>
+          <div class="campo"><label>Terminal (curl)</label><pre class="exemplo" id="c-ex-curl"></pre></div>
+          <div class="ajuda">Opções extras no corpo: <code>"lumen": {"ferramentas": true, "web": true, "persona": true, "memoria": false}</code>. Documentação completa em <a href="/v1/docs" target="_blank">/v1/docs</a>.</div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="modo-voz" class="oculto" role="dialog" aria-label="Modo conversa por voz">
+    <div class="gema" id="gema-voz"><div class="halo"></div><div class="anel"></div><div class="nucleo"></div></div>
+    <div id="voz-estado">Ouvindo...</div>
+    <div id="voz-transcricao"></div>
+    <div class="linha-botoes">
+      <button class="botao" id="voz-pausar">Pausar</button>
+      <button class="botao" id="voz-sair">Sair do modo conversa</button>
+    </div>
+  </div>
+
+  <div id="aviso-rapido" role="status"></div>
+  <script src="/static/markdown.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
