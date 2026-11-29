@@ -1,7 +1,7 @@
 """Testa a régua da prova rigorosa (prova.py) antes de medir as sugestões com ela: fórmulas conferidas à mão,
 bootstrap, janelas, teste de permutação dos sinais (acha vantagem quando ela existe e não acha quando é acaso).
 Uso: python3 testes/test_prova.py"""
-import math, os, sys, tempfile
+import math, os, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 os.environ["DATA_DIR"] = tempfile.mkdtemp(); os.environ["APP_TOKEN"] = ""
@@ -50,4 +50,22 @@ ok(-50 < res["aa"] < 80 and res["aa"] != res["cdi_aa"], f"a carteira testada tem
 cdi_so = prova.avaliar_carteira(d, {"TESOURO_SELIC": 100}, {}, 0.002)
 ok(not cdi_so["aprovada"] and abs(cdi_so["aa"] - cdi_so["cdi_aa"]) < 0.01, "100% CDI não passa (não tem vantagem sobre o CDI): a régua não aprova tudo")
 
+print("== rota da prova no servidor")
+import server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+c = TestClient(server.app)
+S = c.post("/api/conta/cadastrar", json={"nome": "Prova", "email": "prova@ex.com", "senha": "senhateste1"}).json()
+r = c.get("/api/prova", headers={"Authorization": "Bearer " + S["token"]})
+j = r.json() if r.status_code == 200 else {}
+ok(r.status_code == 200 and set(j.get("perfis", {})) == set(server.PERFIS) and "COMPRAR" in j.get("sinais", {}),
+   f"/api/prova devolve os três perfis e os sinais ({r.status_code})")
+ok(all(len(v["criterios"]) == 6 for v in j.get("perfis", {}).values()), "cada perfil com os seis critérios")
+ok(c.get("/api/prova").status_code == 401, "só com login")
+
+print("== sinais sem vantagem comprovada só informam")
+server.cache.pop("sinais_comprovados", None)
+ok(server.sinais_comprovados() == {"COMPRAR": j["sinais"]["COMPRAR"]["comprovado"], "VENDER": j["sinais"]["VENDER"]["comprovado"]},
+   "o servidor usa o resultado da prova guardada")
+an = c.post("/api/analyze", headers={"Authorization": "Bearer " + S["token"]}, json={"ticker": "PETR4", "pos": {"qtd": 10, "pm": 30}}).json()
+ok(an["decisao"] not in ("COMPRAR", "VENDER") or an["sinal_comprovado"] == server.sinais_comprovados()[an["decisao"]], "cada sinal diz se tem vantagem comprovada")
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

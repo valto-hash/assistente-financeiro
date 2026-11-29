@@ -1,0 +1,375 @@
+{
+ "registrada": "29/11/2026",
+ "criterios": {
+  "fora_amostra_vs_cdi": 0.0,
+  "janelas_cdi": 0.75,
+  "janelas_alternativa": 0.5,
+  "bootstrap": 0.9,
+  "sharpe_deflacionado": 0.95,
+  "custo_vezes": 3,
+  "sinais_p": 0.05
+ },
+ "perfis": {
+  "conservador": {
+   "periodo": {
+    "desde": "02/2013",
+    "ate": "10/2026",
+    "meses": 165
+   },
+   "aa": 12.69,
+   "cdi_aa": 9.92,
+   "alternativas_aa": {},
+   "fora_amostra": {
+    "aa": 12.68,
+    "cdi_aa": 10.1,
+    "alternativas_aa": {}
+   },
+   "janelas_5a": {
+    "cdi": {
+     "janelas": 106,
+     "venceu": 1.0,
+     "pior_aa": 10.13,
+     "mediana_aa": 12.15,
+     "diferenca_mediana_aa": 3.38
+    },
+    "alternativas": {},
+    "melhor_alternativa": null
+   },
+   "bootstrap": {
+    "chance_positivo": 0.991,
+    "p5": 0.84,
+    "p50": 2.71,
+    "p95": 4.67,
+    "reamostragens": 10000
+   },
+   "sharpe_excesso_mensal": 0.2097,
+   "assimetria": 0.43,
+   "curtose": 4.29,
+   "sharpe_probabilistico": 0.997,
+   "sharpe_deflacionado": 0.232,
+   "tentativas": 1000,
+   "var_sharpe_tentativas": 0.00663856706881991,
+   "custo_3x": {
+    "aa": 12.66,
+    "fora_amostra_aa": 12.67,
+    "cdi_aa": 9.92,
+    "cdi_fora_aa": 10.1
+   },
+   "criterios": [
+    {
+     "id": "fora_amostra",
+     "nome": "Fora da amostra (2020 até hoje) rendeu mais que o CDI",
+     "ok": true,
+     "valor": "12.7% ao ano contra 10.1% do CDI"
+    },
+    {
+     "id": "janelas_cdi",
+     "nome": "Venceu o CDI em pelo menos 75% das janelas de 5 anos",
+     "ok": true,
+     "valor": "100% de 106 janelas"
+    },
+    {
+     "id": "janelas_alternativa",
+     "nome": "Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos",
+     "ok": true,
+     "valor": "nenhuma alternativa além do CDI cabe no perfil"
+    },
+    {
+     "id": "bootstrap",
+     "nome": "Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%",
+     "ok": true,
+     "valor": "99%; ganho provável de +0.8 a +4.7 pontos ao ano"
+    },
+    {
+     "id": "sharpe_deflacionado",
+     "nome": "Vantagem sobre o CDI resiste ao desconto de sorte por 1000 carteiras testadas",
+     "ok": false,
+     "valor": "23% de confiança (mínimo 95%)"
+    },
+    {
+     "id": "custos",
+     "nome": "Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra)",
+     "ok": true,
+     "valor": "12.7% ao ano (12.7% fora da amostra)"
+    }
+   ],
+   "aprovada": false,
+   "carteiras_na_grade": 198
+  },
+  "moderado": {
+   "periodo": {
+    "desde": "02/2013",
+    "ate": "10/2026",
+    "meses": 165
+   },
+   "aa": 14.37,
+   "cdi_aa": 9.92,
+   "alternativas_aa": {
+    "Portfólio Permanente": 11.02,
+    "All Weather (Todas as Estações)": 12.44,
+    "Renda e crescimento 35/65": 11.68
+   },
+   "fora_amostra": {
+    "aa": 11.97,
+    "cdi_aa": 10.1,
+    "alternativas_aa": {
+     "Portfólio Permanente": 10.84,
+     "All Weather (Todas as Estações)": 10.78,
+     "Renda e crescimento 35/65": 9.59
+    }
+   },
+   "janelas_5a": {
+    "cdi": {
+     "janelas": 106,
+     "venceu": 0.858,
+     "pior_aa": 9.14,
+     "mediana_aa": 15.37,
+     "diferenca_mediana_aa": 6.59
+    },
+    "alternativas": {
+     "Portfólio Permanente": {
+      "janelas": 106,
+      "venceu": 0.887,
+      "pior_aa": 9.14,
+      "mediana_aa": 15.37,
+      "diferenca_mediana_aa": 2.97
+     },
+     "All Weather (Todas as Estações)": {
+      "janelas": 106,
+      "venceu": 0.915,
+      "pior_aa": 9.14,
+      "mediana_aa": 15.37,
+      "diferenca_mediana_aa": 1.51
+     },
+     "Renda e crescimento 35/65": {
+      "janelas": 106,
+      "venceu": 0.906,
+      "pior_aa": 9.14,
+      "mediana_aa": 15.37,
+      "diferenca_mediana_aa": 2.94
+     }
+    },
+    "melhor_alternativa": "All Weather (Todas as Estações)"
+   },
+   "bootstrap": {
+    "chance_positivo": 0.977,
+    "p5": 0.91,
+    "p50": 4.74,
+    "p95": 8.64,
+    "reamostragens": 10000
+   },
+   "sharpe_excesso_mensal": 0.1748,
+   "assimetria": 0.4,
+   "curtose": 3.99,
+   "sharpe_probabilistico": 0.989,
+   "sharpe_deflacionado": 0.53,
+   "tentativas": 1000,
+   "var_sharpe_tentativas": 0.00269998792763555,
+   "custo_3x": {
+    "aa": 14.33,
+    "fora_amostra_aa": 11.95,
+    "cdi_aa": 9.92,
+    "cdi_fora_aa": 10.1
+   },
+   "criterios": [
+    {
+     "id": "fora_amostra",
+     "nome": "Fora da amostra (2020 até hoje) rendeu mais que o CDI",
+     "ok": true,
+     "valor": "12.0% ao ano contra 10.1% do CDI"
+    },
+    {
+     "id": "janelas_cdi",
+     "nome": "Venceu o CDI em pelo menos 75% das janelas de 5 anos",
+     "ok": true,
+     "valor": "86% de 106 janelas"
+    },
+    {
+     "id": "janelas_alternativa",
+     "nome": "Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos",
+     "ok": true,
+     "valor": "92% contra All Weather (Todas as Estações)"
+    },
+    {
+     "id": "bootstrap",
+     "nome": "Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%",
+     "ok": true,
+     "valor": "98%; ganho provável de +0.9 a +8.6 pontos ao ano"
+    },
+    {
+     "id": "sharpe_deflacionado",
+     "nome": "Vantagem sobre o CDI resiste ao desconto de sorte por 1000 carteiras testadas",
+     "ok": false,
+     "valor": "53% de confiança (mínimo 95%)"
+    },
+    {
+     "id": "custos",
+     "nome": "Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra)",
+     "ok": true,
+     "valor": "14.3% ao ano (11.9% fora da amostra)"
+    }
+   ],
+   "aprovada": false,
+   "carteiras_na_grade": 231
+  },
+  "arrojado": {
+   "periodo": {
+    "desde": "02/2013",
+    "ate": "10/2026",
+    "meses": 165
+   },
+   "aa": 16.63,
+   "cdi_aa": 9.92,
+   "alternativas_aa": {
+    "Portfólio Permanente": 11.02,
+    "All Weather (Todas as Estações)": 12.44,
+    "60/40 clássica": 12.79,
+    "Três fundos": 12.14,
+    "Renda e crescimento 35/65": 11.68,
+    "Golden Butterfly (Borboleta Dourada)": 9.35
+   },
+   "fora_amostra": {
+    "aa": 14.81,
+    "cdi_aa": 10.1,
+    "alternativas_aa": {
+     "Portfólio Permanente": 10.84,
+     "All Weather (Todas as Estações)": 10.78,
+     "60/40 clássica": 9.84,
+     "Três fundos": 9.93,
+     "Renda e crescimento 35/65": 9.59,
+     "Golden Butterfly (Borboleta Dourada)": 7.46
+    }
+   },
+   "janelas_5a": {
+    "cdi": {
+     "janelas": 106,
+     "venceu": 0.925,
+     "pior_aa": 10.14,
+     "mediana_aa": 17.21,
+     "diferenca_mediana_aa": 8.15
+    },
+    "alternativas": {
+     "Portfólio Permanente": {
+      "janelas": 106,
+      "venceu": 0.934,
+      "pior_aa": 10.14,
+      "mediana_aa": 17.21,
+      "diferenca_mediana_aa": 4.64
+     },
+     "All Weather (Todas as Estações)": {
+      "janelas": 106,
+      "venceu": 0.981,
+      "pior_aa": 10.14,
+      "mediana_aa": 17.21,
+      "diferenca_mediana_aa": 3.07
+     },
+     "60/40 clássica": {
+      "janelas": 106,
+      "venceu": 0.962,
+      "pior_aa": 10.14,
+      "mediana_aa": 17.21,
+      "diferenca_mediana_aa": 2.88
+     },
+     "Três fundos": {
+      "janelas": 106,
+      "venceu": 0.991,
+      "pior_aa": 10.14,
+      "mediana_aa": 17.21,
+      "diferenca_mediana_aa": 3.84
+     },
+     "Renda e crescimento 35/65": {
+      "janelas": 106,
+      "venceu": 0.991,
+      "pior_aa": 10.14,
+      "mediana_aa": 17.21,
+      "diferenca_mediana_aa": 4.56
+     },
+     "Golden Butterfly (Borboleta Dourada)": {
+      "janelas": 106,
+      "venceu": 1.0,
+      "pior_aa": 10.14,
+      "mediana_aa": 17.21,
+      "diferenca_mediana_aa": 5.27
+     }
+    },
+    "melhor_alternativa": "60/40 clássica"
+   },
+   "bootstrap": {
+    "chance_positivo": 0.98,
+    "p5": 1.49,
+    "p50": 6.72,
+    "p95": 12.04,
+    "reamostragens": 10000
+   },
+   "sharpe_excesso_mensal": 0.1947,
+   "assimetria": 0.54,
+   "curtose": 4.15,
+   "sharpe_probabilistico": 0.995,
+   "sharpe_deflacionado": 0.718,
+   "tentativas": 1000,
+   "var_sharpe_tentativas": 0.0021592389928486726,
+   "custo_3x": {
+    "aa": 16.48,
+    "fora_amostra_aa": 14.59,
+    "cdi_aa": 9.92,
+    "cdi_fora_aa": 10.1
+   },
+   "criterios": [
+    {
+     "id": "fora_amostra",
+     "nome": "Fora da amostra (2020 até hoje) rendeu mais que o CDI",
+     "ok": true,
+     "valor": "14.8% ao ano contra 10.1% do CDI"
+    },
+    {
+     "id": "janelas_cdi",
+     "nome": "Venceu o CDI em pelo menos 75% das janelas de 5 anos",
+     "ok": true,
+     "valor": "92% de 106 janelas"
+    },
+    {
+     "id": "janelas_alternativa",
+     "nome": "Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos",
+     "ok": true,
+     "valor": "96% contra 60/40 clássica"
+    },
+    {
+     "id": "bootstrap",
+     "nome": "Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%",
+     "ok": true,
+     "valor": "98%; ganho provável de +1.5 a +12.0 pontos ao ano"
+    },
+    {
+     "id": "sharpe_deflacionado",
+     "nome": "Vantagem sobre o CDI resiste ao desconto de sorte por 1000 carteiras testadas",
+     "ok": false,
+     "valor": "72% de confiança (mínimo 95%)"
+    },
+    {
+     "id": "custos",
+     "nome": "Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra)",
+     "ok": true,
+     "valor": "16.5% ao ano (14.6% fora da amostra)"
+    }
+   ],
+   "aprovada": false,
+   "carteiras_na_grade": 231
+  }
+ },
+ "sinais": {
+  "COMPRAR": {
+   "sinais": 3677,
+   "vantagem_sobre_media_pp": -2.7,
+   "p_valor": 0.999,
+   "comprovado": false
+  },
+  "VENDER": {
+   "sinais": 2158,
+   "vantagem_sobre_media_pp": -4.96,
+   "p_valor": 1.0,
+   "comprovado": false
+  },
+  "ativos": 73,
+  "permutacoes": 2000
+ }
+}

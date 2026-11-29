@@ -28,8 +28,20 @@ FORA_DA_AMOSTRA = "2020-01-01"   # as carteiras dos perfis foram escolhidas com 
 # A escolha dos perfis (rodadas 1 a 4, 24/11/2026) testou 639 carteiras na rodada 1 e as vizinhas nas rodadas 3 e 4.
 # Para não subestimar a sorte, conta-se 1.000 tentativas (quanto mais tentativas, mais difícil passar).
 TENTATIVAS = 1000
+# Variância dos Sharpes (ganho mensal sobre o CDI) das carteiras da grade da rodada 1 de cada perfil, medida com dados reais
+# por ferramentas/prova_rigorosa.py (o servidor não refaz a grade inteira). Preenchida com o resultado da prova.
+VAR_SHARPE = {"conservador": 0.00664, "moderado": 0.00270, "arrojado": 0.00216}  # medida em 29/11/2026
+# Resultado dos sinais na prova de 29/11/2026 (73 ativos, 12 meses depois): compra -2,7 pontos e venda -4,96 pontos
+# contra a média de todos os meses, p = 0,999 e 1,0. Vale até o servidor refazer a prova com dados novos.
+SINAIS_INICIAL = {"COMPRAR": False, "VENDER": False}
+VERSAO = 1
 CRITERIOS = {"fora_amostra_vs_cdi": 0.0, "janelas_cdi": 0.75, "janelas_alternativa": 0.50, "bootstrap": 0.90,
              "sharpe_deflacionado": 0.95, "custo_vezes": 3, "sinais_p": 0.05}
+
+
+def _br(v, casas=1, sinal=False):
+    t = f"{v:{'+' if sinal else ''}.{casas}f}".replace(".", ",")
+    return t
 
 
 # ---------------------------------------------------------------- estatística
@@ -152,21 +164,21 @@ def avaliar_carteira(d, pesos, alternativas, var_sr, tentativas=TENTATIVAS):
     res["criterios"] = [
         {"id": "fora_amostra", "nome": "Fora da amostra (2020 até hoje) rendeu mais que o CDI",
          "ok": res["fora_amostra"]["aa"] - res["fora_amostra"]["cdi_aa"] > C["fora_amostra_vs_cdi"],
-         "valor": f"{res['fora_amostra']['aa']:.1f}% ao ano contra {res['fora_amostra']['cdi_aa']:.1f}% do CDI"},
+         "valor": f"{_br(res['fora_amostra']['aa'], 1)}% ao ano contra {_br(res['fora_amostra']['cdi_aa'], 1)}% do CDI"},
         {"id": "janelas_cdi", "nome": "Venceu o CDI em pelo menos 75% das janelas de 5 anos",
-         "ok": bool(j_cdi and j_cdi["venceu"] >= C["janelas_cdi"]), "valor": f"{j_cdi['venceu'] * 100:.0f}% de {j_cdi['janelas']} janelas" if j_cdi else "sem dados"},
+         "ok": bool(j_cdi and j_cdi["venceu"] >= C["janelas_cdi"]), "valor": f"{_br(j_cdi['venceu'] * 100, 0)}% de {j_cdi['janelas']} janelas" if j_cdi else "sem dados"},
         {"id": "janelas_alternativa", "nome": "Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos",
          "ok": bool(melhor_j is None or melhor_j["venceu"] >= C["janelas_alternativa"]),
-         "valor": (f"{melhor_j['venceu'] * 100:.0f}% contra {melhor_alt}" if melhor_j else "nenhuma alternativa além do CDI cabe no perfil")},
+         "valor": (f"{_br(melhor_j['venceu'] * 100, 0)}% contra {melhor_alt}" if melhor_j else "nenhuma alternativa além do CDI cabe no perfil")},
         {"id": "bootstrap", "nome": "Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%",
          "ok": bool(res["bootstrap"] and res["bootstrap"]["chance_positivo"] >= C["bootstrap"]),
-         "valor": (f"{res['bootstrap']['chance_positivo'] * 100:.0f}%; ganho provável de {res['bootstrap']['p5']:+.1f} a {res['bootstrap']['p95']:+.1f} "
+         "valor": (f"{_br(res['bootstrap']['chance_positivo'] * 100, 0)}%; ganho provável de {_br(res['bootstrap']['p5'], 1, True)} a {_br(res['bootstrap']['p95'], 1, True)} "
                    "pontos ao ano") if res["bootstrap"] else "sem dados"},
-        {"id": "sharpe_deflacionado", "nome": f"Vantagem sobre o CDI resiste ao desconto de sorte por {tentativas} carteiras testadas",
-         "ok": res["sharpe_deflacionado"] >= C["sharpe_deflacionado"], "valor": f"{res['sharpe_deflacionado'] * 100:.0f}% de confiança (mínimo 95%)"},
+        {"id": "sharpe_deflacionado", "nome": f"Vantagem sobre o CDI resiste ao desconto de sorte por {format(tentativas, ',').replace(',', '.')} carteiras testadas",
+         "ok": res["sharpe_deflacionado"] >= C["sharpe_deflacionado"], "valor": f"{_br(res['sharpe_deflacionado'] * 100, 0)}% de confiança (mínimo 95%)"},
         {"id": "custos", "nome": "Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra)",
          "ok": res["custo_3x"]["aa"] > res["custo_3x"]["cdi_aa"] and res["custo_3x"]["fora_amostra_aa"] > res["custo_3x"]["cdi_fora_aa"],
-         "valor": f"{res['custo_3x']['aa']:.1f}% ao ano ({res['custo_3x']['fora_amostra_aa']:.1f}% fora da amostra)"},
+         "valor": f"{_br(res['custo_3x']['aa'], 1)}% ao ano ({_br(res['custo_3x']['fora_amostra_aa'], 1)}% fora da amostra)"},
     ]
     res["aprovada"] = all(c["ok"] for c in res["criterios"])
     return res
@@ -240,4 +252,15 @@ def teste_sinais(obs, n=2000, semente=20261129, deslocamento_min=12):
                   "comprovado": bool(p is not None and p < CRITERIOS["sinais_p"] and v > 0)}
     out["ativos"] = len(pares)
     out["permutacoes"] = n
+    return out
+
+
+def tudo(d, perfis, nucleos, alternativas_por_perfil, codigos_sinais, permutacoes=1000):
+    """A prova inteira, como o servidor roda (uma vez por semana, guardada no banco)."""
+    out = {"perfis": {}, "registrada": "29/11/2026", "criterios": CRITERIOS, "versao": VERSAO}
+    for p, modelo in perfis.items():
+        pesos = simulador.fixo_de(modelo, nucleos.get(p))
+        out["perfis"][p] = avaliar_carteira(d, pesos, alternativas_por_perfil.get(p, {}), VAR_SHARPE.get(p, 0.0))
+    out["sinais"] = teste_sinais(observacoes_sinais(codigos_sinais), n=permutacoes)
+    out["desde"], out["ate"] = d["meses"][0].strftime("%m/%Y"), d["meses"][-1].strftime("%m/%Y")
     return out

@@ -29,6 +29,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `perfil.py` | Teste de perfil e a definição de cada tipo de investidor (`DEFINICOES`) |
 | `empresa.py` | Versão para empresas: caixa, receber/pagar, previsão, DRE, ponto de equilíbrio, MEI e Simples Nacional |
 | `copiloto.py` | Previsão do saldo dia a dia, conferência com o banco e respostas às perguntas (números conferidos) |
+| `prova.py` | Prova rigorosa das sugestões: fora da amostra, janelas, bootstrap, Sharpe deflacionado, custos, permutação dos sinais |
 | `checagem.py` | Confere se cada número citado pela IA existe nos dados que ela recebeu |
 | `investimentos.py` | Rentabilidade (Dietz modificado), proventos, agenda de proventos e leitura das planilhas da B3 |
 | `ir.py` | Imposto de renda: operações registradas, apuração mensal com DARF e declaração anual |
@@ -72,6 +73,10 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 10. Mudou qualquer coisa que gera sugestão (carteira, ordens, sinais, plano de compra)? Rode `python3 testes/test_rigor.py 1000`
    e `node testes/test_plano_tela.js 10000`. Toda regra nova que protege o dinheiro da pessoa vira uma propriedade em
    `test_rigor.py` (função `violacoes`). Resposta da IA com erro de estrutura é descartada inteira, nunca "consertada".
+
+11. Prova rigorosa (`prova.py`, `ferramentas/prova_rigorosa.py`): critérios escritos antes de rodar; o resultado vai para a
+   tela como saiu e não muda os modelos. Sinais de compra e venda só valem como sugestão (carteira da IA e avisos) quando
+   a prova comprova vantagem (`server.sinais_comprovados`); em 29/11/2026 não comprovou (foram piores que o acaso).
 
 ## Armadilhas de dados já encontradas (o Yahoo erra)
 

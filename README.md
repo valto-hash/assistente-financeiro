@@ -176,6 +176,32 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Prova rigorosa das sugestões de investimento (29/11/2026)
+
+As carteiras e os sinais são bons de verdade ou foi sorte? Seis critérios escritos e registrados antes de rodar
+(`ferramentas/prova_rigorosa.py`, commit anterior ao resultado), com dados reais de 2013 a hoje; a régua (`prova.py`) tem
+testes com valores conferidos à mão (`testes/test_prova.py`). O servidor refaz a prova toda semana (`/api/prova`) e a tela
+mostra cada critério em Mercado > Prova rigorosa.
+
+| | Conservador | Moderado | Arrojado |
+|---|---|---|---|
+| Fora da amostra (2020-hoje), contra o CDI | 12,7% x 10,1% ao ano | 12,0% x 10,1% | 14,8% x 10,1% |
+| Janelas de 5 anos vencendo o CDI | 100% | 86% | 92% |
+| Janelas vencendo a melhor alternativa do perfil | (nenhuma cabe) | 92% (All Weather) | 96% (60/40) |
+| Bootstrap: chance de vencer o CDI | 99% | 98% | 98% |
+| Sharpe deflacionado (mínimo 95%) | 23% (falhou) | 53% (falhou) | 72% (falhou) |
+| Custos 3x ainda vencem o CDI | sim | sim | sim |
+
+Leitura honesta: a vantagem das carteiras sobre o CDI é robusta (fora da amostra, janelas, reembaralhamento e custos),
+mas não dá para afirmar que a carteira escolhida em cada perfil seja melhor que as vizinhas testadas, e não só a que teve
+mais sorte entre ~1.000 tentativas. Nada no modelo mudou por causa disso (seria ajustar até "ganhar no passado").
+
+Sinais de compra e venda (73 ativos, 12 meses depois, 2.000 permutações): depois de um sinal de compra, os ativos
+renderam 2,7 pontos a menos que num mês qualquer; depois de um sinal de venda, 4,96 pontos a mais (p = 0,999 e 1,0).
+Os sinais foram piores que o acaso. Por isso, enquanto uma prova não comprovar vantagem (`server.sinais_comprovados`),
+eles aparecem só como informação: não mudam a carteira da IA e não viram aviso de compra ou venda. Se a prova semanal
+comprovar vantagem com dados novos, voltam a valer sozinhos.
+
 ## Testes rigorosos das sugestões (29/11/2026)
 
 É dinheiro de verdade: além dos testes de cada parte, duas baterias conferem propriedades que nunca podem falhar.

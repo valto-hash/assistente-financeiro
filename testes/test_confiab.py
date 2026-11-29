@@ -101,10 +101,19 @@ serie = server.sim.fechamentos_brl(["PETR4"])["PETR4"]
 m = server.metrics("PETR4")
 print("   sinal de hoje (teste x app):", acertos.sinais_serie(serie).iloc[-1], regras.analise_ativo(m)["decisao"])
 
-# ---- 6) avisos de compra/venda só quando IA e regras concordam
+# ---- 6) avisos de compra/venda: só com vantagem comprovada na prova rigorosa, e só quando IA e regras concordam
 c.put("/api/carteira", headers=H, json={"dados": {"pos": pos}, "base": 0})
 an_orig = server.regras.analise_ativo
 server.regras.analise_ativo = lambda m, *a: {**an_orig(m, *a), "decisao": "COMPRAR"}
+sc_orig = server.sinais_comprovados
+server.sinais_comprovados = lambda: {"COMPRAR": False, "VENDER": False}
+c.post("/api/avisos/verificar", headers=H)
+est = server.armazem.ler("avisos_estado", uid)["dados"]; est["sinal"]["PETR4"] = "MANTER"; server.armazem.gravar("avisos_estado", uid, est)
+c.post("/api/avisos/verificar", headers=H)
+est = server.armazem.ler("avisos_estado", uid)["dados"]
+assert "PETR4" not in est["pendente"] and not any("sinal" in i["titulo"] for i in c.get("/api/avisos", headers=H).json()["itens"])
+print("sinal sem vantagem comprovada: nenhum aviso de compra ou venda")
+server.sinais_comprovados = lambda: {"COMPRAR": True, "VENDER": True}  # o mecanismo de concordância continua testado
 c.post("/api/avisos/verificar", headers=H)  # 1ª: só registra
 est = server.armazem.ler("avisos_estado", uid)["dados"]; est["sinal"]["PETR4"] = "MANTER"; server.armazem.gravar("avisos_estado", uid, est)
 def ia_diz(dec):
@@ -138,6 +147,7 @@ print("sem IA ->", n4, "|", x and x["texto"])
 assert x and "concordam" not in x["texto"]
 server.IA_ATIVA = True
 server.regras.analise_ativo = an_orig
+server.sinais_comprovados = sc_orig
 server.client.messages.create = orig
 
 # ---- 7) panorama: checagem

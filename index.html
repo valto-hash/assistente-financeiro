@@ -2266,6 +2266,8 @@ function renderMercado() {
     </div>`; }).join('')}</div>
   <div class="sect-t">Ranking de ações e FIIs</div>
   <div id="rankCard">${rankHtml()}</div>
+  <div class="sect-t">Prova rigorosa das sugestões</div>
+  <div id="provaCard">${provaHtml()}</div>
   <div class="sect-t">Confiabilidade</div>
   <div id="acertos">${acertosHtml()}</div>
   <div class="sect-t">Simulador do passado</div>
@@ -2278,6 +2280,45 @@ function renderMercado() {
   ligarRank(); if (!st.rk.dados[st.rk.tipo]) loadRank(st.rk.tipo);
   ligarSimul(); if (!st.simul.dados && !st.simul.busy) loadSimul();
   ligarCorr(); if (!st.corr.dados && !st.corr.busy) loadCorr();
+  if (!st.prova.d && !st.prova.busy) loadProva();
+}
+
+
+/* ---------- prova rigorosa das sugestões (prova.py) ---------- */
+st.prova = {d: null, err: null, busy: false};
+async function loadProva() {
+  st.prova.busy = true; renderProva();
+  try { st.prova.d = await api('/api/prova'); st.prova.err = null; } catch (e) { st.prova.err = e.message; }
+  st.prova.busy = false; renderProva();
+}
+function renderProva() { const el = $('#provaCard'); if (el) el.innerHTML = provaHtml(); }
+function provaHtml() {
+  const x = st.prova;
+  if (!x.d) return `<div class="card">${x.err ? `<p class="err-box">${esc(x.err)}</p>` : busy('Rodando os testes estatísticos com dados reais (pode levar alguns minutos)…')}</div>`;
+  const d = x.d, NOME = {conservador: 'Conservador', moderado: 'Moderado', arrojado: 'Arrojado'};
+  const ordem = [perfil, ...Object.keys(d.perfis).filter(p => p !== perfil)].filter(p => d.perfis[p]);
+  const bloco = p => { const r = d.perfis[p], ok = r.criterios.filter(c => c.ok).length;
+    return `<details ${p === perfil ? 'open' : ''} style="margin-top:8px"><summary><b>${NOME[p] || esc(p)}</b> ${r.aprovada ? pill('good', 'check', 'Aprovada') : pill('warn', 'warn', `${ok} de ${r.criterios.length} critérios`)}</summary>
+      <p class="sm" style="margin:6px 0">De ${esc(r.periodo.desde)} a ${esc(r.periodo.ate)}: <b>${N(r.aa, 1)}% ao ano</b>, contra ${N(r.cdi_aa, 1)}% do CDI.</p>
+      ${r.criterios.map(c => `<div class="note ${c.ok ? 'good' : 'warn'}" style="margin:6px 0">${c.ok ? ICON.check : ICON.warn}<div><b>${esc(c.nome)}</b><br><span class="sm">${esc(c.valor)}</span></div></div>`).join('')}
+    </details>`; };
+  const s = d.sinais || {}, linhaS = (t, nm) => { const v = s[t]; if (!v) return '';
+    return `<div class="note ${v.comprovado ? 'good' : 'warn'}" style="margin:6px 0">${v.comprovado ? ICON.check : ICON.warn}<div><b>Sinais de ${nm}: ${v.comprovado ? 'vantagem comprovada' : 'vantagem NÃO comprovada'}</b><br>
+      <span class="sm">${N(v.sinais)} sinais em ${N(s.ativos)} ativos. Ganho médio sobre um mês qualquer: ${v.vantagem_sobre_media_pp != null ? (v.vantagem_sobre_media_pp > 0 ? '+' : '') + N(v.vantagem_sobre_media_pp, 2) + ' pontos em 12 meses' : '—'}.
+      Chance de ser acaso: ${v.p_valor != null ? N(v.p_valor * 100, 1) + '%' : '—'} (precisa ser menor que 5%).</span></div></div>`; };
+  return `<div class="card"><h2>As sugestões são boas de verdade ou foi sorte?</h2>
+    <p class="lead sm">Seis testes estatísticos com dados reais de ${esc(d.desde)} a ${esc(d.ate)}. Os critérios foram escritos e registrados antes de rodar (${esc(d.registrada)}) e o resultado não muda as carteiras: aparece aqui como saiu, inclusive o que não passou.</p>
+    ${ordem.map(bloco).join('')}
+    <h3>Sinais de compra e venda de cada ativo</h3>${linhaS('COMPRAR', 'compra')}${linhaS('VENDER', 'venda')}
+    ${s.COMPRAR && !s.COMPRAR.comprovado ? '<p class="sm">Por isso, enquanto uma prova não comprovar vantagem, esses sinais aparecem só como informação: não mudam a carteira recomendada e não viram aviso de compra ou venda. Se uma prova futura, com dados novos, comprovar vantagem, eles voltam a valer sozinhos.</p>' : ''}
+    <details style="margin-top:8px"><summary>O que cada teste quer dizer</summary><ul class="sm ink2" style="padding-left:18px">
+      <li><b>Fora da amostra:</b> as carteiras foram escolhidas olhando 2013 a 2019. De 2020 em diante é um período que não influenciou a escolha: é o teste mais honesto com o passado.</li>
+      <li><b>Janelas de 5 anos:</b> em vez de um começo só, testa quem começou em cada mês e ficou 5 anos.</li>
+      <li><b>Histórias reembaralhadas (bootstrap):</b> monta 10.000 sequências de anos reais em outra ordem para ver se o ganho depende de uma sequência de sorte.</li>
+      <li><b>Desconto de sorte (Sharpe deflacionado):</b> quem testa mil carteiras sempre acha uma que foi bem por acaso. Este teste mede se a escolhida foi melhor do que o melhor resultado que se esperaria só por sorte.</li>
+      <li><b>Custos três vezes maiores:</b> a vantagem precisa sobreviver a custos piores que os previstos.</li>
+      <li><b>Sinais (permutação):</b> compara os sinais com os mesmos sinais em datas trocadas; se o resultado for parecido, a vantagem era acaso.</li></ul></details>
+    <p class="mut xs">Passar nos testes não garante o futuro: mostra que, com os dados que existem, a vantagem não parece ser só sorte. A prova ao vivo (carteira de cada mês guardada antes de o mês acontecer) continua sendo o teste que vale.</p></div>`;
 }
 
 /* ---------- corretora simulada: o app numa conta de corretora, dia a dia, com dados reais ---------- */
@@ -2435,7 +2476,8 @@ function card(a) {
     <div class="pl tn ${cl(a.pl_atual)}">${p.qtd ? `${a.pl_atual > 0 ? '+' : ''}${M(a.pl_atual, mo)} <span class="mut" style="font-size:15px;font-weight:500">${P(a.pl_pct)}</span>` : '<span class="mut" style="font-size:16px;font-weight:500">Sem posição</span>'}</div>
     <div class="mut sm">${p.qtd ? `${N(p.qtd, 4)} ${a.classe === 'cambio' && a.ticker === 'DOLAR' ? 'dólares' : 'cotas'} · preço médio ${M(p.pm, mo)} · total ${M(a.valor, mo)}` : 'Use “Editar posição” para informar o que você tem'}</div>
     ${pagaProventos(a.ticker, a.classe) && p.qtd ? rendaLinha(a) : ''}
-    <div class="sug">${pill(kd, ic, tx + (a.confianca != null ? ` · ${N(a.confianca)}%` : ''))}<span>${esc(a.sugestao)}</span></div>
+    <div class="sug">${pill(kd, ic, tx + (a.confianca != null ? ` · ${N(a.confianca)}%` : ''))}<span>${esc(a.sinal_comprovado === false ? 'Só informação: veja o aviso abaixo' : a.sugestao)}</span></div>
+    ${a.sinal_comprovado === false ? `<p class="mut xs" style="margin:4px 0 0">${ICON.warn.replace('<svg', '<svg width="12" height="12"')} Sinal sem vantagem comprovada: na prova com dados reais (Mercado, Prova rigorosa), seguir este tipo de sinal rendeu menos que a média. O app não usa este sinal na carteira nem manda aviso por ele.</p>` : ''}
     ${a.fonte === 'regras' ? `<p class="mut xs">${st.iaAtiva && premium() ? 'A IA não respondeu agora; ' : ''}análise por regras (tendência, médias móveis, RSI e volatilidade). Notícias não avaliadas.</p>` : consensoHtml(a)}
     <div class="pot"><div>Até o alvo (${a.alvo ? M(a.alvo, mo) : '—'})<b class="${cl(a.ganho_pot)}">${M(a.ganho_pot, mo)}</b></div><div>Até o stop (${a.stop ? M(a.stop, mo) : '—'})<b class="${cl(-a.perda_pot)}">${a.perda_pot != null ? M(-a.perda_pot, mo) : '—'}</b></div></div>
     <p class="mut xs">Valores para ${N(a.base_qtd, 4)} ${a.base_qtd === 1 ? 'unidade' : 'unidades'}.</p>

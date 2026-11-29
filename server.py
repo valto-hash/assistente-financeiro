@@ -18,6 +18,7 @@ import armazem
 import avisos
 import checagem
 import copiloto
+import prova
 import empresa as emp
 import corretora
 import estrategias
@@ -419,7 +420,8 @@ def _market(t, ia=True):
            "alvo": alvo, "stop": stop, "resumo": resumo, "riscos": riscos,
            "metricas": m, "noticias": n, "ia": fonte == "ia", "fonte": fonte,
            "regras": {"decisao": regra["decisao"], "confianca": regra["confianca"]}, "consenso": consenso,
-           "confianca_ia": confianca if consenso == "divergem" else None, "checagem": conf.resumo() if conf else None}
+           "confianca_ia": confianca if consenso == "divergem" else None, "checagem": conf.resumo() if conf else None,
+           "sinal_comprovado": sinais_comprovados().get(dec) if dec in ("COMPRAR", "VENDER") else None}
     if m.get("preco_nao_confirmado"):  # sem sinal até a cotação se confirmar: nada de ordem em cima de um preço que pode estar errado
         out.update(decisao="MANTER", confianca=None, consenso=None, alvo=None, stop=None,
                    resumo="A cotação do último pregão variou mais de 40% e ainda não foi confirmada: o app usa o preço do pregão "
@@ -770,7 +772,8 @@ def montar_carteira(ia, perfil_ef, atual, sinais, com_objetivo=False):
         if alvo[c] <= 0: continue
         g = {a: w for a, w in pesos.items() if classe(a) == c}
         if not g:  # IA não escolheu nada nesta classe: usa os atuais que não têm sinal de venda + ETFs padrão
-            meus = {a: v for a, v in atual.items() if classe(a) == c and v > 0 and sinais.get(a) != "VENDER"}
+            meus = {a: v for a, v in atual.items() if classe(a) == c and v > 0
+                    and not (sinais.get(a) == "VENDER" and sinais_comprovados()["VENDER"])}  # sinal sem vantagem comprovada não tira ativo
             g = {k: v * (0.5 if meus else 1) for k, v in {**regras.NUCLEO_PADRAO, **NUCLEOS.get(perfil_ef, {})}[c].items()}
             tot = sum(meus.values())
             for a, v in meus.items():
@@ -2698,6 +2701,49 @@ def texto_padrao(perfil, pad):
             f"Por isso, a recomendada para o perfil {perfil} segue {nome}.{num}")
 
 
+# ---------------------------------------------------------------- prova rigorosa das sugestões (prova.py)
+_lock_prova = threading.Lock()
+
+
+def _prova():
+    """Os seis testes estatísticos com dados reais. Pesado: guardado no banco por 7 dias."""
+    with _lock_prova:
+        x = armazem.ler("cache", "prova")
+        if (x and x["dados"].get("versao") == prova.VERSAO and x["dados"].get("versao_sim") == simulador.VERSAO
+                and time.time() - (x["dados"].get("calculado") or 0) < 7 * 86400):
+            return x["dados"]
+        alts = {p: {e["nome"]: e["ativos"] for e in estrategias_perfil(p)["estrategias"]
+                    if e["cabe"] and e["id"] not in (estrategias.PADRAO, "cdi", "modelo_fixo")} for p in PERFIS}
+        cods = [a for a in UNIVERSO if a not in RF and a != "DOLAR"]
+        r = prova.tudo(_dados_simulador(), PERFIS, NUCLEOS, alts, cods)
+        r.update(calculado=time.time(), versao_sim=simulador.VERSAO)
+        armazem.gravar("cache", "prova", json.loads(json.dumps(r, default=float)))
+        return r
+
+
+def sinais_comprovados():
+    """Os sinais de compra e venda só valem como sugestão quando a prova rigorosa comprovou vantagem (teste de permutação).
+    Sem isso, aparecem como informação: não mexem na carteira e não viram aviso."""
+    def ler():
+        x = armazem.ler("cache", "prova")
+        s = ((x or {}).get("dados") or {}).get("sinais") or {}
+        return {t: bool((s.get(t) or {}).get("comprovado")) for t in ("COMPRAR", "VENDER")} if s else dict(prova.SINAIS_INICIAL)
+    try:
+        return cached("sinais_comprovados", 3600, ler)
+    except Exception:
+        return dict(prova.SINAIS_INICIAL)
+
+
+@app.get("/api/prova")
+def prova_ep(req: Request, authorization: str = Header("")):
+    auth(req, authorization)
+    try:
+        return cached("prova", 6 * 3600, _prova, ok=lambda v: bool(v.get("perfis")), ttl_falha=600)
+    except Exception as e:
+        print("prova rigorosa falhou:", repr(e)[:300], flush=True)
+        raise HTTPException(502, "Não consegui rodar a prova rigorosa agora. Tente de novo em alguns minutos.")
+
+
 @app.get("/api/corretora")
 def corretora_ep(req: Request, authorization: str = Header("")):
     auth(req, authorization)
@@ -2941,7 +2987,8 @@ def _verificar(uid):
             pend[t] = {"dec": dec, "desde": time.time(), "checado": 0}
         elif t in pend and pend[t]["dec"] != dec:
             pend.pop(t)  # as regras mudaram de novo antes da confirmação
-        quer = (t in held and cfg["sinais"]) or (t in recomendados and dec == "COMPRAR" and cfg["recomendados"])
+        vale = dec in ("COMPRAR", "VENDER") and sinais_comprovados().get(dec)  # sinal sem vantagem comprovada não vira aviso
+        quer = vale and ((t in held and cfg["sinais"]) or (t in recomendados and dec == "COMPRAR" and cfg["recomendados"]))
         if t in pend and (not quer or time.time() - pend[t]["desde"] > 14 * 86400):
             pend.pop(t)
         if t in pend:

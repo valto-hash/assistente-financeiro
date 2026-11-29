@@ -1,0 +1,56 @@
+===== CONSERVADOR (NÃO APROVADA EM TODOS OS CRITÉRIOS)
+  02/2013 a 10/2026: 12.69% ao ano; CDI 9.92%; alternativas que cabem: {}
+  fora da amostra (2020-): {'aa': 12.68, 'cdi_aa': 10.1, 'alternativas_aa': {}}
+  janelas de 5 anos: CDI {'janelas': 106, 'venceu': np.float64(1.0), 'pior_aa': np.float64(10.13), 'mediana_aa': 12.15, 'diferenca_mediana_aa': 3.38}; melhor alternativa: None
+  bootstrap: {'chance_positivo': 0.991, 'p5': 0.84, 'p50': 2.71, 'p95': 4.67, 'reamostragens': 10000}
+  Sharpe do ganho mensal sobre o CDI 0.2097; probabilístico 0.997; deflacionado 0.232 (1000 tentativas; variância 0.00664 em 198 carteiras da grade)
+  custos 3x: {'aa': 12.66, 'fora_amostra_aa': 12.67, 'cdi_aa': 9.92, 'cdi_fora_aa': 10.1}
+  [PASSOU] Fora da amostra (2020 até hoje) rendeu mais que o CDI: 12.7% ao ano contra 10.1% do CDI
+  [PASSOU] Venceu o CDI em pelo menos 75% das janelas de 5 anos: 100% de 106 janelas
+  [PASSOU] Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos: nenhuma alternativa além do CDI cabe no perfil
+  [PASSOU] Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%: 99%; ganho provável de +0.8 a +4.7 pontos ao ano
+  [FALHOU] Vantagem sobre o CDI resiste ao desconto de sorte por 1000 carteiras testadas: 23% de confiança (mínimo 95%)
+  [PASSOU] Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra): 12.7% ao ano (12.7% fora da amostra)
+
+===== MODERADO (NÃO APROVADA EM TODOS OS CRITÉRIOS)
+  02/2013 a 10/2026: 14.37% ao ano; CDI 9.92%; alternativas que cabem: {'Portfólio Permanente': 11.02, 'All Weather (Todas as Estações)': 12.44, 'Renda e crescimento 35/65': 11.68}
+  fora da amostra (2020-): {'aa': 11.97, 'cdi_aa': 10.1, 'alternativas_aa': {'Portfólio Permanente': 10.84, 'All Weather (Todas as Estações)': 10.78, 'Renda e crescimento 35/65': 9.59}}
+  janelas de 5 anos: CDI {'janelas': 106, 'venceu': np.float64(0.858), 'pior_aa': np.float64(9.14), 'mediana_aa': 15.37, 'diferenca_mediana_aa': 6.59}; melhor alternativa: All Weather (Todas as Estações)
+    contra Portfólio Permanente: {'janelas': 106, 'venceu': np.float64(0.887), 'pior_aa': np.float64(9.14), 'mediana_aa': 15.37, 'diferenca_mediana_aa': 2.97}
+    contra All Weather (Todas as Estações): {'janelas': 106, 'venceu': np.float64(0.915), 'pior_aa': np.float64(9.14), 'mediana_aa': 15.37, 'diferenca_mediana_aa': 1.51}
+    contra Renda e crescimento 35/65: {'janelas': 106, 'venceu': np.float64(0.906), 'pior_aa': np.float64(9.14), 'mediana_aa': 15.37, 'diferenca_mediana_aa': 2.94}
+  bootstrap: {'chance_positivo': 0.977, 'p5': 0.91, 'p50': 4.74, 'p95': 8.64, 'reamostragens': 10000}
+  Sharpe do ganho mensal sobre o CDI 0.1748; probabilístico 0.989; deflacionado 0.53 (1000 tentativas; variância 0.00270 em 231 carteiras da grade)
+  custos 3x: {'aa': 14.33, 'fora_amostra_aa': 11.95, 'cdi_aa': 9.92, 'cdi_fora_aa': 10.1}
+  [PASSOU] Fora da amostra (2020 até hoje) rendeu mais que o CDI: 12.0% ao ano contra 10.1% do CDI
+  [PASSOU] Venceu o CDI em pelo menos 75% das janelas de 5 anos: 86% de 106 janelas
+  [PASSOU] Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos: 92% contra All Weather (Todas as Estações)
+  [PASSOU] Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%: 98%; ganho provável de +0.9 a +8.6 pontos ao ano
+  [FALHOU] Vantagem sobre o CDI resiste ao desconto de sorte por 1000 carteiras testadas: 53% de confiança (mínimo 95%)
+  [PASSOU] Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra): 14.3% ao ano (11.9% fora da amostra)
+
+===== ARROJADO (NÃO APROVADA EM TODOS OS CRITÉRIOS)
+  02/2013 a 10/2026: 16.63% ao ano; CDI 9.92%; alternativas que cabem: {'Portfólio Permanente': 11.02, 'All Weather (Todas as Estações)': 12.44, '60/40 clássica': 12.79, 'Três fundos': 12.14, 'Renda e crescimento 35/65': 11.68, 'Golden Butterfly (Borboleta Dourada)': 9.35}
+  fora da amostra (2020-): {'aa': 14.81, 'cdi_aa': 10.1, 'alternativas_aa': {'Portfólio Permanente': 10.84, 'All Weather (Todas as Estações)': 10.78, '60/40 clássica': 9.84, 'Três fundos': 9.93, 'Renda e crescimento 35/65': 9.59, 'Golden Butterfly (Borboleta Dourada)': 7.46}}
+  janelas de 5 anos: CDI {'janelas': 106, 'venceu': np.float64(0.925), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 8.15}; melhor alternativa: 60/40 clássica
+    contra Portfólio Permanente: {'janelas': 106, 'venceu': np.float64(0.934), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 4.64}
+    contra All Weather (Todas as Estações): {'janelas': 106, 'venceu': np.float64(0.981), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 3.07}
+    contra 60/40 clássica: {'janelas': 106, 'venceu': np.float64(0.962), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 2.88}
+    contra Três fundos: {'janelas': 106, 'venceu': np.float64(0.991), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 3.84}
+    contra Renda e crescimento 35/65: {'janelas': 106, 'venceu': np.float64(0.991), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 4.56}
+    contra Golden Butterfly (Borboleta Dourada): {'janelas': 106, 'venceu': np.float64(1.0), 'pior_aa': np.float64(10.14), 'mediana_aa': 17.21, 'diferenca_mediana_aa': 5.27}
+  bootstrap: {'chance_positivo': 0.98, 'p5': 1.49, 'p50': 6.72, 'p95': 12.04, 'reamostragens': 10000}
+  Sharpe do ganho mensal sobre o CDI 0.1947; probabilístico 0.995; deflacionado 0.718 (1000 tentativas; variância 0.00216 em 231 carteiras da grade)
+  custos 3x: {'aa': 16.48, 'fora_amostra_aa': 14.59, 'cdi_aa': 9.92, 'cdi_fora_aa': 10.1}
+  [PASSOU] Fora da amostra (2020 até hoje) rendeu mais que o CDI: 14.8% ao ano contra 10.1% do CDI
+  [PASSOU] Venceu o CDI em pelo menos 75% das janelas de 5 anos: 92% de 106 janelas
+  [PASSOU] Venceu a melhor alternativa que cabe no perfil em pelo menos metade das janelas de 5 anos: 96% contra 60/40 clássica
+  [PASSOU] Em 10.000 histórias reembaralhadas, rendeu mais que o CDI em pelo menos 90%: 98%; ganho provável de +1.5 a +12.0 pontos ao ano
+  [FALHOU] Vantagem sobre o CDI resiste ao desconto de sorte por 1000 carteiras testadas: 72% de confiança (mínimo 95%)
+  [PASSOU] Com custos três vezes maiores, ainda vence o CDI (período todo e fora da amostra): 16.5% ao ano (14.6% fora da amostra)
+
+===== SINAIS DE COMPRA E VENDA (73 ativos, 12 meses depois, 2000 permutações)
+  COMPRAR: 3677 sinais; vantagem sobre a média de todos os meses -2.7 pontos; p = 0.999 -> NÃO COMPROVADA
+  VENDER: 2158 sinais; vantagem sobre a média de todos os meses -4.96 pontos; p = 1.0 -> NÃO COMPROVADA
+
+(78s)
