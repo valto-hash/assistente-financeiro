@@ -35,6 +35,7 @@
     check: '<path d="m5 12 5 5 9-10"/>',
     tela: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     celular: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
+    pasta: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
     sino: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/>',
     estrela: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
     joinha: '<path d="M7 11v9H4v-9h3Zm0 0 4-7a2 2 0 0 1 3 2l-1 4h5a2 2 0 0 1 2 2.3l-1.2 6A2 2 0 0 1 16.8 20H7"/>',
@@ -233,8 +234,28 @@
     ["Me ajude a planejar", "uma rotina de estudos de 30 minutos por dia"],
   ];
 
+  function mostrarProjeto() {
+    const p = (E.conversa && E.conversa.projeto) || E.projetoNovo || "";
+    $("#projeto").classList.toggle("ativo", !!p);
+    $("#projeto-nome").textContent = p ? p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : "Projeto";
+    $("#projeto").title = p ? `Projeto aberto: ${p} (clique para trocar ou fechar)` : "Abrir uma pasta de projeto de código";
+  }
+
+  async function escolherProjeto() {
+    const atual = (E.conversa && E.conversa.projeto) || E.projetoNovo || "";
+    const p = prompt("Pasta do projeto de código (ex.: ~/projetos/meu-app).\nO Lumen poderá ler, buscar, editar (com sua aprovação) e rodar testes nela. Deixe vazio para fechar.", atual);
+    if (p === null) return;
+    if (!E.conversaId) { E.projetoNovo = p.trim(); mostrarProjeto(); if (p.trim()) avisar("Projeto escolhido. Ele vale para a conversa que você começar agora."); return; }
+    try {
+      E.conversa = await api(`/api/conversas/${E.conversaId}`, { method: "PATCH", json: { projeto: p.trim() } });
+      mostrarProjeto();
+      avisar(p.trim() ? `Projeto aberto: ${E.conversa.projeto}` : "Projeto fechado.");
+    } catch (e) { avisar(e.message, 6000); }
+  }
+
   function mostrarVazio() {
-    E.conversaId = null; E.mensagens = [];
+    E.conversaId = null; E.mensagens = []; E.conversa = null;
+    mostrarProjeto();
     history.replaceState(null, "", location.pathname);
     $("#mensagens").innerHTML = "";
     $("#vazio").classList.remove("oculto");
@@ -256,7 +277,8 @@
   async function abrirConversa(id) {
     if (E.gerando) parar();
     const d = await api(`/api/conversas/${id}`);
-    E.conversaId = id; E.mensagens = d.mensagens;
+    E.conversaId = id; E.mensagens = d.mensagens; E.conversa = d.conversa; E.projetoNovo = "";
+    mostrarProjeto();
     history.replaceState(null, "", "#" + id);
     $("#vazio").classList.add("oculto");
     desenharMensagens();
@@ -318,11 +340,23 @@
     const d = document.createElement("div");
     d.className = "permissao"; d.dataset.pid = ev.id; d.dataset.nome = ev.nome;
     d.innerHTML = `<div class="perm-topo">${icone("cadeado")}<b>Posso fazer isto?</b> ${esc(ev.resumo)}</div>
-      ${ev.detalhes ? `<pre>${esc(ev.detalhes)}</pre>` : ""}
+      ${ev.detalhes ? `<pre>${ev.nome === "editar_arquivo" ? colorirDiff(ev.detalhes) : esc(ev.detalhes)}</pre>` : ""}
       <div class="linha-botoes"><button class="botao primario pequeno" data-perm="sim">Aprovar</button>
       <button class="botao pequeno" data-perm="sempre" title="Não perguntar de novo para este tipo de ação">Sempre permitir</button>
       <button class="botao pequeno perigo" data-perm="nao">Negar</button></div>`;
     return d;
+  }
+
+  function colorirDiff(t) {
+    return t.split("\n").map((l) => l.startsWith("+ ") ? `<span class="linha-mais">${esc(l)}</span>`
+      : l.startsWith("- ") ? `<span class="linha-menos">${esc(l)}</span>` : esc(l) + "\n").join("");
+  }
+
+  function desenharPlano(div, passos) {
+    let caixa = $(".plano", div);
+    if (!caixa) { caixa = document.createElement("div"); caixa.className = "plano"; $(".ferramentas", div).prepend(caixa); }
+    const marca = { pendente: "☐", fazendo: "▶", feito: "☑" };
+    caixa.innerHTML = "<b>Plano</b>" + passos.map((p) => `<div class="${p.estado}">${marca[p.estado] || "☐"} ${esc(p.texto)}</div>`).join("");
   }
 
   async function responderPermissao(botao) {
@@ -351,8 +385,13 @@
     if (acao === "nova" && !texto && !anexos.length) return;
     pararFala();
     if (!E.conversaId) {
-      const c = await api("/api/conversas", { method: "POST" });
-      E.conversaId = c.id; E.mensagens = [];
+      let c = await api("/api/conversas", { method: "POST" });
+      if (E.projetoNovo) {
+        try { c = await api(`/api/conversas/${c.id}`, { method: "PATCH", json: { projeto: E.projetoNovo } }); }
+        catch (e) { avisar(e.message, 6000); }
+        E.projetoNovo = "";
+      }
+      E.conversaId = c.id; E.mensagens = []; E.conversa = c; mostrarProjeto();
       history.replaceState(null, "", "#" + c.id);
       $("#vazio").classList.add("oculto");
       $("#mensagens").innerHTML = "";
@@ -420,6 +459,8 @@
         } else if (ev.tipo === "resultado") {
           const f = $(`.ferramenta[data-id="${CSS.escape(ev.id)}"]`, div);
           if (f) { $("summary", f).firstElementChild.outerHTML = icone("check"); $("pre", f).textContent = ev.resultado; }
+        } else if (ev.tipo === "plano") {
+          desenharPlano(div, ev.passos || []); rolarFim();
         } else if (ev.tipo === "permissao") {
           const card = cartaoPermissao(ev);
           $(".ferramentas", div).appendChild(card); rolarFim();
@@ -937,6 +978,7 @@ console.log((await r.json()).choices[0].message.content);`;
     });
     $("#enviar").onclick = () => (E.gerando ? parar() : enviar());
     $("#nova-conversa").onclick = novaConversa;
+    $("#projeto").onclick = escolherProjeto;
     $("#lista-conversas").onclick = acaoLista;
     $("#mensagens").onclick = acaoMensagem;
     $("#sugestoes").onclick = (e) => { const b = e.target.closest("[data-texto]"); if (b) enviar(b.dataset.texto); };

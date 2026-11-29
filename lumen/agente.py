@@ -181,9 +181,20 @@ def chamada_escrita_como_texto(texto: str, nomes: set[str]) -> list[dict]:
 
 
 # ---------------- o ciclo ----------------
-async def _rodar_ferramentas(executor, chamadas):
+REPETIDA = ("Você já fez exatamente esta mesma chamada {n} vezes, com o mesmo resultado; ela NÃO foi repetida. "
+            "Mude de abordagem: leia com atenção o resultado anterior, examine o arquivo ou dado envolvido e faça "
+            "outra ação (por exemplo, ler o arquivo com o erro e editá-lo). Se não souber como seguir, diga isso à pessoa.")
+
+
+async def _fixo(texto: str) -> str:
+    return texto
+
+
+async def _rodar_ferramentas(executor, chamadas, pulos: dict | None = None):
     """Roda as ferramentas em paralelo e repassa os eventos (como pedidos de aprovação) enquanto esperam."""
-    tarefas = [asyncio.create_task(executor.rodar(c["nome"], c["argumentos"])) for c in chamadas]
+    pulos = pulos or {}
+    tarefas = [asyncio.create_task(_fixo(pulos[c["id"]]) if c["id"] in pulos else executor.rodar(c["nome"], c["argumentos"]))
+               for c in chamadas]
     pendentes = set(tarefas)
     espera_fila = None
     try:
@@ -222,6 +233,7 @@ async def responder(motor, modelo: str, msgs: list[dict], definicoes: list[dict]
 
     if usar and por_texto:
         ligar_modo_texto()
+    vistas: dict[str, int] = {}  # modelos pequenos às vezes repetem a mesma ação em círculo
     for rodada in range(max_rodadas + 1):
         ultima = rodada == max_rodadas
         nativo = usar and not por_texto and not ultima
@@ -260,8 +272,14 @@ async def responder(motor, modelo: str, msgs: list[dict], definicoes: list[dict]
         for c in chamadas:
             yield {"tipo": "ferramenta", "id": c["id"], "nome": c["nome"], "argumentos": c["argumentos"],
                    "resumo": fer.resumo_chamada(c["nome"], c["argumentos"])}
+        pulos = {}
+        for c in chamadas:
+            chave = c["nome"] + json.dumps(c["argumentos"], sort_keys=True, ensure_ascii=False)
+            vistas[chave] = vistas.get(chave, 0) + 1
+            if vistas[chave] > 2:
+                pulos[c["id"]] = REPETIDA.format(n=vistas[chave] - 1)
         resultados_texto = []
-        async for ev in _rodar_ferramentas(executor, chamadas):
+        async for ev in _rodar_ferramentas(executor, chamadas, pulos):
             if ev["tipo"] != "_resultado":
                 yield ev
                 continue

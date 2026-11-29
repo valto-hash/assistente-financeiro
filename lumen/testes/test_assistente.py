@@ -523,3 +523,119 @@ def test_modo_economia_poupa_o_computador(tmp_path):
     asyncio.run(coletar(nuc, cid))
     chat = next(p for p in falso.pedidos if p.get("tools"))
     assert "keep_alive" not in chat and "num_thread" not in chat["options"]
+
+
+# ---------------- modo programador (projetos de código) ----------------
+def test_ferramentas_de_codigo(tmp_path):
+    proj = tmp_path / "app"
+    (proj / "src").mkdir(parents=True)
+    (proj / "src" / "calc.py").write_text("def soma(a, b):\n    return a - b\n\ndef sub(a, b):\n    return a - b\n")
+    p = [str(tmp_path)]
+    achado = pc.executar_ferramenta("buscar_texto", {"padrao": r"def \w+", "_projeto": str(proj)}, p)
+    assert "src/calc.py:1: def soma(a, b):" in achado and "src/calc.py:4:" in achado
+    lido = pc.executar_ferramenta("ler_arquivo", {"caminho": "src/calc.py", "_projeto": str(proj)}, p)
+    assert "    2│     return a - b" in lido  # no projeto, com números de linha
+    # trecho repetido: não mexe; trecho inexistente: não mexe e dá dica
+    r = pc.executar_ferramenta("editar_arquivo", {"caminho": "src/calc.py", "antigo": "return a - b", "novo": "return a + b", "_projeto": str(proj)}, p)
+    assert "2 vezes" in r and "nada foi mudado" in r
+    r = pc.executar_ferramenta("editar_arquivo", {"caminho": "src/calc.py", "antigo": "retorne a-b", "novo": "x", "_projeto": str(proj)}, p)
+    assert "NÃO existe" in r and "    2│     return a - b" in r  # mostra as linhas reais para copiar
+    r = pc.executar_ferramenta("editar_arquivo", {"caminho": "src/calc.py", "antigo": "def soma(a, b):\n    return a - b",
+                                                  "novo": "def soma(a, b):\n    return a + b", "_projeto": str(proj)}, p)
+    assert r.startswith("Editado") and "+    return a + b" in r
+    assert (proj / "src" / "calc.py").read_text().count("a + b") == 1
+    saida = pc.executar_ferramenta("executar_comando", {"comando": f"{sys.executable} -c \"import sys; sys.path.insert(0, 'src'); import calc; print(calc.soma(2, 3))\"", "_projeto": str(proj)}, p)
+    assert saida.strip().endswith("5")  # o comando rodou dentro da pasta do projeto
+    assert "somente leitura" in pc.executar_ferramenta("editar_arquivo", {"caminho": "src/calc.py", "antigo": "a", "novo": "b", "_projeto": str(proj)}, p, somente_leitura=True)
+
+
+class FalsoProgramador(Falso):
+    """Simula um modelo fazendo uma tarefa de código inteira: plano, busca, edição, teste e resumo."""
+
+    def __call__(self, req):
+        if req.url.path == "/api/chat":
+            corpo = json.loads(req.content)
+            msgs = corpo["messages"]
+            sist = msgs[0]["content"] if msgs[0]["role"] == "system" else ""
+            if "PROJETO ABERTO" in sist and corpo.get("tools"):
+                self.pedidos.append(corpo)
+                ultimo_user = max(i for i, m in enumerate(msgs) if m["role"] == "user")
+                feitas = [m for m in msgs[ultimo_user:] if m["role"] == "tool"]
+                passo = len(feitas)
+                chamadas = {
+                    0: [{"name": "atualizar_plano", "arguments": {"passos": [
+                        {"texto": "Achar a função soma", "estado": "fazendo"}, {"texto": "Corrigir", "estado": "pendente"},
+                        {"texto": "Testar", "estado": "pendente"}]}},
+                        {"name": "buscar_texto", "arguments": {"padrao": "def soma"}}],
+                    2: [{"name": "editar_arquivo", "arguments": {"caminho": "calc.py", "antigo": "return a - b", "novo": "return a + b"}}],
+                    3: [{"name": "executar_comando", "arguments": {"comando": f"{sys.executable} -c \"import calc; print(calc.soma(2, 3))\""}}],
+                }
+                if passo in chamadas:
+                    return httpx.Response(200, content=L({"message": {"content": "", "tool_calls": [
+                        {"function": c} for c in chamadas[passo]]}}, {"done": True}))
+                return httpx.Response(200, content=L({"message": {"content": "Corrigido. O teste imprimiu: " + feitas[-1]["content"].split()[-1]}}, {"done": True}))
+        return super().__call__(req)
+
+
+def test_tarefa_de_codigo_completa_no_projeto(tmp_path):
+    proj = tmp_path / "app"
+    proj.mkdir()
+    (proj / "calc.py").write_text("def soma(a, b):\n    return a - b\n")
+    (proj / "LUMEN.md").write_text("Use sempre português nos comentários.")
+    falso = FalsoProgramador()
+    banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"aprender_sozinho": False, "pastas_permitidas": [str(tmp_path)]})
+    nuc = Nucleo(banco, MotorOllama("http://o", httpx.MockTransport(falso)))
+    cid = banco.criar_conversa()["id"]
+    banco.atualizar_conversa(cid, projeto=str(proj))
+    banco.adicionar_mensagem(cid, "user", "A função soma está errada, corrija.")
+    evs = asyncio.run(coletar(nuc, cid, responder_permissao=True))
+    assert any(e["tipo"] == "plano" and e["passos"][0]["texto"] == "Achar a função soma" for e in evs)
+    perms = [e for e in evs if e["tipo"] == "permissao"]
+    assert [p["nome"] for p in perms] == ["editar_arquivo", "executar_comando"]  # buscar e ler não pedem aprovação
+    assert "- return a - b" in perms[0]["detalhes"] and "+ return a + b" in perms[0]["detalhes"]
+    assert (proj / "calc.py").read_text() == "def soma(a, b):\n    return a + b\n"
+    assert banco.mensagens(cid)[-1]["conteudo"] == "Corrigido. O teste imprimiu: 5"
+    sistema = falso.pedidos[0]["messages"][0]["content"]
+    assert "PROJETO ABERTO" in sistema and "Use sempre português nos comentários." in sistema and "calc.py" in sistema
+    assert "atualizar_plano" in json.dumps(falso.pedidos[0]["tools"]) and "editar_arquivo" in json.dumps(falso.pedidos[0]["tools"])
+
+
+def test_abrir_projeto_pela_api(tmp_path, monkeypatch):
+    proj = tmp_path / "meu-app"
+    proj.mkdir()
+    banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"pastas_permitidas": [str(tmp_path)]})
+    cli = TestClient(criar_app(banco=banco, motor=MotorOllama("http://o", httpx.MockTransport(Falso())), chave=CHAVE,
+                               iniciar_tarefas=False))
+    cid = cli.post("/api/conversas", headers=CAB).json()["id"]
+    assert cli.patch(f"/api/conversas/{cid}", headers=CAB, json={"projeto": str(proj)}).json()["projeto"] == str(proj)
+    assert cli.patch(f"/api/conversas/{cid}", headers=CAB, json={"projeto": str(tmp_path / "nao-existe")}).status_code == 400
+    assert cli.patch(f"/api/conversas/{cid}", headers=CAB, json={"projeto": "/etc"}).status_code == 400
+    assert cli.patch(f"/api/conversas/{cid}", headers=CAB, json={"projeto": ""}).json()["projeto"] == ""
+
+
+def test_nao_deixa_repetir_a_mesma_acao_em_circulo(tmp_path):
+    class Teimoso(Falso):
+        def __call__(self, req):
+            if req.url.path == "/api/chat":
+                corpo = json.loads(req.content)
+                if corpo.get("tools") and corpo["messages"][-1]["role"] in ("user", "tool"):
+                    ultimo = corpo["messages"][-1]
+                    if ultimo["role"] == "tool" and "NÃO foi repetida" in ultimo["content"]:
+                        return httpx.Response(200, content=L({"message": {"content": "Mudei de abordagem."}}, {"done": True}))
+                    self.pedidos.append(corpo)
+                    return httpx.Response(200, content=L({"message": {"content": "", "tool_calls": [
+                        {"function": {"name": "data_e_hora", "arguments": {}}}]}}, {"done": True}))
+            return super().__call__(req)
+
+    falso = Teimoso()
+    banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"aprender_sozinho": False})
+    nuc = Nucleo(banco, MotorOllama("http://o", httpx.MockTransport(falso)))
+    cid = banco.criar_conversa()["id"]
+    banco.adicionar_mensagem(cid, "user", "que horas são?")
+    evs = asyncio.run(coletar(nuc, cid))
+    resultados = [e["resultado"] for e in evs if e["tipo"] == "resultado"]
+    assert len(resultados) == 3 and "NÃO foi repetida" in resultados[-1] and "NÃO" not in resultados[0]
+    assert banco.mensagens(cid)[-1]["conteudo"] == "Mudei de abordagem."

@@ -275,10 +275,33 @@ class Nucleo:
         except Exception:  # noqa: BLE001
             return resumo_antigo
 
+    async def contexto_projeto(self, caminho: str) -> str:
+        """Lista a raiz do projeto e lê as instruções dele (LUMEN.md, AGENTS.md ou CLAUDE.md), local ou pela ponte."""
+        async def rodar(nome, args):
+            args = dict(args, _projeto=caminho)
+            if self.ponte:
+                return await self.ponte.executar(nome, args, tempo=20)
+            return await asyncio.to_thread(pc.executar_ferramenta, nome, args,
+                                           self.banco.ajustes().get("pastas_permitidas") or [])
+
+        arvore = await rodar("listar_pasta", {"caminho": caminho})
+        instrucoes = ""
+        for nome in ("LUMEN.md", "AGENTS.md", "CLAUDE.md"):
+            r = await rodar("ler_arquivo", {"caminho": nome, "inicio": 0})
+            if r.startswith("Arquivo "):
+                instrucoes = f"\n\nInstruções do projeto ({nome}), siga-as:\n{r.split(chr(10), 2)[-1][:8000]}"
+                break
+        return (f"\n\nPROJETO ABERTO: {caminho}\nVocê está trabalhando neste projeto de código. Caminhos relativos "
+                f"(ex.: src/app.py) valem a partir da pasta dele, e os comandos rodam nela.{persona.GUIA_PROJETO}"
+                f"\nRaiz do projeto:\n{arvore[:3000]}{instrucoes}")
+
     async def preparar(self, cid: str, ajustes: dict, modelo: str, canal: str, com_ferramentas: bool) -> list[dict]:
         historico = agente.converter_historico(self.banco.mensagens(cid))
         consulta = next((m["conteudo"] for m in reversed(historico) if m["papel"] == "user"), "")
         sistema = self.sistema(ajustes, com_ferramentas, consulta, canal)
+        projeto = (self.banco.conversa(cid) or {}).get("projeto") or ""
+        if projeto and com_ferramentas:
+            sistema += await self.contexto_projeto(projeto)
         total = sum(len(m["conteudo"]) for m in historico)
         if total + len(sistema) > LIMITE_HISTORICO and len(historico) > 2:
             mantidas, soma = [], 0
@@ -351,7 +374,8 @@ class Nucleo:
             else:
                 avisos_iniciais.append(f"{modelo} não enxerga imagens e nenhum modelo instalado enxerga. "
                                        "Baixe um, como gemma3:12b, em Ajustes → Modelos.")
-        definicoes = fer.ativas(ajustes, bool(self.banco.documentos()))
+        projeto = (conversa or {}).get("projeto") or ""
+        definicoes = fer.ativas(ajustes, bool(self.banco.documentos()), projeto=bool(projeto))
         por_texto = self.usar_por_texto(caps, ajustes)
         pensar = bool(ajustes.get("pensar", True)) and (caps is None or "thinking" in caps) and canal not in ("voz", "atalho")
         msgs = await self.preparar(cid, ajustes, modelo, canal, True)
@@ -360,7 +384,7 @@ class Nucleo:
                 m.pop("imagens", None)
 
         executor = fer.Executor(self.banco, ajustes, self.transporte_web, config.TEMPO_LIMITE_CODIGO, conversa_id=cid,
-                               ponte=self.ponte)
+                               ponte=self.ponte, projeto=projeto)
         if pode_pedir:
             async def pedir(nome, resumo, detalhes):
                 pid, fut = self.permissoes.criar({"nome": nome, "resumo": resumo, "detalhes": detalhes, "conversa_id": cid})

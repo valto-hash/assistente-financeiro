@@ -234,8 +234,23 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
             campos["titulo"] = str(d["titulo"])[:120] or "Sem título"
         if "fixada" in d:
             campos["fixada"] = 1 if d["fixada"] else 0
+        if "projeto" in d:
+            campos["projeto"] = _validar_projeto(str(d["projeto"] or "").strip())
         banco.atualizar_conversa(cid, **campos)
         return banco.conversa(cid)
+
+    def _validar_projeto(caminho: str) -> str:
+        if not caminho:
+            return ""
+        if nucleo.ponte:  # a pasta está no computador da pessoa: a ponte confere quando usar
+            return caminho[:500]
+        try:
+            p = pc.resolver(caminho, banco.ajustes().get("pastas_permitidas") or [])
+        except pc.ErroCaminho as e:
+            raise HTTPException(400, str(e))
+        if not p.is_dir():
+            raise HTTPException(400, f"A pasta {p} não existe.")
+        return str(p)
 
     @app.delete("/api/conversas/{cid}")
     async def apagar(cid: str):

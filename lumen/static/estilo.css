@@ -85,6 +85,18 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100
 .estado-motor.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 .estado-motor.erro { background: var(--perigo); }
 .espaco { flex: 1; }
+.chip-projeto { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--borda); background: transparent; color: var(--texto-2); border-radius: 99px; padding: 4px 12px 4px 10px; font-size: 13px; max-width: 34vw; }
+.chip-projeto span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-projeto .icone { width: 15px; height: 15px; }
+.chip-projeto:hover { border-color: var(--acento); color: var(--texto); }
+.chip-projeto.ativo { border-color: color-mix(in srgb, var(--acento) 60%, var(--borda)); color: var(--texto); background: color-mix(in srgb, var(--acento) 10%, transparent); }
+.plano { border: 1px solid var(--borda); background: var(--superficie); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+.plano b { display: block; font-size: 13px; color: var(--texto-3); margin-bottom: 4px; }
+.plano div { padding: 2px 0; color: var(--texto-2); }
+.plano .feito { color: var(--texto-3); text-decoration: line-through; }
+.plano .fazendo { color: var(--texto); font-weight: 600; }
+.linha-mais { color: #4ade80; display: block; } .linha-menos { color: #f87171; display: block; }
+:root[data-tema="claro"] .linha-mais { color: #15803d; } :root[data-tema="claro"] .linha-menos { color: #b91c1c; }
 
 #rolagem { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
 .coluna { max-width: 780px; margin: 0 auto; padding: 0 20px; }

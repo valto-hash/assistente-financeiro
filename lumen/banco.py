@@ -82,10 +82,12 @@ class Banco:
             if "resumo" not in colunas:
                 self.con.execute("ALTER TABLE conversas ADD COLUMN resumo TEXT DEFAULT ''")
                 self.con.execute("ALTER TABLE conversas ADD COLUMN resumo_ate INTEGER DEFAULT 0")
+            if "projeto" not in colunas:
+                self.con.execute("ALTER TABLE conversas ADD COLUMN projeto TEXT DEFAULT ''")
 
     # ---------- conversas ----------
     def criar_conversa(self, titulo: str = "Nova conversa") -> dict:
-        c = {"id": _id(), "titulo": titulo, "criada": _agora(), "atualizada": _agora(), "fixada": 0, "resumo": "", "resumo_ate": 0}
+        c = {"id": _id(), "titulo": titulo, "criada": _agora(), "atualizada": _agora(), "fixada": 0, "resumo": "", "resumo_ate": 0, "projeto": ""}
         with self._trava, self.con:
             self.con.execute("INSERT INTO conversas(id,titulo,criada,atualizada,fixada) VALUES(:id,:titulo,:criada,:atualizada,:fixada)", c)
         return c
@@ -101,7 +103,7 @@ class Banco:
         return dict(r) if r else None
 
     def atualizar_conversa(self, cid: str, **campos):
-        permitidos = {k: v for k, v in campos.items() if k in ("titulo", "fixada", "atualizada", "resumo", "resumo_ate")}
+        permitidos = {k: v for k, v in campos.items() if k in ("titulo", "fixada", "atualizada", "resumo", "resumo_ate", "projeto")}
         if not permitidos:
             return
         sets = ",".join(f"{k}=?" for k in permitidos)

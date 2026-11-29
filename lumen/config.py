@@ -112,6 +112,7 @@ MODELOS_SUGERIDOS = [
     {"nome": "qwen3:14b", "ram": 18, "gb": 9.3, "ferramentas": True, "descricao": "Mais inteligente; ótimo para código e raciocínio."},
     {"nome": "gpt-oss:20b", "ram": 20, "gb": 14, "ferramentas": True, "descricao": "Modelo aberto da OpenAI. Forte em raciocínio; ideal com placa de vídeo de 16 GB."},
     {"nome": "qwen3:30b", "ram": 24, "gb": 19, "ferramentas": True, "descricao": "Muito bom e rápido até sem placa de vídeo (só uma parte dele trabalha por vez)."},
+    {"nome": "qwen3-coder:30b", "ram": 24, "gb": 19, "ferramentas": True, "descricao": "Especialista em programação: o melhor para o modo programador (projetos de código)."},
     {"nome": "qwen3:32b", "ram": 36, "gb": 20, "ferramentas": True, "descricao": "Um dos mais fortes. Precisa de placa de vídeo boa (24 GB) para ficar rápido."},
     {"nome": "gpt-oss:120b", "ram": 80, "gb": 65, "ferramentas": True, "descricao": "O mais forte da lista. Só para máquinas com muita memória ou placa de 80 GB."},
     {"nome": "gemma3:12b", "ram": 14, "gb": 8.1, "ferramentas": False, "descricao": "Entende imagens (fotos, prints). Não usa ferramentas: sem busca na web."},

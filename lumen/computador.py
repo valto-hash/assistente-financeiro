@@ -97,7 +97,8 @@ def listar_pasta(caminho: str, pastas: list[str]) -> str:
     return f"Conteúdo de {p} ({len(entradas)} itens):\n" + "\n".join(itens) + extra if itens else f"{p} está vazia."
 
 
-def ler_arquivo(caminho: str, pastas: list[str], ler_pdf=None) -> str:
+def ler_arquivo(caminho: str, pastas: list[str], ler_pdf=None, inicio: int = 0, quantidade: int = 0) -> str:
+    """Lê um arquivo. Com `inicio` (linha, a partir de 1), devolve com números de linha: bom para editar código."""
     p = resolver(caminho, pastas)
     if not p.is_file():
         return f"Não achei o arquivo {p}. Use procurar_arquivos com uma palavra do nome para achar onde ele está."
@@ -110,6 +111,13 @@ def ler_arquivo(caminho: str, pastas: list[str], ler_pdf=None) -> str:
         return f"{p.name} é um arquivo binário ({_tamanho(len(dados))}); não dá para ler como texto."
     else:
         texto = dados.decode("utf-8", "replace")
+    if inicio:
+        linhas = texto.splitlines()
+        ini = max(1, int(inicio))
+        fim = min(len(linhas), ini - 1 + (int(quantidade) if quantidade else 400))
+        trecho = "\n".join(f"{n:>5}│ {linhas[n - 1]}" for n in range(ini, fim + 1))
+        resto = f"\n[... o arquivo tem {len(linhas)} linhas; continue com inicio={fim + 1}]" if fim < len(linhas) else ""
+        return f"Arquivo {p} (linhas {ini} a {fim} de {len(linhas)}):\n{trecho}{resto}"
     if len(texto) > LIMITE_LEITURA:
         texto = texto[:LIMITE_LEITURA] + f"\n\n[... cortado: o arquivo tem {len(texto)} caracteres]"
     return f"Arquivo {p}:\n\n{texto}"
@@ -213,15 +221,18 @@ def abrir(alvo: str, pastas: list[str]) -> str:
         return f"Não consegui abrir: {e}"
 
 
-def executar_comando(comando: str, tempo_limite: int = 60) -> str:
+def executar_comando(comando: str, tempo_limite: int = 120, pasta: str = "", pastas: list[str] | None = None) -> str:
+    cwd = resolver(pasta, pastas or []) if pasta else Path.home()
+    if not cwd.is_dir():
+        return f"A pasta {cwd} não existe."
     try:
-        r = subprocess.run(comando, shell=True, cwd=str(Path.home()), capture_output=True, timeout=tempo_limite,
+        r = subprocess.run(comando, shell=True, cwd=str(cwd), capture_output=True, timeout=tempo_limite,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return f"O comando passou de {tempo_limite} segundos e foi interrompido."
     saida = (r.stdout + r.stderr).decode("utf-8", "replace")
-    if len(saida) > 10_000:
-        saida = saida[:10_000] + "\n[... saída cortada]"
+    if len(saida) > 12_000:  # o fim costuma ter o erro: guarda começo e fim
+        saida = saida[:4_000] + "\n[... meio da saída cortado ...]\n" + saida[-8_000:]
     return f"(terminou com status {r.returncode})\n{saida}" if saida.strip() else f"(sem saída; status {r.returncode})"
 
 
@@ -327,13 +338,108 @@ def ler_pdf(dados: bytes) -> str:
         return f"Não consegui ler o PDF: {e}"
 
 
+def buscar_texto(padrao: str, pasta: str, pastas: list[str], arquivos: str = "", limite: int = 80, tempo: float = 10) -> str:
+    """Procura um texto (ou expressão regular) dentro dos arquivos de uma pasta. Mostra arquivo:linha: trecho."""
+    import fnmatch
+    import re as _re
+
+    base = resolver(pasta or "~", pastas)
+    if not base.exists():
+        return f"A pasta {base} não existe."
+    try:
+        rx = _re.compile(padrao, _re.I)
+    except _re.error:
+        rx = _re.compile(_re.escape(padrao), _re.I)
+    filtros = [f.strip() for f in arquivos.split(",") if f.strip()]
+    achados, inicio, vistos = [], time.monotonic(), 0
+    alvos = [base] if base.is_file() else None
+    andar = [(str(base.parent), [], [base.name])] if alvos else os.walk(base)
+    for raiz, dirs, arqs in andar:
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in PULAR_BUSCA]
+        for nome in arqs:
+            if filtros and not any(fnmatch.fnmatch(nome.lower(), f.lower()) for f in filtros):
+                continue
+            caminho = Path(raiz) / nome
+            try:
+                if caminho.stat().st_size > 2_000_000:
+                    continue
+                dados = caminho.read_bytes()
+            except OSError:
+                continue
+            if b"\x00" in dados[:2048]:
+                continue
+            vistos += 1
+            for n, linha in enumerate(dados.decode("utf-8", "replace").splitlines(), 1):
+                if rx.search(linha):
+                    rel = caminho.relative_to(base) if not alvos else caminho.name
+                    achados.append(f"{rel}:{n}: {linha.strip()[:200]}")
+                    if len(achados) >= limite:
+                        break
+            if len(achados) >= limite or time.monotonic() - inicio > tempo:
+                break
+        if len(achados) >= limite or time.monotonic() - inicio > tempo:
+            break
+    if not achados:
+        return f"'{padrao}' não aparece em {vistos} arquivo(s) de {base}."
+    extra = f"\n[parei em {limite} resultados; refine a busca]" if len(achados) >= limite else ""
+    return f"Em {base}:\n" + "\n".join(achados) + extra
+
+
+def editar_arquivo(caminho: str, antigo: str, novo: str, pastas: list[str], todas: bool = False) -> str:
+    """Troca um trecho EXATO por outro. Seguro: se o trecho não existe ou aparece mais de uma vez, não mexe em nada."""
+    import difflib
+
+    p = resolver(caminho, pastas)
+    if not p.is_file():
+        return f"Não achei o arquivo {p}. Para criar um arquivo novo, use escrever_arquivo."
+    if not antigo:
+        return "Informe o trecho antigo exato (copie do arquivo, com os mesmos espaços)."
+    texto = p.read_text(encoding="utf-8")
+    vezes = texto.count(antigo)
+    if vezes == 0:
+        linhas = texto.splitlines()
+        primeira = antigo.strip().splitlines()[0].strip() if antigo.strip() else ""
+        notas = [difflib.SequenceMatcher(None, primeira, l.strip()).ratio() for l in linhas] or [0]
+        centro = max(range(len(notas)), key=notas.__getitem__) if linhas else 0
+        ini, fim = (0, len(linhas)) if len(linhas) <= 60 else (max(0, centro - 10), min(len(linhas), centro + 11))
+        trecho = "\n".join(f"{n + 1:>5}│ {linhas[n]}" for n in range(ini, fim))
+        return (f"O trecho antigo NÃO existe em {p.name}; nada foi mudado. Não invente o texto: copie o trecho antigo "
+                f"EXATAMENTE de uma destas linhas reais do arquivo (sem os números e o │):\n{trecho}")
+    if vezes > 1 and not todas:
+        return (f"O trecho aparece {vezes} vezes em {p.name}; nada foi mudado. Inclua mais linhas ao redor para ele ficar "
+                "único, ou use todas=true para trocar todas.")
+    novo_texto = texto.replace(antigo, novo) if todas else texto.replace(antigo, novo, 1)
+    p.write_text(novo_texto, encoding="utf-8")
+    diff = list(difflib.unified_diff(texto.splitlines(), novo_texto.splitlines(), lineterm="", n=1))[2:]
+    resumo = "\n".join(diff[:60]) + ("\n[...]" if len(diff) > 60 else "")
+    return f"Editado {p} ({vezes if todas else 1} troca(s)).\n{resumo}"
+
+
 FERRAMENTAS = {"info_sistema", "listar_pasta", "ler_arquivo", "procurar_arquivos", "escrever_arquivo", "mover_arquivo",
-               "criar_pasta", "abrir", "executar_comando", "notificar"}
-QUE_MUDAM = {"escrever_arquivo", "mover_arquivo", "criar_pasta", "abrir", "executar_comando"}
+               "criar_pasta", "abrir", "executar_comando", "notificar", "buscar_texto", "editar_arquivo"}
+QUE_MUDAM = {"escrever_arquivo", "mover_arquivo", "criar_pasta", "abrir", "executar_comando", "editar_arquivo"}
+CHAVES_DE_CAMINHO = ("caminho", "origem", "destino", "pasta")
+
+
+def _relativo_ao_projeto(a: dict, base: str) -> dict:
+    """Caminhos relativos ("src/app.py") passam a valer dentro da pasta do projeto, não da pasta pessoal."""
+    a = dict(a)
+    for k in CHAVES_DE_CAMINHO:
+        v = str(a.get(k) or "").strip()
+        if v and not v.startswith(("~", "/", "\\")) and not (len(v) > 1 and v[1] == ":"):
+            a[k] = str(Path(base) / v)
+    if not str(a.get("pasta") or "").strip():
+        a["pasta"] = base
+    return a
 
 
 def executar_ferramenta(nome: str, a: dict, pastas: list[str], somente_leitura: bool = False) -> str:
-    """Roda uma ferramenta do computador. Usado pelo Lumen local e pela ponte (Lumen no servidor)."""
+    """Roda uma ferramenta do computador. Usado pelo Lumen local e pela ponte (Lumen no servidor).
+    Se vier `_projeto` nos argumentos, os caminhos relativos e os comandos valem dentro da pasta do projeto."""
+    a = dict(a or {})
+    base = str(a.pop("_projeto", "") or "")
+    if base:
+        a = _relativo_ao_projeto(a, base)
     if nome not in FERRAMENTAS:
         return f"A ferramenta '{nome}' não existe."
     if somente_leitura and nome in QUE_MUDAM:
@@ -343,9 +449,16 @@ def executar_ferramenta(nome: str, a: dict, pastas: list[str], somente_leitura: 
         if nome == "info_sistema":
             return info_sistema()
         if nome == "listar_pasta":
-            return listar_pasta(g("caminho", "~"), pastas)
+            return listar_pasta(g("caminho", base or "~"), pastas)
         if nome == "ler_arquivo":
-            return ler_arquivo(g("caminho"), pastas, ler_pdf)
+            ini = a.get("inicio")
+            ini = int(ini) if ini not in (None, "") else (1 if base else 0)  # no projeto, com números de linha
+            return ler_arquivo(g("caminho"), pastas, ler_pdf, ini, int(a.get("quantidade") or 0))
+        if nome == "buscar_texto":
+            return buscar_texto(g("padrao"), g("pasta", "~"), pastas, g("arquivos"))
+        if nome == "editar_arquivo":
+            return editar_arquivo(g("caminho"), str(a.get("antigo") or ""), str(a.get("novo") or ""), pastas,
+                                  bool(a.get("todas")))
         if nome == "procurar_arquivos":
             return procurar_arquivos(g("termo"), g("pasta", "~"), pastas)
         if nome == "escrever_arquivo":
@@ -358,7 +471,7 @@ def executar_ferramenta(nome: str, a: dict, pastas: list[str], somente_leitura: 
         if nome == "abrir":
             return abrir(g("alvo"), pastas)
         if nome == "executar_comando":
-            return executar_comando(g("comando"))
+            return executar_comando(g("comando"), pasta=g("pasta") if (base or a.get("pasta")) else "", pastas=pastas)
         if nome == "notificar":
             return "Notificação mostrada." if notificar(g("titulo", "Lumen"), g("texto")) else "Este computador não mostra notificações."
     except ErroCaminho as e:

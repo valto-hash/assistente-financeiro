@@ -220,6 +220,28 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
   suas memórias pessoais. Pela API ele também nunca controla o computador nem cria lembretes.
 - Documentação interativa: http://127.0.0.1:7860/v1/docs
 
+## Modo programador (projetos de código)
+
+Clique em **Projeto** no topo da tela e informe a pasta de um projeto de código. Nessa conversa, o Lumen trabalha
+como um assistente de programação:
+
+- Lê as instruções do projeto, se houver um arquivo `LUMEN.md`, `AGENTS.md` ou `CLAUDE.md` na raiz, e olha a lista
+  de arquivos.
+- Procura no código (`buscar_texto`, como o grep), lê os arquivos com números de linha e monta um **plano** com os
+  passos, que aparece na tela e é atualizado ao vivo.
+- **Edita trechos exatos** dos arquivos. Antes de cada edição, você vê o que sai (em vermelho) e o que entra (em verde)
+  e aprova. Se o trecho não existir ou aparecer mais de uma vez, nada é mudado, e ele recebe as linhas reais do arquivo
+  para tentar de novo.
+- **Roda os testes e o programa** dentro da pasta do projeto (com sua aprovação) e corrige até passar, sem dizer que
+  funcionou sem ter rodado.
+- Não deixa o modelo repetir a mesma ação em círculo: na terceira vez igual, ele é obrigado a mudar de abordagem.
+
+Para programar, o modelo faz muita diferença: o melhor da lista para isso é o `qwen3-coder:30b` (com 24 GB de memória
+ou placa de vídeo boa); o `qwen3:8b` dá conta de tarefas simples. Num teste aqui, o modelo pequeno de 3B achou e
+corrigiu um defeito e rodou o teste com sucesso, mas só na terceira tentativa: nas duas primeiras, ele se confundiu.
+
+Esse modo foi escrito do zero para o Lumen. Ele não usa código do Claude Code.
+
 ## Habilidades
 
 Em Ajustes → Habilidades estão os guias que vêm com o Lumen: programação, pesquisa, finanças (Brasil), escrita,

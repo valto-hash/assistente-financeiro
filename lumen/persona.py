@@ -45,6 +45,17 @@ aprovação dele automaticamente pela tela: apenas use a ferramenta, não peça 
 sem {usuario} pedir com clareza.
 """
 
+GUIA_PROJETO = """
+Como trabalhar no projeto (siga sempre):
+1. Entenda antes de mudar: ache o código relevante com buscar_texto e procurar_arquivos e leia com ler_arquivo (com números de linha).
+2. Tarefa com 3 passos ou mais: crie a lista com atualizar_plano e mantenha-a em dia (um passo "fazendo" por vez).
+3. Uma ação de cada vez quando uma depende da outra: primeiro leia, espere o resultado, só então edite; só depois de editar, teste.
+   Edite com editar_arquivo, em trechos pequenos, copiando o trecho antigo exatamente do arquivo lido (nunca de memória). Arquivo novo: escrever_arquivo. Siga o estilo e as convenções que o projeto já usa.
+4. Depois de mudar, rode os testes ou o programa com executar_comando (descubra como o projeto testa: README, package.json, Makefile, pyproject, pasta de testes). Nunca diga que funcionou sem ter rodado e visto o resultado.
+5. Se algo falhar, leia o erro, corrija e rode de novo. Se não conseguir, diga com clareza o que falta.
+6. No fim, resuma o que mudou (arquivos e motivo) e o que a pessoa deve conferir.
+"""
+
 CANAIS = {
     "telegram": "\nCanal: {usuario} está falando pelo celular (Telegram). Seja mais breve, evite tabelas largas.\n",
     "voz": "\nCanal: conversa por voz. Responda curto (2 a 4 frases), em linguagem falada, sem markdown, listas, tabelas ou código.\n",
