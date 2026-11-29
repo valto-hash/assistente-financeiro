@@ -22,6 +22,8 @@ from fastapi import Body, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
+import httpx  # noqa: E402
+
 import agente  # noqa: E402
 import computador as pc  # noqa: E402
 import config  # noqa: E402
@@ -65,22 +67,49 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
     def _chave_ok(request: Request) -> bool:
         h = request.headers.get("authorization", "")
         token = h[7:].strip() if h.lower().startswith("bearer ") else request.headers.get("x-chave", "")
+        token = token or request.headers.get("x-api-key", "")  # o Claude Code manda a chave assim
         token = token or request.query_params.get("chave", "")
         return bool(token) and secrets.compare_digest(token, chave)
 
+    PROXY = ("x-forwarded-for", "forwarded", "x-forwarded-host", "x-real-ip", "tailscale-funnel-request", "cf-connecting-ip")
+
     def _local(request: Request) -> bool:
+        # Pedido que passou por proxy ou túnel (Tailscale Funnel, Cloudflare, Caddy) veio de fora, mesmo chegando
+        # pelo 127.0.0.1: nunca é tratado como local.
+        if any(h in request.headers for h in PROXY):
+            return False
         return (request.client.host if request.client else "") in LOCAIS and not config.EXIGIR_CHAVE
+
+    falhas: dict[str, list[float]] = {}
+
+    def _origem(request: Request) -> str:
+        fwd = request.headers.get("x-forwarded-for", "")
+        return fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "?")
+
+    def _bloqueado(request: Request) -> bool:
+        agora = time.time()
+        lista = [t for t in falhas.get(_origem(request), []) if agora - t < 600]
+        falhas[_origem(request)] = lista
+        return len(lista) >= 30
+
+    def _negar(request: Request, corpo: dict) -> JSONResponse:
+        falhas.setdefault(_origem(request), []).append(time.time())
+        if len(falhas) > 5000:
+            falhas.clear()
+        return JSONResponse(corpo, status_code=401)
 
     @app.middleware("http")
     async def guarda(request: Request, call_next):
         p = request.url.path
+        if (p.startswith("/v1/") or p.startswith("/api/")) and _bloqueado(request):
+            return JSONResponse({"detail": "Muitas tentativas com chave errada. Espere 10 minutos."}, status_code=429)
         if p.startswith("/v1/") and p not in ("/v1/docs",) and not _chave_ok(request):
-            return JSONResponse({"error": {"message": "Chave inválida. Use 'Authorization: Bearer <sua chave do Lumen>'."}},
-                                status_code=401)
+            return _negar(request, {"type": "error", "error": {
+                "type": "authentication_error", "message": "Chave inválida. Use 'Authorization: Bearer <sua chave do Lumen>'."}})
         if p.startswith("/api/ponte/") and not _chave_ok(request):  # a ponte age no computador: sempre com chave
-            return JSONResponse({"detail": "chave"}, status_code=401)
+            return _negar(request, {"detail": "chave"})
         if p.startswith("/api/") and p != "/api/saude" and not (_local(request) or _chave_ok(request)):
-            return JSONResponse({"detail": "chave"}, status_code=401)
+            return _negar(request, {"detail": "chave"})
         return await call_next(request)
 
     # ---------------- páginas ----------------
@@ -465,9 +494,64 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
     # ---------------- API compatível com a OpenAI (para seus outros projetos) ----------------
     @app.get("/v1/models")
     async def v1_modelos():
-        lista = [{"id": "lumen", "object": "model", "owned_by": "voce"}]
-        lista += [{"id": m["nome"], "object": "model", "owned_by": "voce"} for m in await nucleo.modelos_instalados()]
-        return {"object": "list", "data": lista}
+        nomes = ["lumen"] + [m["nome"] for m in await nucleo.modelos_instalados()]
+        # serve tanto para clientes no formato da OpenAI quanto para o Claude Code (formato da Anthropic)
+        lista = [{"id": n, "object": "model", "type": "model", "display_name": n, "owned_by": "voce",
+                  "created_at": "2026-01-01T00:00:00Z"} for n in nomes]
+        return {"object": "list", "data": lista, "has_more": False, "first_id": nomes[0], "last_id": nomes[-1]}
+
+    # ---------------- Claude Code oficial (formato da API da Anthropic) ----------------
+    # O Ollama (0.14 ou mais novo) já entende o formato da Anthropic. O Lumen confere a SUA chave, escolhe o modelo e
+    # repassa: assim o Claude Code original funciona com a sua IA, inclusive pela internet, sem expor o Ollama.
+    async def _modelo_para_claude_code(pedido: str) -> str:
+        instalados = [m["nome"] for m in await nucleo.modelos_instalados()]
+        if pedido in instalados:
+            return pedido
+        return await nucleo.resolver_modelo()  # "claude-...", "lumen" ou desconhecido: o modelo escolhido no Lumen
+
+    def _erro_anthropic(msg: str, status: int = 400, tipo: str = "invalid_request_error"):
+        return JSONResponse({"type": "error", "error": {"type": tipo, "message": msg}}, status_code=status)
+
+    async def _repassar(caminho: str, request: Request):
+        if motor.nome != "ollama":
+            return _erro_anthropic("O Claude Code precisa do Ollama (0.14 ou mais novo) como motor do Lumen.")
+        try:
+            corpo = await request.json()
+            corpo["model"] = await _modelo_para_claude_code(str(corpo.get("model", "")))
+        except MotorErro as e:
+            return _erro_anthropic(str(e), 503, "api_error")
+        except ValueError:
+            return _erro_anthropic("Corpo inválido.")
+        cliente = httpx.AsyncClient(timeout=httpx.Timeout(connect=10, read=1800, write=120, pool=10),
+                                    transport=getattr(motor, "transporte", None))
+        try:
+            resp = await cliente.send(cliente.build_request("POST", f"{config.OLLAMA_URL}{caminho}", json=corpo), stream=True)
+        except httpx.HTTPError as e:
+            await cliente.aclose()
+            return _erro_anthropic(f"Não consegui falar com o Ollama: {e.__class__.__name__}", 502, "api_error")
+        if resp.status_code == 404 and caminho.endswith("count_tokens"):
+            await resp.aclose()
+            await cliente.aclose()
+            return {"input_tokens": max(1, len(json.dumps(corpo, ensure_ascii=False)) // 4)}  # estimativa
+
+        async def gerar():
+            try:
+                async for pedaco in resp.aiter_bytes():
+                    yield pedaco
+            finally:
+                await resp.aclose()
+                await cliente.aclose()
+
+        return StreamingResponse(gerar(), status_code=resp.status_code,
+                                 media_type=resp.headers.get("content-type", "application/json"))
+
+    @app.post("/v1/messages")
+    async def v1_messages(request: Request):
+        return await _repassar("/v1/messages", request)
+
+    @app.post("/v1/messages/count_tokens")
+    async def v1_contar_tokens(request: Request):
+        return await _repassar("/v1/messages/count_tokens", request)
 
     def _de_openai(m: dict) -> dict:
         conteudo, imagens = m.get("content") or "", []

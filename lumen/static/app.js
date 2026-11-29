@@ -944,6 +944,10 @@ print(r.choices[0].message.content)`;
   body: JSON.stringify({ model: "lumen", messages: [{ role: "user", content: "Olá!" }] }),
 });
 console.log((await r.json()).choices[0].message.content);`;
+    $("#c-ex-claude").textContent = `export ANTHROPIC_BASE_URL=${d.url_base.replace(/\/v1$/, "")}
+export ANTHROPIC_AUTH_TOKEN=SUA_CHAVE
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768
+claude --model lumen`;
     $("#c-ex-curl").textContent = `curl ${d.url_base}/chat/completions \\
   -H "Authorization: Bearer SUA_CHAVE" -H "Content-Type: application/json" \\
   -d '{"model":"lumen","messages":[{"role":"user","content":"Olá!"}]}'`;

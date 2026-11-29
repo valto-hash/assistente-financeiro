@@ -220,6 +220,39 @@ Sem instalar nada: `exemplos/conectar.py` usa só o Python padrão.
   suas memórias pessoais. Pela API ele também nunca controla o computador nem cria lembretes.
 - Documentação interativa: http://127.0.0.1:7860/v1/docs
 
+## Claude Code oficial com a sua IA
+
+O Claude Code (o programa oficial da Anthropic) pode trabalhar com o seu Lumen no lugar do Claude, **sem chave da
+Anthropic**. Isso usa um recurso oficial do Ollama (versão 0.14 ou mais nova), e o Lumen fica no meio para conferir a
+sua chave e escolher o modelo. Assim funciona também com o Lumen online.
+
+1. Instale o Claude Code uma vez: `npm install -g @anthropic-ai/claude-code`.
+2. Deixe o contexto do Ollama em 32768 (no app do Ollama: Settings → Context length; no modo servidor já vem assim).
+3. Dentro da pasta do seu projeto, rode `sh /caminho/do/lumen/claude-code-lumen.sh` (no Windows: edite e rode
+   `claude-code-lumen.bat`). Para usar um Lumen em outro computador ou online, defina `LUMEN_URL` e `LUMEN_CHAVE_API`.
+
+Testado aqui: o Claude Code oficial (versão 2.1.332) conversou e leu arquivos do projeto através do Lumen, com o
+Ollama de verdade. **Mas a inteligência continua sendo a do seu modelo**: no teste, o modelo pequeno de 3B leu uma
+função chamada `dobro` que multiplica por 3 e respondeu que ela "duplica". O Claude Code organiza o trabalho; não deixa
+o modelo tão bom quanto o Claude. Com modelo grande (como `qwen3-coder:30b`) o resultado é bem melhor, e cada resposta
+leva minutos sem placa de vídeo, porque as instruções do Claude Code são longas.
+
+O repositório com o "código vazado do Claude Code" não é usado aqui: aquele código é da Anthropic e não tem licença
+para ser copiado. O caminho acima usa o programa oficial, do jeito que o próprio Ollama documenta.
+
+## Online de graça (Tailscale Funnel)
+
+Para o Lumen abrir de qualquer lugar pela internet, com HTTPS, sem pagar servidor: deixe ligado um computador de casa
+com o Lumen (veja "Modo servidor") e rode nele `sh servidor/online.sh`. O script instala o Tailscale (grátis para uso
+pessoal; o Funnel ainda está em fase beta), pede para você entrar na sua conta e publica o Lumen num endereço
+`https://NOME.ts.net`.
+
+- Online, **toda entrada pede a chave**. Pedidos que chegam por túnel nunca são tratados como "do próprio
+  computador", e quem erra a chave 30 vezes em 10 minutos fica bloqueado por um tempo.
+- Com HTTPS, o microfone funciona no celular, dá para instalar como app e o atalho da Siri funciona fora de casa.
+- O Telegram continua funcionando sem nada disso.
+- O `online.sh` não pôde ser testado aqui (precisa da sua conta do Tailscale).
+
 ## Modo programador (projetos de código)
 
 Clique em **Projeto** no topo da tela e informe a pasta de um projeto de código. Nessa conversa, o Lumen trabalha
@@ -298,7 +331,8 @@ trabalho") ou personalize um do Lumen: a sua versão passa a valer. Ficam em `~/
 | `telegram.py` | O bot do Telegram: pareamento, conversa, fotos, PDFs, aprovações por botão e avisos |
 | `habilidades.py`, `habilidades/` | Os guias de cada tipo de tarefa e como são escolhidos |
 | `ponte.py` | Programa leve que liga o seu computador a um Lumen que roda em outra máquina |
-| `servidor/` | Instalação em um computador de casa com Docker (`instalar.sh`) |
+| `servidor/` | Instalação em um computador de casa com Docker (`instalar.sh`) e publicação na internet (`online.sh`) |
+| `claude-code-lumen.sh`, `.bat` | Abrem o Claude Code oficial usando a sua IA pelo Lumen |
 | `treino/` | Guia e script para treinar o modelo com as suas avaliações no Colab grátis |
 | `motor.py` | Conexão com o Ollama ou com servidores no formato da OpenAI, com texto em tempo real |
 | `ferramentas.py` | Definição e execução de todas as ferramentas, e quais pedem aprovação |

@@ -213,7 +213,7 @@
           <ol class="passos">
             <li>No arquivo <code>.env</code> da pasta do Lumen, coloque <code>LUMEN_HOST=0.0.0.0</code> e reinicie.</li>
             <li>No celular, na mesma rede Wi-Fi, abra <b id="cel-url">http://IP-DESTE-COMPUTADOR:7860</b> e digite a chave uma vez. Use "Adicionar à tela inicial".</li>
-            <li>Para usar fora de casa e com microfone (que exige HTTPS), instale o Tailscale no computador e no celular e rode <code>tailscale serve 7860</code>.</li>
+            <li>Para usar fora de casa e com microfone (que exige HTTPS): no computador onde o Lumen roda, rode <code>sh servidor/online.sh</code>. Ele usa o Tailscale Funnel (grátis) e te dá um endereço <code>https://...ts.net</code> que abre de qualquer lugar, sempre pedindo a chave.</li>
           </ol>
         </section>
 
@@ -267,6 +267,10 @@
           <div class="campo"><label>Python</label><pre class="exemplo" id="c-ex-python"></pre></div>
           <div class="campo"><label>JavaScript</label><pre class="exemplo" id="c-ex-js"></pre></div>
           <div class="campo"><label>Terminal (curl)</label><pre class="exemplo" id="c-ex-curl"></pre></div>
+          <h4 style="margin-top:22px">Claude Code oficial com a sua IA</h4>
+          <p class="desc" style="margin-bottom:8px">O Claude Code da Anthropic (o programa oficial, grátis) pode usar o seu Lumen no lugar do Claude, sem chave da Anthropic. Instale uma vez com <code>npm install -g @anthropic-ai/claude-code</code> e, dentro da pasta do seu projeto, rode <code>claude-code-lumen.sh</code> (ou <code>claude-code-lumen.bat</code> no Windows), ou defina:</p>
+          <pre class="exemplo" id="c-ex-claude"></pre>
+          <div class="ajuda">Precisa do Ollama 0.14 ou mais novo. Ajuste o contexto do Ollama para 32768 (no app do Ollama: Settings → Context length). A inteligência continua sendo a do seu modelo: o Claude Code organiza o trabalho, mas não deixa o modelo tão bom quanto o Claude.</div>
           <div class="ajuda">Opções extras no corpo: <code>"lumen": {"ferramentas": true, "web": true, "persona": true, "memoria": false}</code>. Documentação completa em <a href="/v1/docs" target="_blank">/v1/docs</a>.</div>
         </section>
       </div>

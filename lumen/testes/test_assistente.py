@@ -639,3 +639,61 @@ def test_nao_deixa_repetir_a_mesma_acao_em_circulo(tmp_path):
     resultados = [e["resultado"] for e in evs if e["tipo"] == "resultado"]
     assert len(resultados) == 3 and "NÃO foi repetida" in resultados[-1] and "NÃO" not in resultados[0]
     assert banco.mensagens(cid)[-1]["conteudo"] == "Mudei de abordagem."
+
+
+# ---------------- Claude Code oficial e acesso pela internet ----------------
+class FalsoComAnthropic(Falso):
+    def __call__(self, req):
+        if req.url.path in ("/v1/messages", "/v1/messages/count_tokens"):
+            corpo = json.loads(req.content)
+            self.pedidos.append(dict(corpo, _caminho=req.url.path))
+            if req.url.path.endswith("count_tokens"):
+                return httpx.Response(404, json={"error": "not found"})
+            if corpo.get("stream"):
+                linhas = [("message_start", {"type": "message_start", "message": {"model": corpo["model"]}}),
+                          ("content_block_delta", {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "olá"}}),
+                          ("message_stop", {"type": "message_stop"})]
+                return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                      content="".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in linhas).encode())
+            return httpx.Response(200, json={"type": "message", "role": "assistant", "model": corpo["model"],
+                                             "content": [{"type": "text", "text": "olá"}], "stop_reason": "end_turn"})
+        return super().__call__(req)
+
+
+def _cliente(tmp_path, falso=None, **kw):
+    banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"aprender_sozinho": False})
+    return TestClient(criar_app(banco=banco, motor=MotorOllama("http://o", httpx.MockTransport(falso or FalsoComAnthropic())),
+                                chave=CHAVE, iniciar_tarefas=False), **kw)
+
+
+def test_claude_code_oficial_passa_pelo_lumen(tmp_path):
+    falso = FalsoComAnthropic()
+    cli = _cliente(tmp_path, falso)
+    corpo = {"model": "claude-sonnet-4-5", "max_tokens": 50, "messages": [{"role": "user", "content": "oi"}]}
+    assert cli.post("/v1/messages", json=corpo).json()["error"]["type"] == "authentication_error"
+    r = cli.post("/v1/messages", headers={"x-api-key": CHAVE}, json=corpo).json()  # como o Claude Code manda a chave
+    assert r["model"] == "qwen3:8b" and r["content"][0]["text"] == "olá"  # "claude-..." vira o modelo do Lumen
+    r = cli.post("/v1/messages", headers={"Authorization": f"Bearer {CHAVE}"}, json=dict(corpo, stream=True))
+    assert "event: message_start" in r.text and "text_delta" in r.text and r.headers["content-type"].startswith("text/event-stream")
+    assert cli.post("/v1/messages/count_tokens", headers={"x-api-key": CHAVE}, json=corpo).json()["input_tokens"] > 0
+    ids = [m["id"] for m in cli.get("/v1/models", headers={"x-api-key": CHAVE}).json()["data"]]
+    assert ids == ["lumen", "qwen3:8b"]
+    assert falso.pedidos[0]["model"] == "qwen3:8b" and falso.pedidos[0]["_caminho"] == "/v1/messages"
+
+
+def test_pela_internet_nunca_e_tratado_como_local(tmp_path):
+    cli = _cliente(tmp_path, client=("127.0.0.1", 5000))
+    assert cli.get("/api/estado").status_code == 200  # no próprio computador, sem chave
+    # pelo Tailscale Funnel ou outro túnel, o pedido chega pelo 127.0.0.1, mas veio da internet
+    assert cli.get("/api/estado", headers={"X-Forwarded-For": "203.0.113.9"}).status_code == 401
+    assert cli.get("/api/estado", headers={"Tailscale-Funnel-Request": "?1"}).status_code == 401
+    assert cli.get("/api/estado", headers={"X-Forwarded-For": "203.0.113.9", "X-Chave": CHAVE}).status_code == 200
+
+
+def test_bloqueia_quem_chuta_a_chave(tmp_path):
+    cli = _cliente(tmp_path)
+    for i in range(30):
+        assert cli.get("/api/estado", headers={"X-Chave": f"errada{i}"}).status_code == 401
+    assert cli.get("/api/estado", headers={"X-Chave": "outra"}).status_code == 429
+    assert cli.get("/api/estado", headers={"X-Chave": CHAVE}).status_code == 429  # até esfriar (10 min)
