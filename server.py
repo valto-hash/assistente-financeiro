@@ -17,6 +17,7 @@ import acertos
 import armazem
 import avisos
 import checagem
+import copiloto
 import corretora
 import estrategias
 import contas as cmod
@@ -2129,6 +2130,67 @@ def b3_apagar(req: Request, authorization: str = Header("")):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- previsão do saldo, conferência com o banco e perguntas
+
+@app.get("/api/previsao")
+def previsao_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    return copiloto.previsao(uid, orcamento(uid), itens_contas(uid))
+
+
+class SaldoReq(BaseModel):
+    valor: float
+
+
+@app.post("/api/saldo")
+def saldo_conferir(req: Request, r: SaldoReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        conf = copiloto.conferir(uid, r.valor)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {**conf, "previsao": copiloto.previsao(uid, orcamento(uid), itens_contas(uid))}
+
+
+def contexto_pessoa(uid):
+    """Os números da pessoa que as respostas podem usar (e contra os quais a resposta da IA é conferida)."""
+    hoje = date.today()
+    orc = orcamento(uid)
+    g = gmod.resumo(uid)
+    prev = copiloto.previsao(uid, orc, itens_contas(uid))
+    pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
+    fat = [{**c, "faturas": [{k: f[k] for k in ("mes", "vencimento", "total")} for f in c["faturas"]]} for c in gmod.faturas(uid)]
+    em7 = (hoje + timedelta(days=7)).isoformat()
+    ctx = {"hoje": hoje.isoformat(), "orcamento": orc,
+           "gastos": {k: g[k] for k in ("mes", "receitas", "gastos", "saldo", "categorias", "tem_dados", "media_gastos_3m")},
+           "previsao": {k: v for k, v in prev.items() if k != "serie"}, "cartoes": fat,
+           "contas": [{"nome": e["descricao"], "valor": -e["valor"], "data": e["data"]} for e in prev["proximos"] if e["tipo"] == "conta" and e["data"] <= em7],
+           "carteira_custo": round(sum((p.get("qtd") or 0) * (p.get("pm") or 0) + (p.get("saldo") or 0) for p in pos.values()), 2),
+           "liquidez": round(sum((p.get("saldo") or 0) for t, p in pos.items() if t in LIQUIDOS), 2)}
+    try:
+        x = imposto(uid)
+        ctx["imposto"] = {"a_pagar": x["a_pagar"], "prejuizo_a_compensar": x["prejuizo_a_compensar"]}
+        if x["operacoes"]:
+            pl = plano_imposto(uid)
+            ctx["imposto"]["plano"] = {k: pl[k] for k in ("vendas_acoes_mes", "folga_isencao", "imposto_do_mes")}
+    except Exception as e:
+        print("contexto: imposto indisponível:", repr(e)[:150], flush=True)
+    return ctx
+
+
+class PerguntaReq(BaseModel):
+    pergunta: str
+
+
+@app.post("/api/perguntar")
+def perguntar(req: Request, r: PerguntaReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    if not 2 <= len(r.pergunta.strip()) <= 400: raise HTTPException(400, "Escreva a pergunta em até 400 letras.")
+    usa_ia = IA_ATIVA and planos.premium(uid)
+    out = copiloto.responder(r.pergunta, contexto_pessoa(uid), ask_json if usa_ia else None)
+    return {**out, "sugestoes": out.get("sugestoes") or copiloto.SUGESTOES}
+
+
 # ---------------------------------------------------------------- operações, imposto de renda e declaração
 
 class OperacaoReq(BaseModel):
@@ -2180,6 +2242,29 @@ def imposto(uid, ano=None):
             "operacoes": len(movs), "tem_b3": bool(b3.get("movs")),
             "aviso": "Conta feita com as operações que o app conhece (planilha da B3 e as registradas aqui). Confira com o informe "
                      "de rendimentos da corretora antes de pagar ou declarar: o app não substitui um contador."}
+
+
+def _precos_atuais(ts):
+    ts = [t for t in ts if irmod.tipo_ativo(t)]
+    if not ts: return {}
+    with ThreadPoolExecutor(8) as ex:
+        return {t: p for t, p in zip(ts, ex.map(lambda t: _seguro(sim.ultimo_preco, t), ts)) if p}
+
+
+def _seguro(fn, *a):
+    try: return fn(*a)
+    except Exception: return None
+
+
+def plano_imposto(uid):
+    movs = irmod.todas(uid, _b3(uid).get("movs", []))
+    pos = irmod.apurar(movs)["posicao"]
+    return irmod.planejar(movs, _precos_atuais(list(pos)))
+
+
+@app.get("/api/ir/planejar")
+def ir_planejar(req: Request, authorization: str = Header("")):
+    return plano_imposto(auth(req, authorization))
 
 
 @app.get("/api/ir")
@@ -3084,6 +3169,8 @@ def wa_mensagem(numero, texto):
         armazem.apagar("whatsapp", numero)
         armazem.apagar("whatsapp_usuario", uid)
         return "Número desligado da sua conta."
+    if "?" in texto or re.match(r"(?i)(quanto|qual|quais|tenho|minha|meu|posso|vai|como est)", texto):
+        return copiloto.responder(texto, contexto_pessoa(uid))["resposta"]  # pergunta: responde pelas regras
     try:
         r = lancar_texto(uid, texto)
     except ValueError as e:

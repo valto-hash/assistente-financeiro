@@ -227,3 +227,42 @@ def declaracao(movs, proventos, ano, rf_saldos=None):
             "tributacao_exclusiva": {k: round(v, 2) for k, v in tributados.items()},
             "renda_variavel": meses_ano, "prejuizo_a_compensar_31_12": ap["prejuizo_a_compensar"],
             "darf_pagos_no_ano": round(sum(m["darf"] for m in meses_ano), 2)}
+
+
+# ---------------------------------------------------------------- planejar as vendas do mês
+
+def planejar(movs, precos, hoje=None):
+    """Para o mês corrente: quanto ainda dá para vender em ações sem imposto (isenção de R$ 20 mil em vendas), que lucro
+    caberia nessa folga e, se já há imposto no mês, quanto um prejuízo ainda não realizado poderia abater.
+    Não sugere vender só por causa do imposto: serve para quem já vai vender (rebalancear, resgatar) escolher o quê e quando."""
+    hoje = hoje or date.today()
+    ym = hoje.strftime("%Y-%m")
+    ap = apurar([m for m in movs if m["data"] <= hoje.isoformat()])
+    mes = next((m for m in ap["meses"] if m["mes"] == ym), None)
+    vendas = mes["vendas_acoes"] if mes else 0.0
+    folga = round(max(ISENCAO_ACOES - vendas, 0.0), 2)
+    base = (mes or {}).get("base", {})
+    preju = ap["prejuizo_a_compensar"]
+    isentas, perdas = [], []
+    for t, x in sorted(ap["posicao"].items()):
+        p = precos.get(t)
+        tp = tipo_ativo(t)
+        if not p or tp is None:
+            continue
+        lat = round((p - x["pm"]) * x["qtd"], 2)
+        item = {"ticker": t, "tipo": tp, "qtd": x["qtd"], "pm": x["pm"], "preco": round(p, 2), "lucro_latente": lat}
+        if tp == "acao" and lat > 0 and folga > 0:
+            q = min(int(folga // p), x["qtd"])
+            if q >= 1:
+                isentas.append({**item, "qtd_isenta": q, "lucro_isento": round(q * (p - x["pm"]), 2), "valor_venda": round(q * p, 2)})
+        if lat < 0:
+            grupo = "fii" if tp == "fii" else "comum"
+            economia = round(min(-lat, base.get(grupo, 0.0)) * ALIQ[grupo], 2)
+            perdas.append({**item, "grupo": grupo, "imposto_que_abate_no_mes": economia})
+    isentas.sort(key=lambda x: -x["lucro_isento"])
+    perdas.sort(key=lambda x: x["lucro_latente"])
+    return {"mes": ym, "vendas_acoes_mes": round(vendas, 2), "folga_isencao": folga, "imposto_do_mes": (mes or {}).get("imposto", 0.0),
+            "base_do_mes": base, "prejuizo_guardado": preju, "vender_sem_imposto": isentas[:10], "prejuizos_nao_realizados": perdas[:10],
+            "notas": ["A isenção vale só para ações (não ETFs, BDRs nem FIIs) e olha o total vendido no mês, não o lucro.",
+                      "Vender e comprar o mesmo ativo no mesmo dia é day trade, com regra própria (20%, sem isenção).",
+                      "Cada venda tem custo (corretagem, emolumentos, diferença de preço). Só faz sentido se a venda já estava nos planos."]}

@@ -234,7 +234,12 @@ details.estr-fora{margin-top:12px}
 .cartao-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cartao-h .mut{flex:1}
 code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 8px;border-radius:6px;background:var(--line2);word-break:break-all;user-select:all}
 .rf-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;margin-top:8px}.rf-form .btns{grid-column:1/-1;margin:0}
-.tbl-wrap{overflow-x:auto;margin:6px 0}.rf-form .inp i{white-space:nowrap;font-size:12px}.tbl td.dir{text-align:right}
+.tbl-wrap{overflow-x:auto;margin:6px 0}
+.prev-graf{width:100%;height:120px;display:block;margin:8px 0 2px}.prev-ev{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line2);font-size:14px}
+.prev-ev .mut{white-space:nowrap}.saldo-form{display:flex;gap:8px;flex-wrap:wrap}.saldo-form .inp{flex:1 1 180px}
+.perg-form{display:flex;gap:8px;flex-wrap:wrap}.perg-form .inp{flex:1 1 240px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{border:1px solid var(--line2);background:transparent;color:inherit;border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
+.chip:hover{border-color:var(--acc)}.resp{margin-top:10px;padding:12px;border-radius:10px;background:var(--line2)}.rf-form .inp i{white-space:nowrap;font-size:12px}.tbl td.dir{text-align:right}
 .renda-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line2)}
 .renda-nm{min-width:0}.renda-nm small{display:block;color:var(--mut);font-size:12px}
 .renda-inp{flex:0 0 140px;max-width:140px;display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;background:var(--sf);padding:0 10px;min-height:42px}
@@ -314,9 +319,11 @@ code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 
 /* simulação */
 .ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
 .fld{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink2);font-weight:500}
-.fld .inp{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;background:var(--sf);padding:0 10px;min-height:42px}
-.fld .inp:focus-within{border-color:var(--acc)}
-.fld .inp i{font-style:normal;color:var(--mut);font-size:14px}
+.fld .inp,.rap .inp,.saldo-form .inp,.perg-form .inp{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;background:var(--sf);padding:0 10px;min-height:42px}
+.fld .inp:focus-within,.rap .inp:focus-within,.saldo-form .inp:focus-within,.perg-form .inp:focus-within{border-color:var(--acc)}
+.fld .inp i,.saldo-form .inp i{font-style:normal;color:var(--mut);font-size:14px}
+.rap .inp input,.saldo-form .inp input,.perg-form .inp input{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:inherit;padding:10px 6px;outline:none}
+.resp svg{width:14px;height:14px;vertical-align:-2px;color:var(--up)}
 .fld input,.fld select{border:0;background:none;padding:9px 6px;width:100%;outline:none;font-size:15px;color:var(--ink);font-variant-numeric:tabular-nums}
 .fld select{padding-left:0}
 .fld small{font-weight:400;color:var(--mut)}
@@ -1267,7 +1274,7 @@ function ligarGastos() {
   const lim = $('#gLim', el); if (lim) lim.onclick = editarLimites;
 }
 const gastosDoMes = () => st.gastos[ymG(st.mesContas)];
-function recarregarGastos() { st.gastos = {}; loadGastos(true); }
+function recarregarGastos() { st.gastos = {}; st.prev = null; loadGastos(true); loadPrev(); }
 async function novoLanc(sinal) {
   const g = gastosDoMes(), cats = (sinal < 0 ? g?.despesas : g?.receitas_cat) || [];
   const v = await ask({title: sinal < 0 ? 'Novo gasto' : 'Nova receita', ok: 'Adicionar',
@@ -1280,7 +1287,7 @@ async function novoLanc(sinal) {
   try {
     const it = (await api('/api/gastos', [{data: v.dt, descricao: v.d, valor: sinal * num(v.v), categoria: v.c || null}])).criados[0];
     st.mesContas = {ano: +v.dt.slice(0, 4), mes: +v.dt.slice(5, 7) - 1};
-    st.gastos = {}; renderContas(); toast(`${sinal < 0 ? 'Gasto' : 'Receita'} em ${it.categoria}`);
+    st.gastos = {}; st.prev = null; renderContas(); toast(`${sinal < 0 ? 'Gasto' : 'Receita'} em ${it.categoria}`);
   } catch (e) { toast(e.message); }
 }
 async function trocarCategoria(id) {
@@ -1322,7 +1329,7 @@ $('#arqGastos').onchange = async e => {
     const r = await api('/api/gastos/importar', fd);
     const top = Object.entries(r.por_categoria).slice(0, 4).map(([c, v]) => `${c} ${M(v)}`).join(', ');
     if (r.meses.length) { const u = r.meses[r.meses.length - 1]; st.mesContas = {ano: +u.slice(0, 4), mes: +u.slice(5) - 1}; }
-    st.gastos = {}; renderContas();
+    st.gastos = {}; st.prev = null; renderContas();
     ask({title: r.novos ? `${r.novos} lançamentos importados` : 'Nada novo neste arquivo', ok: 'Ver gastos', cancelar: false,
       desc: r.novos ? `Separados por categoria${top ? ': ' + top : ''}. ${r.repetidos ? `${r.repetidos} já estavam no app e não foram duplicados. ` : ''}Toque na categoria de um lançamento para corrigir: o app aprende.`
         : `Os ${r.repetidos} lançamentos deste arquivo já estavam no app.`});
@@ -1570,7 +1577,7 @@ function renderResumo() {
     return `<tr><td><span class="nm">${dot(k)}${CLN[k]}</span></td><td>${N(a, 1)}%</td><td>${N(b, 1)}%</td>
       <td class="ink2">${p.vazio ? '—' : Math.abs(falta) < Math.max(50, total * 0.005) ? 'ok' : (falta > 0 ? 'faltam ' : 'sobram ') + Mc(Math.abs(falta))}</td></tr>`;
   }).join('');
-  el.innerHTML = `${avisosTopo()}
+  el.innerHTML = `${avisosTopo()}<div id="pergCard">${pergHtml()}</div>
   ${p.fonte === 'regras' && p.ia_configurada
       ? `<div class="note warn">${ICON.warn}<div>A IA não respondeu agora: esta recomendação foi feita pelo motor de regras do app (indicadores de mercado, seu perfil e seu objetivo). Tente atualizar em alguns minutos.</div></div>` : ''}
   <div class="grid2">
@@ -1596,7 +1603,7 @@ function renderResumo() {
       ${p.fonte === 'regras' && !p.ia_configurada ? `<p class="mut xs" style="margin:12px 0 0">Recomendações por regras, a partir de dados de mercado (juros, inflação, risco e retorno de longo prazo de cada ativo), do seu perfil e do seu objetivo.${st.iaAtiva && !premium() ? ' <a href="#" onclick="abrirPlanos();return false">Análises com IA</a> são do Premium.' : ''}</p>` : ''}
     </div>
   </div><div id="rentCard">${rentHtml()}</div><div id="resumoContas"></div>`;
-  renderResumoContas(); ligarRent();
+  renderResumoContas(); ligarRent(); ligarPerg();
   if (!p.vazio) loadRent();
 }
 function avisosTopo() {
@@ -2451,7 +2458,7 @@ async function order(t, side, preco) {
   pos[t] = p; sv();
   if (!['VOO', 'DOLAR'].includes(t) && !RF[t])  // vai para a apuração do imposto (aba Meus ativos)
     api('/api/operacoes', {data: v.dt || isoLocal(hojeD()), ticker: t, tipo: side === 'COMPRAR' ? 'compra' : 'venda', qtd: q, preco: pr})
-      .then(() => { st.ir = null; loadNovAtivos.chave = null; }).catch(e => toast('A operação ficou na carteira, mas não entrou no imposto: ' + e.message));
+      .then(() => { st.ir = null; st.irPlan = null; loadNovAtivos.chave = null; }).catch(e => toast('A operação ficou na carteira, mas não entrou no imposto: ' + e.message));
   await load(t); posChanged();
 }
 async function edit(t, classe) {
@@ -2946,7 +2953,7 @@ function ligarRapido() {
     try {
       const r = await api('/api/gastos/rapido', {texto: t}), x = r.entendido, c0 = r.criados[0] || {};
       st.rapMsg = `Anotado: ${x.valor > 0 ? 'receita' : 'gasto'} de ${M(Math.abs(x.valor))}${x.parcelas > 1 ? ` em ${x.parcelas}x de ${M(Math.abs(x.valor) / x.parcelas)}` : ''}, ${x.descricao} (${c0.categoria || 'sem categoria'}), ${diaBR(x.data)}. Para corrigir, toque no lançamento abaixo.`;
-      st.mesContas = {ano: +x.data.slice(0, 4), mes: +x.data.slice(5, 7) - 1}; st.gastos = {}; st.cartoes = null; renderContas();
+      st.mesContas = {ano: +x.data.slice(0, 4), mes: +x.data.slice(5, 7) - 1}; st.gastos = {}; st.cartoes = null; st.prev = null; renderContas();
     } catch (er) { info.textContent = er.message; }
   };
   const mic = $('#rapMic');
@@ -3011,7 +3018,7 @@ async function compraCartao() {
   if (!v) return;
   try {
     await api('/api/gastos', [{data: v.dt, descricao: v.d, valor: -num(v.v), cartao: v.c, parcelas: +v.p}]);
-    st.gastos = {}; st.cartoes = null; renderContas(); toast(+v.p > 1 ? `${v.p} parcelas de ${M(num(v.v) / +v.p)} lançadas` : 'Compra lançada');
+    st.gastos = {}; st.cartoes = null; st.prev = null; renderContas(); toast(+v.p > 1 ? `${v.p} parcelas de ${M(num(v.v) / +v.p)} lançadas` : 'Compra lançada');
   } catch (e) { toast(e.message); }
 }
 async function loadWa() { try { st.wa = await api('/api/whatsapp'); } catch { st.wa = {ligado: false}; } const el = $('#waCard'); if (el) { el.innerHTML = waHtml(); ligarWa(); } }
@@ -3034,7 +3041,7 @@ function ligarWa() {
 }
 
 /* ---------- imposto de renda, agenda de proventos e vencimentos (aba Meus ativos) ---------- */
-st.ir = null; st.agenda = null;
+st.ir = null; st.agenda = null; st.irPlan = null;
 async function loadNovAtivos() {
   const comQtd = Object.fromEntries(Object.entries(pos).filter(([t, p]) => p?.qtd > 0 && !RF[t] && !['VOO', 'DOLAR'].includes(t)).map(([t, p]) => [t, {qtd: p.qtd}]));
   const chave = JSON.stringify(comQtd);
@@ -3051,6 +3058,7 @@ function renderNovAtivos() {
   const el = $('#novAtivos'); if (!el) return;
   el.innerHTML = vencHtml() + agendaHtml() + irHtml();
   $('#irOps', el)?.addEventListener('click', verOperacoes);
+  $('#irPlan', el)?.addEventListener('toggle', e => { if (e.target.open && !st.irPlan) loadIrPlan(); });
 }
 function vencHtml() {
   const h = hojeD(), rfs = Object.keys(pos).filter(t => RF[t] && pos[t]?.saldo > 0 && !['POUPANCA', 'PORQUINHO'].includes(t));
@@ -3095,6 +3103,7 @@ function irHtml() {
       <h3>Rendimentos isentos e não tributáveis</h3>${tab(Object.entries(d.isentos).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${M(v)}</td></tr>`).join(''), '')}
       <h3>Tributação exclusiva</h3>${tab(Object.entries(d.tributacao_exclusiva).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${M(v)}</td></tr>`).join(''), '')}
       <p class="mut xs">DARF pagos no ano: ${M(d.darf_pagos_no_ano)}. Os proventos vêm da planilha da B3; sem ela, ficam zerados.</p></details>
+    <details id="irPlan"><summary>Planejar as vendas deste mês</summary><div id="irPlanCorpo">${irPlanHtml()}</div></details>
     <p class="mut xs">${esc(x.aviso)}</p>
     <div class="btns"><button class="btn sm" type="button" data-exp="ir">Baixar planilha do imposto</button><button class="btn sm ghost" type="button" id="irOps">Compras e vendas registradas</button></div></div>`;
 }
@@ -3108,7 +3117,7 @@ async function verOperacoes() {
   const apagar = [...document.querySelectorAll('#dlg input[name=del]:checked')].map(i => i.value);
   if (v && apagar.length) {
     for (const id of apagar) await api('/api/operacoes/' + id, null, 'DELETE').catch(() => {});
-    st.ir = null; loadNovAtivos.chave = null; loadNovAtivos(); toast(`${apagar.length} ${apagar.length === 1 ? 'operação apagada' : 'operações apagadas'}`);
+    st.ir = null; st.irPlan = null; loadNovAtivos.chave = null; loadNovAtivos(); toast(`${apagar.length} ${apagar.length === 1 ? 'operação apagada' : 'operações apagadas'}`);
   }
 }
 
@@ -3175,6 +3184,95 @@ async function doisFatores() {
   try { await api('/api/conta/2fa/ativar', {codigo: v.c.trim()}); salvarEu(true); toast('Verificação em duas etapas ligada'); } catch (er) { toast(er.message); }
 }
 
+
+/* ---------- previsão do saldo e conferência com o banco (aba Contas) ---------- */
+st.prev = null;
+async function loadPrev() { try { st.prev = await api('/api/previsao'); } catch (e) { st.prev = {err: e.message}; } renderPrev(); }
+function renderPrev() { const el = $('#prevCard'); if (el) { el.innerHTML = prevHtml(); ligarPrev(); } }
+function prevGraf(serie, atual) {
+  const W = 600, H = 120, vs = [atual, ...serie.map(p => p.saldo)], mn = Math.min(0, ...vs), mx = Math.max(...vs, 1), r = mx - mn || 1;
+  const x = i => (i / (vs.length - 1) * (W - 8) + 4).toFixed(1), y = v => (H - 6 - (v - mn) / r * (H - 12)).toFixed(1);
+  const pts = vs.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+  return `<svg class="prev-graf" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Saldo previsto nos próximos ${serie.length} dias">
+    <line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--dn)" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+    <polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function prevHtml() {
+  const p = st.prev, h = '<h2>Previsão do saldo</h2>';
+  if (!p) return `<div class="card">${h}${busy('Prevendo os próximos dias…')}</div>`;
+  if (p.err) return `<div class="card">${h}<p class="err-box">${esc(p.err)}</p></div>`;
+  const form = (ok, ph) => `<form id="saldoForm" class="saldo-form" novalidate><div class="inp"><i>R$</i><input name="v" inputmode="decimal" placeholder="${ph}" aria-label="Saldo da conta hoje"></div><button class="btn primary" type="submit">${ok}</button></form>`;
+  if (p.saldo_atual == null) return `<div class="card">${h}<p class="lead sm">Quanto você tem hoje na conta do banco? Com isso o app prevê o saldo dia a dia: soma o salário, tira as contas do mês, as faturas dos cartões e o seu ritmo de gastos, e diz <b>quanto dá para gastar por dia até o próximo salário</b> sem ficar no vermelho.</p>${form('Começar', 'Saldo de hoje')}</div>`;
+  const dt = d => diaBR(d).slice(0, 5), neg = p.fica_negativo;
+  return `<div class="card">${h}
+    ${neg ? `<div class="note warn">${ICON.warn}<div>No ritmo de hoje, a conta fica negativa em <b>${dt(neg.data)}</b> (${M(neg.saldo)}). Veja abaixo o que sai até lá.</div></div>` : ''}
+    <div class="tiles"><div class="tile"><div class="l">Na conta hoje</div><div class="v tn ${p.saldo_atual < 0 ? 'dn' : ''}">${M(p.saldo_atual)}</div><div class="d">conferido em ${diaBR(p.base.data)}</div></div>
+      <div class="tile main"><div class="l">Pode gastar por dia</div><div class="v tn">${M(p.pode_gastar_por_dia)}</div><div class="d">${p.proximo_salario ? `até o salário, dia ${dt(p.proximo_salario)}` : 'nos próximos 30 dias'}</div></div>
+      <div class="tile"><div class="l">Menor saldo previsto</div><div class="v tn ${p.menor.saldo < 0 ? 'dn' : ''}">${M(p.menor.saldo)}</div><div class="d">em ${dt(p.menor.data)}</div></div></div>
+    ${prevGraf(p.serie, p.saldo_atual)}<p class="mut xs" style="margin:0">Próximos ${p.serie.length} dias. A linha tracejada é o zero.</p>
+    ${p.proximos.length ? `<h3>O que entra e sai</h3>${p.proximos.slice(0, 6).map(e => `<div class="prev-ev"><span>${esc(e.descricao)}</span><span class="mut">${dt(e.data)}</span><b class="${e.valor > 0 ? 'up' : ''}">${e.valor > 0 ? '+' : '−'}${M(Math.abs(e.valor))}</b></div>`).join('')}` : ''}
+    <p class="mut xs">Gastos do dia a dia: ${M(p.gasto_por_dia)} por dia, pela média ${p.dias_de_historico ? `dos seus lançamentos` : '(ainda sem lançamentos)'}. ${p.tem_renda ? '' : 'Informe a renda e o dia do salário em Renda e orçamento para a previsão incluir o salário. '}${esc(p.aviso)}</p>
+    <h3>Conferir com o banco</h3><p class="mut sm" style="margin-top:0">Digite o saldo que o banco mostra agora: o app compara com o que esperava e aponta o que pode explicar a diferença.</p>
+    ${form('Conferir', 'Saldo no banco agora')}</div>`;
+}
+function ligarPrev() {
+  const f = $('#saldoForm'); if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const v = num(new FormData(f).get('v'));
+    if (isNaN(v)) return toast('Digite o saldo (pode ser negativo).');
+    try {
+      const r = await api('/api/saldo', {valor: v}); st.prev = r.previsao; renderPrev();
+      if (r.diferenca == null) return toast('Saldo guardado: a previsão começa agora');
+      if (Math.abs(r.diferenca) < 0.01) return toast('Bateu certinho com o banco');
+      await ask({title: `Diferença de ${M(Math.abs(r.diferenca))}`, ok: 'Entendi', cancelar: false,
+        desc: `O app esperava ${M(r.esperado)} e o banco mostra ${M(v)}. A partir de agora, a conta parte do saldo do banco.`,
+        extraHtml: `<ul class="sm" style="padding-left:18px">${r.pistas.map(x => `<li style="margin:4px 0">${esc(x.texto)}</li>`).join('')}</ul>`});
+    } catch (er) { toast(er.message); }
+  };
+}
+
+/* ---------- pergunte ao app (aba Resumo) ---------- */
+st.perg = {resp: null, busy: false};
+const SUG_PERG = ['Quanto posso gastar por dia até o salário?', 'Quanto gastei com mercado este mês?', 'Quanto está a fatura do cartão?', 'Tenho imposto para pagar?', 'Quais contas vencem esta semana?'];
+function pergHtml() {
+  const r = st.perg.resp;
+  return `<div class="card"><h2>Pergunte ao app</h2>
+    <form id="pergForm" class="perg-form" novalidate><div class="inp"><input id="pergTxt" maxlength="400" autocomplete="off" placeholder="Ex.: quanto posso gastar por dia?" aria-label="Sua pergunta sobre o seu dinheiro"></div><button class="btn primary" type="submit">Perguntar</button></form>
+    ${st.perg.busy ? busy('Olhando os seus números…') : r ? `<div class="resp" aria-live="polite"><p style="margin:0">${esc(r.resposta)}</p>
+      <p class="mut xs" style="margin:6px 0 0">${ICON.check} Números conferidos nos seus dados${r.fonte === 'ia' ? ' (texto da IA)' : ''}.${r.nota ? ' ' + esc(r.nota) : ''}</p></div>` : ''}
+    <div class="chips">${(r?.sugestoes || SUG_PERG).slice(0, 5).map(q => `<button class="chip" type="button" data-perg="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <p class="mut xs" style="margin:8px 0 0">Respostas só com os números que você registrou no app. Se a IA citar um número que não está nos seus dados, vale a resposta das regras.</p></div>`;
+}
+function ligarPerg() {
+  const f = $('#pergForm'); if (!f) return;
+  const perguntar = async q => {
+    if (!q.trim()) return;
+    st.perg.busy = true; $('#pergCard').innerHTML = pergHtml(); ligarPerg();
+    try { st.perg.resp = await api('/api/perguntar', {pergunta: q}); } catch (er) { st.perg.resp = {resposta: er.message, fonte: 'erro'}; }
+    st.perg.busy = false; $('#pergCard').innerHTML = pergHtml(); ligarPerg();
+  };
+  f.onsubmit = e => { e.preventDefault(); perguntar($('#pergTxt').value); };
+  $$('[data-perg]', $('#pergCard')).forEach(b => b.onclick = () => perguntar(b.dataset.perg));
+}
+
+/* ---------- imposto: planejar as vendas do mês ---------- */
+async function loadIrPlan() {
+  st.irPlan = {busy: true}; const el = $('#irPlanCorpo'); if (el) el.innerHTML = irPlanHtml();
+  try { st.irPlan = await api('/api/ir/planejar'); } catch (e) { st.irPlan = {err: e.message}; }
+  const el2 = $('#irPlanCorpo'); if (el2) el2.innerHTML = irPlanHtml();
+}
+function irPlanHtml() {
+  const x = st.irPlan;
+  if (!x || x.busy) return busy('Buscando os preços de hoje…');
+  if (x.err) return `<p class="err-box">${esc(x.err)}</p>`;
+  const tab = (rows, cab) => `<div class="tbl-wrap"><table class="tbl"><thead>${cab}</thead><tbody>${rows}</tbody></table></div>`;
+  return `<p class="sm">Em ${esc(mesNome(x.mes))} você vendeu <b>${M(x.vendas_acoes_mes)}</b> em ações. Ainda dá para vender <b>${M(x.folga_isencao)}</b> em ações sem imposto sobre o lucro.${x.imposto_do_mes ? ` Imposto do mês até agora: <b>${M(x.imposto_do_mes)}</b>.` : ''}</p>
+    ${x.vender_sem_imposto.length ? `<h3>Se for vender ações, cabe na isenção</h3>${tab(x.vender_sem_imposto.map(i => `<tr><td><b>${esc(i.ticker)}</b><div class="mut xs">${N(i.qtd_isenta, 0)} ações, cerca de ${M(i.valor_venda)}</div></td><td class="dir">${M(i.lucro_isento)}<div class="mut xs">de lucro sem imposto</div></td></tr>`).join(''), '<tr><th>Ação</th><th class="dir">Lucro isento</th></tr>')}` : ''}
+    ${x.prejuizos_nao_realizados.length ? `<h3>Prejuízos ainda não realizados</h3>${tab(x.prejuizos_nao_realizados.map(i => `<tr><td><b>${esc(i.ticker)}</b><div class="mut xs">${M(i.lucro_latente)} pelo preço de hoje</div></td><td class="dir">${i.imposto_que_abate_no_mes ? M(i.imposto_que_abate_no_mes) : '—'}<div class="mut xs">${i.imposto_que_abate_no_mes ? 'de imposto do mês que abateria' : 'fica guardado para abater depois'}</div></td></tr>`).join(''), '<tr><th>Ativo</th><th class="dir">Efeito</th></tr>')}` : ''}
+    <ul class="mut xs" style="padding-left:18px">${x.notas.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
+}
+
 function renderContas() {
   const el = $('#t-contas');
   if (!el) return;
@@ -3200,7 +3298,7 @@ function renderContas() {
         ${c.linha ? `<button class="btn sm" type="button" data-cp="${esc(c.linha)}">Copiar código</button>` : ''}
         <button class="btn sm ghost" type="button" data-ed="${c.id}">Editar</button><button class="btn sm ghost" type="button" data-rm="${c.id}">Excluir</button></div></div>`;
   };
-  el.innerHTML = `<div id="rapidoCard">${rapidoHtml()}</div><div id="gastosCard">${gastosHtml()}</div><div id="cartoesCard">${cartoesHtml()}</div><div id="waCard">${waHtml()}</div>${orcamentoHtml()}<div class="card">
+  el.innerHTML = `<div id="rapidoCard">${rapidoHtml()}</div><div id="prevCard">${prevHtml()}</div><div id="gastosCard">${gastosHtml()}</div><div id="cartoesCard">${cartoesHtml()}</div><div id="waCard">${waHtml()}</div>${orcamentoHtml()}<div class="card">
       <div class="mes-nav"><button class="btn" type="button" data-mes="-1" aria-label="Mês anterior">‹</button><h2>Contas de ${MESES[mes]} de ${ano}</h2><button class="btn" type="button" data-mes="1" aria-label="Próximo mês">›</button></div>
       <div class="tiles"><div class="tile"><div class="l">Total do mês</div><div class="v tn">${M(total)}</div><div class="d">${lista.length} ${lista.length === 1 ? 'conta' : 'contas'}</div></div>
         <div class="tile"><div class="l">Já pago</div><div class="v tn">${M(pago)}</div><div class="d">${(n => `${n} ${n === 1 ? 'paga' : 'pagas'}`)(lista.filter(c => c.pago).length)}</div></div>
@@ -3218,6 +3316,7 @@ function renderContas() {
   $$('[data-mes]', el).forEach(b => b.onclick = () => mudarMes(+b.dataset.mes));
   ligarGastos(); if (!st.gastos[ymG(st.mesContas)]) loadGastos();
   ligarRapido(); ligarCartoes(); if (!st.cartoes) loadCartoes(); if (!st.wa) loadWa();
+  ligarPrev(); if (!st.prev) loadPrev();
   $('#cNova', el).onclick = () => editarConta();
   $('#fEd', el)?.addEventListener('click', editarFinancas);
   $('#cBoleto', el).onclick = lerBoleto;

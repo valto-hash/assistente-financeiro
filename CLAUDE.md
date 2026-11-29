@@ -27,6 +27,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `estrategias.py` | Estratégias que a pessoa pode escolher (recomendada, modelo só com ETFs, planos consagrados) e a regra de melhor decisão |
 | `corretora.py` | Corretora simulada: o app dia a dia com ordens, custos, proventos e IR (estilo testador do MetaTrader) |
 | `perfil.py` | Teste de perfil e a definição de cada tipo de investidor (`DEFINICOES`) |
+| `copiloto.py` | Previsão do saldo dia a dia, conferência com o banco e respostas às perguntas (números conferidos) |
 | `checagem.py` | Confere se cada número citado pela IA existe nos dados que ela recebeu |
 | `investimentos.py` | Rentabilidade (Dietz modificado), proventos, agenda de proventos e leitura das planilhas da B3 |
 | `ir.py` | Imposto de renda: operações registradas, apuração mensal com DARF e declaração anual |

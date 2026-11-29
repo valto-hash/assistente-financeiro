@@ -176,6 +176,28 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## O que nenhum outro app junta (29/11/2026)
+
+Pesquisa de 29/11/2026 nos apps mais usados (Mobills, Organizze, Kinvo, Investidor10) e nas reclamações do Reclame Aqui:
+os problemas mais comuns são saldo do app diferente do banco, sincronização que falha, suporte que não responde e IA que
+promete o que não entrega. Os apps de gastos não cuidam dos investimentos; os de investimentos não cuidam dos gastos.
+O que entrou para resolver isso (`copiloto.py`):
+
+- **Previsão do saldo dia a dia** (aba Contas): parte do saldo que a pessoa informa, soma o salário no dia de costume,
+  tira as contas do mês, as faturas dos cartões e a média dos gastos do dia a dia. Diz **quanto dá para gastar por dia até
+  o salário** sem ficar no vermelho e avisa a data em que a conta ficaria negativa.
+- **Conferência com o banco**: a pessoa digita o saldo que o banco mostra; o app diz a diferença, aponta lançamentos
+  repetidos e o valor igual à diferença, e passa a contar do saldo real (resolve a queixa número um dos concorrentes).
+- **Pergunte ao app** (aba Resumo e WhatsApp): perguntas como "quanto posso gastar por dia?", "tenho imposto para pagar?".
+  A resposta usa só os números da pessoa; se a IA citar um número que não está nos dados dela, vale a resposta das regras
+  (`checagem.py`). Funciona sem IA.
+- **Planejar o imposto do mês** (`ir.planejar`, aba Meus ativos): quanto ainda dá para vender em ações sem imposto
+  (isenção de R$ 20 mil), que lucro cabe nessa folga e quanto um prejuízo não realizado abateria do imposto do mês.
+  Não sugere vender só por causa do imposto.
+
+Open Finance (bancos sincronizados sozinhos) continua pendente: precisa de contrato com um agregador (Belvo, Pluggy) e
+das chaves dele no Render. A documentação da Belvo não pôde ser lida desta sessão, então nada foi escrito por suposição.
+
 ## O que veio da comparação com os concorrentes (28/11/2026)
 
 - **Imposto de renda** (`ir.py`, aba Meus ativos): apuração mês a mês das vendas de ações, ETFs, BDRs e FIIs com as regras da
