@@ -17,7 +17,7 @@ import uuid
 from datetime import date, timedelta
 
 import armazem
-from ativos import ETF_ACAO, ETF_EXT, ETF_RF, RF, UNIVERSO
+from ativos import BDRS, CATALOGO, ETF_ACAO, ETF_EXT, ETF_RF, FI_INFRA, RF, UNIVERSO
 
 ISENCAO_ACOES = 20000.0
 DARF_MINIMO = 10.0
@@ -82,11 +82,13 @@ def todas(uid, movs_b3=None):
 
 def tipo_ativo(t):
     """acao, etf (ETF de ações e BDR), fii, ou None (renda fixa e o que não é bolsa)."""
-    if t in RF or t in ("DOLAR", "VOO"):
-        return None
+    if t in RF or t in ("DOLAR", "VOO") or t in FI_INFRA:
+        return None  # FI-Infra: rendimentos e ganho de capital isentos para pessoa física (Lei 12.431)
+    if t in BDRS:
+        return "etf"  # BDR: 15% sem isenção, como os ETFs
     if t in ETF_ACAO | ETF_EXT | ETF_RF or t == "GOLD11":
         return "etf"
-    c = UNIVERSO.get(t, (None,))[0]
+    c = UNIVERSO.get(t, (None,))[0] or CATALOGO.get(t, {}).get("classe")
     if c == "fii":
         return "fii"
     if len(t) >= 6 and t[4:6] in ("32", "33", "34", "35", "39"):

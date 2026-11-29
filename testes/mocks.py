@@ -84,7 +84,15 @@ def fake_get(url, params=None, timeout=None, **kw):
         hoje = pd.Timestamp.today()
         return R([{"data": f"01/{m:02d}/{a}", "valor": f"{0.75 + 0.35 * ((a * 12 + m) % 7) / 6:.2f}".replace(".", ",")}
                   for a in range(a0, a1 + 1) for m in range(1, 13) if pd.Timestamp(a, m, 1) <= hoje])
+    if "brapi.dev/api/quote/" in url:  # segunda fonte de cotação: o mesmo preço da série (ou o desvio pedido pelo teste)
+        t = url.rsplit("/", 1)[-1]
+        x = serie(t + ".SA", IDX).dropna()
+        if len(x) < 2: return R({"results": []})
+        f = BRAPI_DESVIO.get(t, 1.0)
+        return R({"results": [{"symbol": t, "regularMarketPrice": float(x.iloc[-1]) * f, "regularMarketPreviousClose": float(x.iloc[-2]) * f,
+                               "regularMarketDayLow": float(x.iloc[-1]) * f * 0.99, "regularMarketDayHigh": float(x.iloc[-1]) * f * 1.01}]})
     raise RuntimeError("rede bloqueada no teste: " + url)
+BRAPI_DESVIO = {}  # ticker -> fator: simula a segunda fonte mostrando outro preço
 requests.get = fake_get
 
 import server
@@ -119,10 +127,18 @@ def fake_create(**kw):
                 [("TESOURO_IPCA", 45), ("TESOURO_SELIC", 35), ("BOVA11", 10), ("KNCR11", 5), ("IVVB11", 5)]],
                 "acoes": [{"ativo": "PETR4", "acao": "REDUZIR", "motivo": "Risco alto para o prazo."}], "alertas": []}))
         cart = [(a, w) for a, w in cart if a in enum]  # como a IA de verdade: só ativos permitidos, pesos somando 100%
+        mod_ = server.PERFIS.get(payload.get("perfil"))
+        if mod_:  # pesos de cada classe iguais aos do perfil
+            por_c = {}
+            for a, w in cart: por_c.setdefault(server.classe(a), []).append((a, w))
+            cart = [(a, w / sum(x for _, x in por_c[c]) * mod_.get(c, 0)) for c in por_c for a, w in por_c[c] if mod_.get(c, 0) > 0]
+            faltam = [c for c in mod_ if mod_[c] > 0 and c not in por_c]
+            cart += [({"exterior": "IVVB11", "cambio": "GOLD11", "acao": "BOVA11", "fii": "HGLG11", "renda_fixa": "TESOURO_SELIC"}[c], mod_[c]) for c in faltam]
         tot = sum(w for _, w in cart)
         cart = [(a, round(w * 100 / tot, 2)) for a, w in cart]
         cart[0] = (cart[0][0], round(cart[0][1] + 100 - sum(w for _, w in cart), 2))
-        return Msg(json.dumps({"resumo": "Carteira concentrada em ações.", "alvo": {"renda_fixa": 50, "acao": 18, "fii": 15, "exterior": 12, "cambio": 5},
+        mod = server.PERFIS.get(payload.get("perfil"), {"renda_fixa": 50, "acao": 18, "fii": 15, "exterior": 12, "cambio": 5})
+        return Msg(json.dumps({"resumo": "Carteira concentrada em ações.", "alvo": dict(mod),  # como uma IA bem comportada: perto do perfil
             "alvo_motivo": "Selic alta.", "carteira": [{"ativo": a, "peso": w, "motivo": "Porque " + a,
                 **({"porque": "Rendeu 38,4% em 12 meses, bem acima do CDI.", "contra": "Oscila com a bolsa."} if a == "BOVA11" else {})}
                 for a, w in cart if a in enum],

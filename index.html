@@ -889,6 +889,12 @@ document.addEventListener('click', async e => {
     else { b.disabled = true; const r = await api('/api/assinatura/mercadopago', {periodo: b.dataset.mp}); location.href = r.url; }
   } catch (er) { if (er.name !== 'AbortError') toast(er.message || 'Compra não concluída'); b.disabled = false; }
 });
+function precosHtml(sug) {  // cotações conferidas em duas fontes antes de calcular cotas
+  const xs = (sug || []).filter(s => s.conferencia_preco), n = k => xs.filter(s => s.conferencia_preco === k).length;
+  if (!xs.length) return '';
+  const div = xs.filter(s => s.conferencia_preco === 'diverge').map(s => rot(s.ticker));
+  return `<p class="mut xs" style="margin:6px 0 0">${ICON.info} Cotações: ${n('confere')} conferidas em duas fontes (Yahoo e B3 pela brapi)${n('so_yahoo') ? `, ${n('so_yahoo')} só no Yahoo (a segunda fonte não respondeu)` : ''}.${div.length ? ` <b>Sem cotas calculadas para ${esc(div.join(', '))}</b>: as duas fontes mostram preços diferentes; confira na corretora.` : ''}</p>`;
+}
 function otimizacaoHtml(o) {
   if (!o?.candidatos?.length) return '';
   return `<details class="why" style="margin:10px 0 0"><summary>Como o nível de risco foi escolhido</summary>
@@ -1663,7 +1669,8 @@ function plano() {
     const linhas = [], semCota = [];
     for (const d of p.acoes || []) {  // o que você já tem: a mesma decisão do Resumo, já em cotas inteiras
       if (d.acao === 'MANTER' || Math.abs(d.valor) < 1) continue;
-      linhas.push({...deSug(d.ativo), valor: d.valor, cotas: d.cotas, preco_brl: d.preco_cota || deSug(d.ativo).preco_brl});
+      linhas.push({...deSug(d.ativo), valor: d.valor, cotas: d.cotas, preco_brl: d.preco_cota || deSug(d.ativo).preco_brl,
+                   grande: d.grande, esperar_24h: d.esperar_24h, aviso_espera: d.aviso_espera, custo: d.custo});
     }
     for (const s of sug) {  // ativos novos: só compra, e só em cotas inteiras ao preço de hoje
       if (s.ticker in atual) continue;
@@ -1748,13 +1755,14 @@ function planoHtml() {
   const rows = ls.map(x => {
     const venda = x.valor < 0, v = Math.abs(x.valor);
     let meta = '';
-    if (modo === 'aporte' && x.semPreco) meta = 'Sem cotação agora: o valor ficou na renda fixa';
+    if (modo === 'aporte' && x.semPreco) meta = x.conferencia_preco === 'diverge' ? 'Preço não confirmado (as duas fontes de cotação não batem): o valor ficou na renda fixa' : 'Sem cotação agora: o valor ficou na renda fixa';
     else if (modo === 'aporte' && x.preco_brl && !FRACIONAVEL.has(x.ticker)) meta = x.cotas > 0 ? `${N(x.cotas)} ${x.cotas === 1 ? 'cota' : 'cotas'} × ${M(x.preco_brl)}` : `1 cota custa ${M(x.preco_brl)}: junte com o próximo aporte`;
     else if (modo === 'aporte' && x.ticker === 'DOLAR' && x.preco_brl) meta = `≈ US$ ${N(x.cotas, 2)} a ${M(x.preco_brl)}`;
     else if (modo === 'aporte' && x.ticker === 'VOO' && x.preco_brl) meta = `≈ ${N(x.cotas, 2)} cotas (fração) a ${M(x.preco, 'USD')}`;
     else if (modo === 'rebal') meta = [!!RF[x.ticker] ? (x.ajuste ? 'inclui a diferença do arredondamento das cotas' : '')
         : x.cotas != null ? (FRACIONAVEL.has(x.ticker) ? `≈ ${qtdTxt(x.ticker, Math.abs(x.cotas))}` : `${qtdTxt(x.ticker, Math.abs(x.cotas))} × ${M(x.preco_brl)}`) : '',
-        motivoDe(x.ticker)].filter(Boolean).join(' — ');
+        motivoDe(x.ticker), x.esperar_24h ? '⏳ espere 24 horas antes de vender (queda forte do mercado)' : '',
+        x.grande ? 'venda grande: o app pede confirmação' : ''].filter(Boolean).join(' — ');
     else if (!!RF[x.ticker] && x.taxa_aa) meta = `rende cerca de ${A(x.taxa_aa)}`;
     if (modo === 'aporte' && x.reserva) meta = `${M(x.reserva)} completam a reserva de emergência${x.valor - x.reserva > 1 ? `; ${M(x.valor - x.reserva)} são da carteira` : ''}`;
     const lbl = !!RF[x.ticker] ? x.nome : rot(x.ticker), sub = !!RF[x.ticker] || x.nome === lbl || x.nome === x.ticker ? '' : x.nome;
@@ -1763,11 +1771,12 @@ function planoHtml() {
       <div class="meta"><span class="meter" aria-hidden="true"><i style="width:${(v / max * 100).toFixed(1)}%;background:var(--c-${x.classe})"></i></span><span>${meta}</span></div></div>`;
   }).join('');
   const tot = ls.reduce((a, x) => a + x.valor, 0);
-  return `${antesDoPlano()}<div class="plan">${rows}</div>
+  const espera = modo === 'rebal' ? ls.find(x => x.valor < 0 && x.esperar_24h) : null;
+  return `${antesDoPlano()}${espera ? `<div class="note warn">${ICON.warn}<div><b>Espere 24 horas antes de vender.</b> ${esc(espera.aviso_espera)} As vendas continuam no plano; a decisão é sua.</div></div>` : ''}<div class="plan">${rows}</div>
     ${modo === 'aporte' ? `<div class="plan-tot"><span>Total</span><span class="tn">${M(tot)}</span></div>${st.sobra > 1 ? `<p class="mut sm">Sobram ${M(st.sobra)} por causa do arredondamento de cotas.</p>` : ''}`
       : `${st.sobra > 1 ? `<p class="mut sm">Sobram ${M(st.sobra)} das vendas por causa do arredondamento de cotas: deixe na conta da corretora ou na renda fixa.</p>`
         : st.sobra < -1 ? `<p class="mut sm">As compras passam as vendas em ${M(-st.sobra)} por causa do arredondamento de cotas: use dinheiro novo ou compre 1 cota a menos.</p>` : ''}
-        ${st.semCota?.length ? `<p class="mut sm">Ficaram de fora porque o valor indicado não compra nem 1 cota: ${st.semCota.map(s => `${esc(rot(s.ticker))} (${s.semPreco ? 'sem cotação agora' : `1 cota custa ${M(s.preco_brl)}`})`).join(', ')}.</p>` : ''}
+        ${st.semCota?.length ? `<p class="mut sm">Ficaram de fora porque o valor indicado não compra nem 1 cota: ${st.semCota.map(s => `${esc(rot(s.ticker))} (${s.semPreco ? (s.conferencia_preco === 'diverge' ? 'preço não confirmado em duas fontes' : 'sem cotação agora') : `1 cota custa ${M(s.preco_brl)}`})`).join(', ')}.</p>` : ''}
       <div class="note">${ICON.info}<div>Vender com lucro pode gerar imposto de renda (ações acima de R$ 20 mil vendidos no mês, FIIs sempre). Sempre que possível, rebalanceie direcionando os novos aportes.</div></div>`}`;
 }
 function renderInvestir() {
@@ -1795,13 +1804,14 @@ function renderInvestir() {
       <div class="btns"><button class="btn" type="button" id="btnCopy">Copiar plano</button><button class="btn" type="button" onclick="go('sim')">Simular resultado</button></div>
     </div>
     <div class="card">
-      <h2>${p.fonte === 'estrategia' ? `Carteira da estratégia ${esc(p.estrategia.nome)} ${pill('info', '', 'Divisão fixa')}` : `Carteira recomendada ${p.fonte === 'ia' ? pill('info', 'spark', 'IA + dados') : pill('', '', 'Regras + dados')}`}</h2>
+      <h2>${p.fonte === 'estrategia' ? `Carteira da estratégia ${esc(p.estrategia.nome)} ${pill('info', '', 'Divisão fixa')}` : `Carteira recomendada ${p.fonte === 'ia' ? pill('info', 'spark', p.pesos_de === 'modelo' ? 'Pesos testados · textos da IA' : 'IA + dados') : pill('', '', 'Regras + dados')}`}</h2>
       <p class="lead sm">${esc(p.resumo || '')}</p>
       ${p.auditoria?.ia_reprovada ? `<div class="note warn">${ICON.warn}<div><b>A IA sugeriu uma carteira que não passou na auditoria</b>, por isso esta é a carteira das regras. Motivo: ${esc(p.auditoria.ia_reprovada.motivos.join(' '))}</div></div>` : ''}
       ${p.mudancas ? `<div class="note">${ICON.info}<div><b>Desde a última recomendação:</b> ${esc(p.mudancas)}</div></div>` : ''}
       ${otimizacaoHtml(p.otimizacao)}
       ${p.modelo ? `<p class="mut xs" style="margin:6px 0 0">Montada pelo ${esc(modeloNome(p.modelo))}, que pensa com mais calma nas decisões de compra e venda.</p>` : ''}
       ${checagemHtml(p.checagem)}
+      ${precosHtml(p.sugerida)}
       ${grupos.map(([k, g]) => `<div class="cls-h">${dot(k)}${CLN[k]}<span class="mut">${N(p.alvo[k], 1)}% da carteira</span></div>
         ${g.map(s => `<div class="asset">
           <div class="hd"><div class="ttl"><b>${esc(!!RF[s.ticker] ? s.nome : rot(s.ticker))}</b><div>${esc(!!RF[s.ticker] ? 'Renda fixa' : s.nome !== rot(s.ticker) ? s.nome : CLN[s.classe])}</div></div>${spark(s.serie)}<div class="w tn">${N(s.peso, 1)}%<small>da carteira</small></div></div>
@@ -1987,11 +1997,20 @@ function bindObjetivo(el) {
   if (cl_) cl_.onclick = () => { objetivo = ''; objDraft = ''; simCfg.objAplicado = null; sv(); loadPort(true); };
   upd();
 }
-function copyPlan() {
+async function copyPlan() {
   const ls = plano();
+  const grandes = modo === 'rebal' ? ls.filter(x => x.valor < 0 && x.grande) : [];
+  if (grandes.length) {  // freio: venda acima de 10% do patrimônio só depois de confirmar, com o IR estimado à vista
+    const v = await ask({title: 'Confirme as vendas grandes', ok: 'Confirmo, copiar plano',
+      desc: 'Estas vendas passam de 10% do seu patrimônio. Vender é difícil de desfazer: confira o imposto e o motivo antes.',
+      extraHtml: `<ul class="sm" style="margin:0 0 10px;padding-left:18px">${grandes.map(x => `<li><b>${esc(rot(x.ticker))}</b>: vender ${M(Math.abs(x.valor))} (${N(Math.abs(x.valor) / st.port.total * 100, 1)}% do patrimônio)${x.custo ? `<br><span class="mut">${esc(x.custo)}</span>` : ''}${x.aviso_espera ? `<br><span class="mut">⏳ ${esc(x.aviso_espera)}</span>` : ''}</li>`).join('')}</ul>
+        <div class="checks"><label><input type="checkbox" name="ok" value="s"><div><b>Li o imposto estimado e quero seguir com a venda</b><span></span></div></label></div>`,
+      validate: v => v.ok ? '' : 'Marque a confirmação para copiar o plano.'});
+    if (!v) return;
+  }
   const cv = modo === 'aporte' && st.contas && !st.fin?.separar_contas ? contasAVencer().total : 0;
   const txt = (modo === 'rebal' ? 'Rebalanceamento sugerido:\n' : `Plano para investir ${M(investivel())}${cv ? ` (de ${M(aporte)}; ${M(cv)} ficam para as contas a vencer)` : ''}:\n`) +
-    ls.filter(x => Math.abs(x.valor) >= 0.5).map(x => `- ${rot(x.ticker)}${x.nome !== rot(x.ticker) ? ` (${x.nome})` : ''}: ${modo === 'rebal' ? (!!RF[x.ticker] ? (x.valor < 0 ? 'resgatar ' : 'aplicar ') : x.valor < 0 ? 'vender ' : 'comprar ') : ''}${x.cotas && !RF[x.ticker] && !FRACIONAVEL.has(x.ticker) ? `${qtdTxt(x.ticker, Math.abs(x.cotas))} × ${M(x.preco_brl)} = ` : ''}${M(Math.abs(x.valor))}${modo === 'rebal' && motivoDe(x.ticker) ? ` — ${motivoDe(x.ticker)}` : ''}`).join('\n');
+    ls.filter(x => Math.abs(x.valor) >= 0.5).map(x => `- ${rot(x.ticker)}${x.nome !== rot(x.ticker) ? ` (${x.nome})` : ''}: ${modo === 'rebal' ? (!!RF[x.ticker] ? (x.valor < 0 ? 'resgatar ' : 'aplicar ') : x.valor < 0 ? 'vender ' : 'comprar ') : ''}${x.cotas && !RF[x.ticker] && !FRACIONAVEL.has(x.ticker) ? `${qtdTxt(x.ticker, Math.abs(x.cotas))} × ${M(x.preco_brl)} = ` : ''}${M(Math.abs(x.valor))}${modo === 'rebal' && motivoDe(x.ticker) ? ` — ${motivoDe(x.ticker)}` : ''}${x.valor < 0 && x.esperar_24h ? ' — espere 24 horas antes de vender: houve queda forte' : ''}`).join('\n');
   (navigator.clipboard?.writeText(txt) || Promise.reject()).then(() => toast('Plano copiado'), () => ask({title: 'Copie o plano', fields: [{name: 't', label: 'Plano', type: 'textarea', value: txt}], ok: 'Fechar'}));
 }
 function follow(t, btn) {
@@ -2558,7 +2577,7 @@ async function edit(t, classe) {
 const semAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const GRUPOS_SEL = [['todos', 'Todos'], ['renda_fixa', 'Renda fixa'], ['acao', 'Ações'], ['fii', 'FIIs'], ['exterior', 'Exterior'], ['cambio', 'Dólar e ouro']];
 function catalogo() {
-  const it = Object.entries(st.uni).map(([t, u]) => ({t, nome: u.nome, desc: u.descricao, classe: u.classe, setor: u.setor || ''}));
+  const it = Object.entries(st.uni).map(([t, u]) => ({t, nome: u.nome, desc: u.descricao, classe: u.classe, setor: u.setor || '', acompanhar: !!u.acompanhar}));
   Object.entries(RF).filter(([t]) => !st.uni[t]).forEach(([t, nome]) => it.push({t, nome, desc: '', classe: 'renda_fixa', setor: RF_SETOR[t] || ''}));
   return it;
 }
@@ -2572,11 +2591,14 @@ function abrirSeletor() {
     <div class="row-btns"><button type="button" class="btn primary" data-x>Pronto</button></div></div>`;
   const lista = $('#selLista', d), naLista = t => !!document.getElementById('r-' + t);
   const linha = x => `<button type="button" class="sel-item" data-add="${esc(x.t)}">${dot(x.classe)}<span><b>${esc(RF[x.t] ? x.nome : rot(x.t))}</b>
-      <span class="d">${esc(RF[x.t] ? (x.setor || 'Renda fixa') : x.nome)}${x.desc ? ' · ' + esc(x.desc) : ''}</span></span>${naLista(x.t) ? '<span class="ok">✓ Na lista</span>' : '<span class="add">+ Adicionar</span>'}</button>`;
+      <span class="d">${esc(RF[x.t] ? (x.setor || 'Renda fixa') : x.nome)}${x.desc ? ' · ' + esc(x.desc) : ''}${x.acompanhar ? ' · só acompanhar (o app não sugere comprar)' : ''}</span></span>${naLista(x.t) ? '<span class="ok">✓ Na lista</span>' : '<span class="add">+ Adicionar</span>'}</button>`;
   const desenhar = () => {
     const q = semAcento(busca.trim());
     let itens = catalogo().filter(x => q || grupo === 'todos' || x.classe === grupo);  // com texto digitado, busca em todos os tipos
-    if (q) itens = itens.filter(x => semAcento(`${x.t} ${x.nome} ${x.setor} ${x.desc}`).includes(q));
+    const total = itens.length;
+    if (q) itens = itens.filter(x => semAcento(`${x.t} ${x.nome} ${x.setor} ${x.desc}`).includes(q))
+      .sort((a, b) => (b.t.startsWith(busca.trim().toUpperCase()) - a.t.startsWith(busca.trim().toUpperCase())) || a.acompanhar - b.acompanhar).slice(0, 200);
+    else itens = itens.filter(x => !x.acompanhar);  // sem busca: só os que o app pode sugerir (a B3 inteira aparece na busca)
     const porGrupo = {};
     itens.forEach(x => { const g = `${CLN[x.classe] || x.classe}${x.setor ? ' · ' + x.setor : ''}`; (porGrupo[g] ||= {classe: x.classe, itens: []}).itens.push(x); });
     const codigo = busca.trim().toUpperCase().replace(/\s+/g, '_');
@@ -2584,7 +2606,8 @@ function abrirSeletor() {
       ? `<button type="button" class="sel-item" data-add="${esc(codigo)}">${dot(classeDe(codigo))}<span><b>${esc(codigo)}</b><span class="d">Código da B3 fora da lista: o app busca a cotação</span></span>${naLista(codigo) ? '<span class="ok">✓ Na lista</span>' : '<span class="add">+ Adicionar</span>'}</button>` : '';
     lista.innerHTML = livre + (Object.keys(porGrupo).length ? CL.flatMap(c => Object.entries(porGrupo).filter(([, g]) => g.classe === c))
       .map(([nome, g]) => `<div class="sel-grupo">${dot(g.classe)}${esc(nome)}</div>${g.itens.map(linha).join('')}`).join('')
-      : livre ? '' : `<p class="sel-vazio">Nada encontrado. Digite o código completo da B3 (ex.: MGLU3) para adicionar um ativo fora da lista.</p>`);
+      : livre ? '' : `<p class="sel-vazio">Nada encontrado. Digite o código completo da B3 (ex.: MGLU3) para adicionar um ativo fora da lista.</p>`)
+      + (!q ? `<p class="sel-vazio">Mostrando os ${N(itens.length)} ativos que o app pode sugerir. Busque pelo código ou nome para ver todos os ${N(total)} da B3 (ações, FIIs, ETFs, BDRs, Fiagro e outros).</p>` : '');
   };
   $('#selBusca', d).oninput = e => {
     busca = e.target.value;

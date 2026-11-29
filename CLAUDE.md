@@ -37,7 +37,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `fundamentos.py` | Indicadores de balanço e ranking (Yahoo, com conferências) |
 | `gastos.py`, `contas.py` | Gastos por categoria, lançamento por frase (também pelo WhatsApp), cartões e faturas, contas do mês, boletos, extratos |
 | `planos.py`, `usuarios.py`, `armazem.py` | Assinatura, contas de usuário, armazenamento (arquivo ou PostgreSQL) |
-| `ativos.py` | Lista de ativos que o app pode recomendar, setores, ETFs e units |
+| `ativos.py`, `catalogo_b3.json` | Ativos que o app pode sugerir (UNIVERSO) e o catálogo completo da B3 (CATALOGO; `ferramentas/atualizar_catalogo.py`) |
 
 ## Regras que protegem as recomendações (não desligar)
 
@@ -77,6 +77,16 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 11. Prova rigorosa (`prova.py`, `ferramentas/prova_rigorosa.py`): critérios escritos antes de rodar; o resultado vai para a
    tela como saiu e não muda os modelos. Sinais de compra e venda só valem como sugestão (carteira da IA e avisos) quando
    a prova comprova vantagem (`server.sinais_comprovados`); em 29/11/2026 não comprovou (foram piores que o acaso).
+
+12. Sem decisões precipitadas: quem segue a recomendação não pode receber ordem de troca na consulta seguinte, e venda só
+   na direção certa (classe acima do recomendado, papel acima de 10% ou qualidade muito ruim). O que a pessoa tem fica
+   (`regras.escolher_ativos`, `server.proteger_mantidos`); se isso reprovar na auditoria, vale o núcleo do perfil.
+   `test_rigor.py` confere com centenas de carteiras. Nenhum ativo fixo para todo mundo (`WATCHLIST` vazia).
+
+13. A IA explica, quem decide os percentuais é o modelo testado (`IA_DECIDE_PESOS = False`): não volte a deixar a IA
+   escolher pesos sem que isso passe na prova rigorosa. Preço que não bate entre Yahoo e brapi (`conferir_preco`) não gera
+   sinal nem ordem com quantidade. Venda acima de `VENDA_GRANDE` (10% do patrimônio) pede confirmação com o IR; queda forte
+   (`QUEDA_MERCADO`, `QUEDA_ATIVO`) só acrescenta a sugestão de esperar 24 horas: o freio nunca tira nem muda a sugestão.
 
 ## Armadilhas de dados já encontradas (o Yahoo erra)
 

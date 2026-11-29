@@ -45,6 +45,7 @@ Todas estão em [.env.example](.env.example), com explicação. As principais:
 | `ANTHROPIC_API_KEY` | Opcional. Com ela, o Premium tem análises com IA (Claude). Sem ela, tudo funciona pelo motor de regras. `USAR_IA=nao` desliga a IA mesmo com a chave. |
 | `MODEL`, `MODELO_DECISOES`, `EFFORT_DECISOES` | Modelos do Claude: análises (padrão `claude-sonnet-5-5`) e carteira recomendada (padrão `claude-opus-5-5`, `high`). Para gastar menos: `MODELO_DECISOES=claude-haiku-5-5` e `EFFORT_DECISOES=low`. |
 | `CRON_CHAVE`, `AVISOS_INTERVALO_MIN`, `AVISOS_AUTOMATICOS` | Avisos automáticos (a cada 30 min). Em hospedagens que desligam o servidor sem uso, chame `POST /api/cron/avisos` com o cabeçalho `X-Cron-Chave` de um agendador externo. |
+| `BRAPI_TOKEN` | Opcional. Chave da brapi.dev, a segunda fonte de cotação (dados da B3) usada para conferir o preço do Yahoo antes de calcular ordens. Sem ela, a brapi só responde alguns papéis; os outros ficam "conferidos só no Yahoo" (a tela mostra quantos). |
 | `VAPID_CHAVE_PRIVADA`, `VAPID_CONTATO` | Notificações push (a chave é gerada e guardada sozinha se não for definida). |
 
 Notificações no celular exigem o app servido por HTTPS. No iPhone, só funcionam com o app adicionado à Tela de Início
@@ -175,6 +176,47 @@ ETFs ficam de fora, porque não distribuem). Mostra ao lado o que o histórico d
 são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que foi pago. A carteira recomendada usa isso: a
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
+
+## Mais segurança nas sugestões, sem tirar nenhuma (29/11/2026)
+
+1. **A IA explica, o modelo testado decide os percentuais.** A carteira recomendada usa sempre os pesos do modelo do perfil e
+   das regras (os que passaram no simulador, na corretora simulada e na prova rigorosa). A IA continua escrevendo os motivos,
+   o "por quê" e o "contra" de cada ativo, e os números dela continuam conferidos. Na tela: "Pesos testados · textos da IA".
+   (`server.IA_DECIDE_PESOS = False`; `test_rigor.py` confere que, com ou sem IA, os percentuais são exatamente os mesmos.)
+2. **Cotação conferida em duas fontes.** O preço do Yahoo é comparado com o da brapi.dev (B3). Bate se ficar a até 3% do
+   preço de agora ou do fechamento anterior, ou dentro da faixa do dia. Se não bater, o ativo fica sem sinal e sem ordem
+   com quantidade (e não é sugerido como novo) até as fontes concordarem; a tela diz o porquê. Se a segunda fonte não
+   responder, o app segue com o Yahoo e mostra "só no Yahoo" (`server.conferir_preco`).
+3. **Freio nas vendas.** Venda acima de 10% do patrimônio só entra no plano copiado depois de a pessoa marcar que leu o IR
+   estimado. Depois de queda forte (Ibovespa −5% ou o próprio ativo −10% em 5 pregões), as vendas continuam no plano, iguais,
+   com a sugestão de esperar 24 horas e conferir de novo: vender no susto costuma sair no pior preço (`server.freio_venda`).
+
+## Todos os ativos da B3 e decisões sem precipitação (29/11/2026)
+
+- **Sem ativos fixos:** antes, PETR4, ITUB4, BBAS3, GARE11, CPTS11, VOO, dólar, Tesouro Selic e Porquinho do Inter (a carteira
+  de quem criou o app) apareciam em "Meus ativos" de todo mundo. Agora cada pessoa vê só o que tem ou adicionou
+  (`WATCHLIST` vazia; dá para configurar no Render, se um dia for útil).
+- **Catálogo completo** (`catalogo_b3.json`, gerado por `ferramentas/atualizar_catalogo.py` a partir da brapi.dev): 1.930
+  ativos da B3 (ações, units, FIIs, Fiagro, FI-Infra, ETFs, BDRs, FIP, FIDC) para acompanhar e analisar. 444 podem ser
+  sugeridos como compra nova (eram 81): os que negociam pelo menos R$ 1 milhão por dia e não são cripto, FIP, FIDC ou
+  FI-Infra. Mesmo assim, um ativo novo só entra se passar na regra de qualidade: 3 anos de histórico, preço atualizado e
+  confirmado e liquidez mínima da classe (ações R$ 10 mi/dia, FIIs e BDRs R$ 2 mi, ETFs R$ 1 mi). Liquidez desconhecida
+  não basta. BDR conta como papel individual (no máximo 10% quando é novo) e paga 15% de IR sem isenção; FI-Infra é
+  isento para pessoa física.
+- **Sem vai e volta:** os testes acharam que quem seguia a recomendação recebia, na consulta seguinte, ordem de trocar
+  um ativo por outro da mesma classe (ex.: vender Tesouro Selic para comprar IPCA+, vender BOVA11 para comprar DIVO11),
+  com IR e custo. Agora, em cada classe, o que a pessoa tem fica no tamanho atual (até o recomendado; acima dele, tudo
+  diminui na mesma proporção) e só o espaço que falta vai para o núcleo do perfil (`regras.escolher_ativos` e a trava
+  `server.proteger_mantidos`, que vale também para a carteira da IA). Venda só quando a classe passa do recomendado,
+  um papel passa de 10% da carteira ou a qualidade é muito ruim.
+- **Rede de segurança final:** se a carteira das regras (que preserva o que a pessoa tem) reprovar numa checagem que
+  bloqueia, vale o núcleo do perfil sem contar os ativos atuais, e a tela explica.
+- **IA:** resposta que concentra mais de 10% num papel novo ou sai mais de 10 pontos do perfil é descartada inteira.
+- **Simulador do passado** (regra 5), antes e depois, dados reais: conservador R$ 476.634 -> R$ 476.715; moderado
+  R$ 525.370 -> R$ 527.103; arrojado R$ 606.015 -> R$ 611.359; mesmas quedas. A mudança veio dos testes de precipitação,
+  não do resultado do passado.
+- **Testes novos** em `testes/test_rigor.py`: carteiras com ativos de toda a B3 (nenhuma compra indevida), "seguiu a
+  recomendação e perguntou de novo" sem ordem de venda (também com 2% de desvio) e venda só na direção certa.
 
 ## Prova rigorosa das sugestões de investimento (29/11/2026)
 
