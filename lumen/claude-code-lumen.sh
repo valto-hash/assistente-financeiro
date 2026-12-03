@@ -9,5 +9,6 @@ command -v claude >/dev/null 2>&1 || { echo "Instale o Claude Code oficial: npm 
 unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX ANTHROPIC_API_KEY
 export ANTHROPIC_BASE_URL="$LUMEN_URL" ANTHROPIC_AUTH_TOKEN="$CHAVE"
 export CLAUDE_CODE_MAX_CONTEXT_TOKENS=${CONTEXTO:-32768}   # igual ao OLLAMA_CONTEXT_LENGTH do Ollama
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=lumen-rapido          # tarefas pequenas num modelo leve (o Lumen escolhe qual)
 export DISABLE_TELEMETRY=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 exec claude --model "${MODELO:-lumen}" "$@"

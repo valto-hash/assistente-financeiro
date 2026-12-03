@@ -507,7 +507,12 @@ def criar_app(banco: Banco | None = None, motor=None, transporte_web=None, chave
         instalados = [m["nome"] for m in await nucleo.modelos_instalados()]
         if pedido in instalados:
             return pedido
-        return await nucleo.resolver_modelo()  # "claude-...", "lumen" ou desconhecido: o modelo escolhido no Lumen
+        principal = await nucleo.resolver_modelo()  # o modelo escolhido no Lumen
+        # O Claude Code usa um modelo "haiku" para tarefas pequenas (títulos, resumos): mandamos para um modelo
+        # menor e rápido, para não gastar o modelo forte com isso.
+        if any(p in (pedido or "").lower() for p in ("haiku", "small", "fast", "mini", "rapido", "rápido")):
+            return await nucleo.modelo_rapido(principal)
+        return principal  # "claude-...", "lumen" ou desconhecido: o modelo forte escolhido
 
     def _erro_anthropic(msg: str, status: int = 400, tipo: str = "invalid_request_error"):
         return JSONResponse({"type": "error", "error": {"type": tipo, "message": msg}}, status_code=status)

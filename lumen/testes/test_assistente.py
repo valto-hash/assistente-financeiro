@@ -697,3 +697,18 @@ def test_bloqueia_quem_chuta_a_chave(tmp_path):
         assert cli.get("/api/estado", headers={"X-Chave": f"errada{i}"}).status_code == 401
     assert cli.get("/api/estado", headers={"X-Chave": "outra"}).status_code == 429
     assert cli.get("/api/estado", headers={"X-Chave": CHAVE}).status_code == 429  # até esfriar (10 min)
+
+
+def test_claude_code_usa_modelo_leve_nas_tarefas_pequenas(tmp_path):
+    falso = FalsoComAnthropic(modelos=("qwen3:14b", "qwen3:4b"), tamanhos={"qwen3:14b": 9e9, "qwen3:4b": 2.5e9})
+    banco = Banco(tmp_path / "t.db")
+    banco.salvar_ajustes({"aprender_sozinho": False})
+    cli = TestClient(criar_app(banco=banco, motor=MotorOllama("http://o", httpx.MockTransport(falso)), chave=CHAVE,
+                               iniciar_tarefas=False))
+    h = {"x-api-key": CHAVE}
+    base = {"max_tokens": 20, "messages": [{"role": "user", "content": "oi"}]}
+    # trabalho principal: modelo forte
+    assert cli.post("/v1/messages", headers=h, json=dict(base, model="claude-sonnet-4-5")).json()["model"] == "qwen3:14b"
+    # tarefa de fundo do Claude Code: modelo leve
+    assert cli.post("/v1/messages", headers=h, json=dict(base, model="lumen-rapido")).json()["model"] == "qwen3:4b"
+    assert cli.post("/v1/messages", headers=h, json=dict(base, model="claude-3-5-haiku-20241022")).json()["model"] == "qwen3:4b"
