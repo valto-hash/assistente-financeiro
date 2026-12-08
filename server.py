@@ -217,10 +217,12 @@ def token_de(authorization):
 def auth(req, authorization):
     """Confere a sessão (cabeçalho Authorization: Bearer <token>) e devolve o id do usuário.
     Tokens têm 256 bits aleatórios: adivinhar é inviável, então sessão vencida não conta como tentativa."""
-    uid = usuarios.sessao_uid(token_de(authorization))
-    if not uid:
+    info = usuarios.sessao_info(token_de(authorization))
+    if not info:
         raise HTTPException(401, "sessão expirada; entre novamente")
-    return uid
+    if info["travada"]:
+        raise HTTPException(423, "App travado: digite o PIN para continuar.")
+    return info["uid"]
 
 
 def num(x):
@@ -3688,7 +3690,8 @@ def conta_eu(req: Request, authorization: str = Header("")):
 
 @app.post("/api/conta/sair")
 def conta_sair(req: Request, authorization: str = Header("")):
-    auth(req, authorization)
+    if not usuarios.sessao_info(token_de(authorization)):  # sair funciona também com o app travado pelo PIN
+        raise HTTPException(401, "sessão expirada; entre novamente")
     usuarios.encerrar_sessao(token_de(authorization))
     return {"ok": True}
 
@@ -3718,6 +3721,51 @@ def dois_fatores_desativar(req: Request, r: CodigoReq, authorization: str = Head
         falhou(req)
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- PIN do app (trava no aparelho, conferida aqui)
+
+class PinReq(BaseModel):
+    pin: str
+    minutos: int = 5
+
+
+@app.put("/api/conta/pin")
+def pin_definir(req: Request, r: PinReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: usuarios.definir_pin(uid, r.pin, r.minutos)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return usuarios.publico(uid)
+
+
+@app.delete("/api/conta/pin")
+def pin_remover(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    usuarios.remover_pin(uid)
+    return usuarios.publico(uid)
+
+
+@app.post("/api/conta/travar")
+def pin_travar(authorization: str = Header("")):
+    """O aparelho pede para travar (ao abrir o app ou ao voltar depois de alguns minutos). Funciona mesmo já travada."""
+    if not usuarios.sessao_info(token_de(authorization)):
+        raise HTTPException(401, "sessão expirada; entre novamente")
+    return {"travada": usuarios.travar(token_de(authorization))}
+
+
+class DestravarReq(BaseModel):
+    pin: str = ""
+
+
+@app.post("/api/conta/destravar")
+def pin_destravar(req: Request, r: DestravarReq, authorization: str = Header("")):
+    res = usuarios.destravar(token_de(authorization), r.pin)
+    if res == "ok":
+        return {"ok": True}
+    if res == "encerrada":
+        raise HTTPException(401, f"{usuarios.PIN_ERROS} PINs errados: por segurança, entre de novo com a sua senha.")
+    # sem falhou(req): o limite é por sessão (5 erros e ela acaba); contar por IP travaria o login da família no mesmo Wi-Fi
+    raise HTTPException(400, f"PIN errado. {res[1]} {'tentativa' if res[1] == 1 else 'tentativas'} antes de precisar da senha.")
 
 
 # ---------------------------------------------------------------- WhatsApp: lançar gastos por mensagem (API oficial da Meta)

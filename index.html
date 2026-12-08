@@ -140,6 +140,14 @@ details[open]>summary::before{transform:rotate(45deg)}
 .chips button{flex:0 0 auto;border:1px solid var(--line);background:var(--sf);color:var(--ink2);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
 .chips button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
 button.link{background:none;border:0;color:var(--acc);font:inherit;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:2px}
+#trava{position:fixed;inset:0;z-index:9999;background:var(--bg);display:grid;place-items:center;padding:24px 16px}
+.trava-box{width:min(340px,100%);display:grid;gap:12px;text-align:center;justify-items:center}
+.trava-box svg{width:40px;height:40px;color:var(--acc)}.trava-box h2{margin:0}.trava-box p{margin:0}
+.trava-box .btn{width:100%}
+.trava-pin{font:inherit;font-size:28px;letter-spacing:.4em;text-align:center;width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--sf);color:var(--ink);outline:none}
+.trava-pin:focus{border-color:var(--acc)}
+body.pin-travado{overflow:hidden}
+body.pin-travado>:not(#trava){visibility:hidden}
 .sel-lista{max-height:min(58vh,520px);overflow:auto;margin:8px -4px 0;padding:0 4px}
 .sel-grupo{position:sticky;top:0;background:var(--sf);z-index:1;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:10px 2px 6px;display:flex;align-items:center;gap:8px}
 .sel-item{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;width:100%;text-align:left;padding:10px 6px;border:0;border-bottom:1px solid var(--line2);background:none;color:var(--ink);font:inherit;cursor:pointer;border-radius:8px}
@@ -789,7 +797,11 @@ async function api(u, body, method) {
   const form = body instanceof FormData;
   const r = await fetch(u, {method: method || (body ? 'POST' : 'GET'), body: body && (form ? body : JSON.stringify(body)),
     headers: {Authorization: 'Bearer ' + sess, ...(form ? {} : {'Content-Type': 'application/json'})}});
-  if (r.status === 401 && sess) { sess = ''; rawSet('sessao', null); rawSet('aviso_sessao', '1'); location.reload(); throw new Error('Sessão expirada.'); }
+  if (r.status === 401 && sess) {
+    let d = ''; try { d = (await r.clone().json()).detail || ''; } catch {}
+    sess = ''; rawSet('sessao', null); rawSet('aviso_sessao', /PIN/.test(d) ? d : '1'); location.reload(); throw new Error('Sessão expirada.');
+  }
+  if (r.status === 423) { trava(); throw new Error('App travado: digite o PIN.'); }
   let j = {};
   try { j = await r.json(); } catch {}
   if (r.status === 402) { abrirPlanos(typeof j.detail === 'string' ? j.detail : ''); }
@@ -2960,6 +2972,7 @@ document.addEventListener('click', async e => {
   if (acao === 'modo') return trocarModo();
   if (acao === 'exportar') return exportarTudo();
   if (acao === '2fa') return doisFatores();
+  if (acao === 'pin') return configurarPin();
   if (acao === 'empresa') return go('empresa');
   if (acao === 'planilhas') return ask({title: 'Baixar planilhas', desc: 'Arquivos CSV, que abrem no Excel e no Google Planilhas.', ok: 'Fechar', cancelar: false,
     extraHtml: `<div class="menu-conta">${[['carteira', 'Carteira'], ['operacoes', 'Compras e vendas'], ['ir', 'Imposto de renda mês a mês'], ['gastos', 'Gastos e receitas']]
@@ -2993,6 +3006,7 @@ $('#btnConta').onclick = () => ask({title: eu?.nome || 'Minha conta', desc: eu?.
     <button class="btn" type="button" data-conta="senha">${eu?.tem_senha === false ? 'Criar uma senha' : 'Trocar senha'}</button>
     <button class="btn" type="button" data-conta="empresa">${eu?.empresa ? 'Minha empresa' : 'Versão para empresas (MEI, ME)'}</button>
     <button class="btn" type="button" data-conta="2fa">Verificação em duas etapas: ${eu?.dois_fatores ? 'ligada' : 'desligada'}</button>
+    <button class="btn" type="button" data-conta="pin">Senha do app (PIN): ${eu?.pin ? 'ligada' : 'desligada'}</button>
     <button class="btn" type="button" data-conta="planilhas">Baixar planilhas (Excel)</button>
     ${eu?.admin ? '<button class="btn" type="button" data-conta="exportar">Exportar todos os dados (admin)</button>' : ''}
     <button class="btn" type="button" data-conta="sair">Sair</button>
@@ -3366,6 +3380,71 @@ async function doisFatores() {
   try { await api('/api/conta/2fa/ativar', {codigo: v.c.trim()}); salvarEu(true); toast('Verificação em duas etapas ligada'); } catch (er) { toast(er.message); }
 }
 
+
+/* ---------- PIN do app: trava ao abrir e ao voltar depois de alguns minutos fora (o servidor recusa os dados até o PIN) ---------- */
+const ssGet = k => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const ssSet = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} };
+function precisaTravar() {
+  if (!eu?.pin || !sess) return false;
+  const saiu = +ssGet('saiu') || 0;
+  return !ssGet('destravado') || (saiu && Date.now() - saiu > (eu.pin_minutos || 5) * 60000);
+}
+let travaEspera = null;
+function trava(inicio = false) {
+  if ($('#trava')) return travaEspera;
+  ssSet('destravado', null);
+  if ($('#dlg')?.open) $('#dlg').close();
+  const travou = api('/api/conta/travar', {}).catch(() => {});
+  const el = document.createElement('div');
+  el.id = 'trava'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'travaT');
+  el.innerHTML = `<form class="trava-box" novalidate>${ICON.cadeado}<h2 id="travaT">App travado</h2>
+    <p class="mut sm">Digite o seu PIN para ver suas finanças.</p>
+    <input class="trava-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN">
+    <p id="travaErr" class="err-box sm" role="alert" hidden></p>
+    <button class="btn primary" type="submit">Destravar</button>
+    <button class="btn ghost" type="button" data-trava-sair>Esqueci o PIN: entrar com a senha</button></form>`;
+  document.body.appendChild(el); document.body.classList.add('pin-travado');
+  const f = $('form', el), err = $('#travaErr', el);
+  setTimeout(() => $('input', el).focus(), 50);
+  travaEspera = new Promise(res => {
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const pin = $('input', el).value.trim();
+      if (!/^\d{4,8}$/.test(pin)) { err.textContent = 'O PIN tem de 4 a 8 números.'; err.hidden = false; return; }
+      const b = $('button[type=submit]', el); b.disabled = true;
+      try { await travou; await api('/api/conta/destravar', {pin}); }
+      catch (er) { err.textContent = er.message; err.hidden = false; $('input', el).value = ''; b.disabled = false; return; }
+      ssSet('destravado', '1'); ssSet('saiu', null);
+      if (!inicio) return location.reload();  // dados frescos depois de destravar
+      el.remove(); document.body.classList.remove('pin-travado'); travaEspera = null; res();
+    };
+    $('[data-trava-sair]', el).onclick = () => sair(false);
+  });
+  return travaEspera;
+}
+document.addEventListener('visibilitychange', () => {
+  if (!eu?.pin || !sess) return;
+  if (document.hidden) { if (!$('#trava')) ssSet('saiu', String(Date.now())); return; }
+  if (precisaTravar()) trava(); else ssSet('saiu', null);
+});
+async function configurarPin() {
+  const salvar = u => { if (u) { eu = {...eu, ...u}; rawSet('eu', JSON.stringify(eu)); } };
+  if (eu?.pin) {
+    const v = await ask({title: 'Senha do app (PIN)', desc: `Ligada: o app trava ao abrir e depois de ${eu.pin_minutos || 5} min fora da tela.`, ok: 'Continuar',
+      fields: [{name: 'a', label: 'O que você quer fazer', type: 'select', value: 'trocar', options: [['trocar', 'Trocar o PIN ou o tempo'], ['desligar', 'Desligar o PIN']]}]});
+    if (!v) return;
+    if (v.a === 'desligar') { try { salvar(await api('/api/conta/pin', null, 'DELETE')); toast('PIN desligado'); } catch (er) { toast(er.message); } return; }
+  }
+  const v = await ask({title: eu?.pin ? 'Trocar o PIN' : 'Ligar a senha do app (PIN)', ok: 'Salvar',
+    desc: 'Quem pegar seu celular com o app aberto não vê seus dados sem o PIN: o servidor não entrega nada até o PIN certo. Cinco PINs errados encerram a sessão (aí só com a senha da conta).',
+    fields: [{name: 'p', label: 'PIN (4 a 8 números)', type: 'password', mode: 'numeric'}, {name: 'p2', label: 'Repita o PIN', type: 'password', mode: 'numeric'},
+      {name: 'm', label: 'Travar depois de quanto tempo fora do app', type: 'select', value: String(eu?.pin_minutos || 5),
+        options: [['1', '1 minuto'], ['5', '5 minutos'], ['15', '15 minutos'], ['30', '30 minutos'], ['60', '1 hora']]}],
+    validate: v => !/^\d{4,8}$/.test(v.p) ? 'O PIN precisa ter de 4 a 8 números.' : v.p !== v.p2 ? 'Os dois PINs não são iguais.' : ''});
+  if (!v) return;
+  try { salvar(await api('/api/conta/pin', {pin: v.p, minutos: +v.m}, 'PUT')); ssSet('destravado', '1'); toast('PIN ligado: o app trava ao abrir e quando você fica fora dele'); }
+  catch (er) { toast(er.message); }
+}
 
 /* ---------- previsão do saldo e conferência com o banco (aba Contas) ---------- */
 st.prev = null;
@@ -4057,8 +4136,11 @@ async function novoAlerta(t, preco) {
   registrarSW();
   const abaUrl = new URLSearchParams(location.search).get('aba');
   if (abaUrl) { rawSet('tab', abaUrl); history.replaceState(null, '', location.pathname); }
-  if (!sess || !eu) { await telaEntrar(raw('aviso_sessao') ? 'Sua sessão expirou. Entre de novo.' : ''); }
+  const loginAgora = !sess || !eu;
+  const avisoSessao = raw('aviso_sessao');
+  if (loginAgora) { await telaEntrar(avisoSessao ? (avisoSessao === '1' ? 'Sua sessão expirou. Entre de novo.' : avisoSessao) : ''); ssSet('destravado', '1'); }
   rawSet('aviso_sessao', null);
+  if (precisaTravar()) await trava(true);
   carregarLocal();
   renderConta(); renderPerfilChip();
   go(ABAS.includes(raw('tab')) ? raw('tab') : 'resumo');
@@ -4071,6 +4153,7 @@ async function novoAlerta(t, preco) {
   st.uni = w.universo || {};
   st.iaAtiva = !!w.ia; st.modelos = w.modelos || null; st.plano = w.plano || null; st.armaz = w.armazenamento || null; st.versao = w.versao || '';
   if (w.usuario) { eu = w.usuario; rawSet('eu', JSON.stringify(eu)); lembrarEu(eu); renderConta(); }
+  if (precisaTravar()) trava();  // o PIN foi ligado em outro aparelho: trava aqui também
   navigator.storage?.persist?.().catch(() => {});  // pede ao navegador para nunca apagar os dados guardados neste aparelho
   restaurarPlay();
   if (new URLSearchParams(location.search).get('assinatura') === 'mercadopago') {

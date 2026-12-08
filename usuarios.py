@@ -13,7 +13,8 @@ import armazem
 
 SESSAO_DIAS = 180
 COLECOES_DO_USUARIO = ["carteira", "contas", "financas", "avisos", "avisos_cfg", "avisos_estado", "niveis", "push",
-                       "perfil_teste", "plano", "gastos", "b3", "memoria", "operacoes", "whatsapp_usuario", "saldo_conta", "empresa"]
+                       "perfil_teste", "plano", "gastos", "b3", "memoria", "operacoes", "whatsapp_usuario", "saldo_conta", "empresa",
+                       "dividas", "irpf"]
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,}$")
 UID = re.compile(r"^[0-9a-f]{32}$")
 CODIGO_VALIDADE = 30 * 60
@@ -142,13 +143,29 @@ def criar_sessao(uid):
     return token
 
 
-def sessao_uid(token):
+def _sessao(token):
+    """(hash, dados da sessão, dados do usuário) de uma sessão válida, ou (None, None, None)."""
     if not token or len(token) > 200:
-        return None
-    s = armazem.ler("sessao", _hash_token(token))
+        return None, None, None
+    h = _hash_token(token)
+    s = armazem.ler("sessao", h)
     if not s or s["dados"].get("expira", 0) < time.time():
+        return None, None, None
+    u = armazem.ler("usuario", s["dados"]["uid"])
+    return (h, s["dados"], u["dados"]) if u else (None, None, None)
+
+
+def sessao_uid(token):
+    s = _sessao(token)[1]
+    return s["uid"] if s else None
+
+
+def sessao_info(token):
+    """uid e se a sessão está travada (o app travado pelo PIN não recebe dados até o PIN certo)."""
+    h, s, u = _sessao(token)
+    if not s:
         return None
-    return s["dados"]["uid"] if armazem.ler("usuario", s["dados"]["uid"]) else None
+    return {"uid": s["uid"], "travada": bool(s.get("travada") and u.get("pin"))}
 
 
 def encerrar_sessao(token):
@@ -159,6 +176,59 @@ def encerrar_todas(uid, exceto=None):
     for h, d in armazem.listar("sessao"):
         if d.get("uid") == uid and h != exceto:
             armazem.apagar("sessao", h)
+
+
+# ---------------------------------------------------------------- PIN do app (trava no aparelho, conferida pelo servidor)
+# O app trava ao abrir e ao voltar depois de alguns minutos fora da tela. Travada, a sessão não recebe dados (o servidor
+# responde 423) até o PIN certo. 5 PINs errados encerram a sessão: aí só entra quem souber a senha da conta.
+
+PIN = re.compile(r"^\d{4,8}$")
+PIN_MINUTOS = (1, 5, 15, 30, 60)
+PIN_ERROS = 5
+
+
+def definir_pin(uid, pin, minutos=5):
+    if not PIN.match(str(pin or "")):
+        raise ValueError("O PIN precisa ter de 4 a 8 números.")
+    if len(set(str(pin))) == 1 or str(pin) in "0123456789" or str(pin) in "9876543210":
+        raise ValueError("Escolha um PIN menos óbvio (nada de 1111 ou 1234).")
+    if minutos not in PIN_MINUTOS:
+        raise ValueError("Tempo para travar inválido.")
+    u = armazem.ler("usuario", uid)
+    if not u:
+        raise ValueError("Conta não encontrada.")
+    armazem.gravar("usuario", uid, {**u["dados"], "pin": hash_senha(str(pin)), "pin_minutos": minutos})
+
+
+def remover_pin(uid):
+    u = armazem.ler("usuario", uid)
+    if u:
+        armazem.gravar("usuario", uid, {k: v for k, v in u["dados"].items() if k not in ("pin", "pin_minutos")})
+
+
+def travar(token):
+    h, s, u = _sessao(token)
+    if s and u.get("pin") and not s.get("travada"):
+        armazem.gravar("sessao", h, {**s, "travada": True})
+    return bool(s and u.get("pin"))
+
+
+def destravar(token, pin):
+    """'ok', ('errado', tentativas restantes) ou 'encerrada' (5 erros: a sessão acaba)."""
+    h, s, u = _sessao(token)
+    if not s:
+        return "encerrada"
+    if not u.get("pin"):
+        return "ok"
+    if conferir_senha(str(pin or ""), u["pin"]):
+        armazem.gravar("sessao", h, {**{k: v for k, v in s.items() if k != "erros_pin"}, "travada": False})
+        return "ok"
+    erros = s.get("erros_pin", 0) + 1
+    if erros >= PIN_ERROS:
+        armazem.apagar("sessao", h)
+        return "encerrada"
+    armazem.gravar("sessao", h, {**s, "travada": True, "erros_pin": erros})
+    return ("errado", PIN_ERROS - erros)
 
 
 def eh_admin(uid):
@@ -173,7 +243,8 @@ def publico(uid):
     d = u["dados"]
     return {"id": uid, "nome": d["nome"], "email": d["email"], "google": bool(d.get("google")),
             "tem_senha": bool(d.get("senha")), "admin": d["email"] in admins(), "criado": d.get("criado"),
-            "dois_fatores": bool(d.get("totp_ativo")), "empresa": bool(armazem.ler("empresa", uid))}
+            "dois_fatores": bool(d.get("totp_ativo")), "empresa": bool(armazem.ler("empresa", uid)),
+            "pin": bool(d.get("pin")), "pin_minutos": d.get("pin_minutos", 5)}
 
 
 # ---------------------------------------------------------------- verificação em duas etapas (app autenticador, TOTP)
