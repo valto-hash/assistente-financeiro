@@ -145,10 +145,23 @@ def panorama(taxas, mercado):
 
 _NUM = r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?)"
 _MULT = r"(milh(?:ão|ao|ões|oes)|mil\b|k\b)"  # "milhão" antes de "mil", senão "mil" casa primeiro
-_DINHEIRO = re.compile(r"R\$\s*" + _NUM + r"(?:\s*" + _MULT + r")?|" + _NUM + r"\s*" + _MULT, re.I)
+_DINHEIRO = re.compile(r"R\$\s*" + _NUM + r"(?:\s*" + _MULT + r")?|" + _NUM + r"\s*" + _MULT + r"|"
+                       + _NUM + r"(?=\s*reais\b|\s*(?:por\s+m[eê]s|/\s*m[eê]s|ao\s+m[eê]s|mensa(?:l|is)\b|todo\s+m[eê]s))", re.I)
 _MENSAL = re.compile(r"^\s*(?:reais\s*)?(?:por\s+m[eê]s|/\s*m[eê]s|ao\s+m[eê]s|mensa(?:l|is)|todo\s+m[eê]s|a\s+cada\s+m[eê]s)", re.I)
-_PRAZO = re.compile(r"(\d+(?:,\d+)?)\s*(anos?|mes(?:es)?)\b", re.I)
-_ANO = re.compile(r"\b(?:em|até|ate|para|no fim de|no final de)\s+(20\d{2})\b", re.I)
+# prazo: "6 meses", "1 mês", "seis meses", "um ano e meio", "2 anos e meio". Antes, "1 mês" e números por extenso ficavam
+# sem prazo, e quem precisava do dinheiro em meses não tinha a proteção de prazo curto (tudo em renda fixa)
+_NUM_PAL = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "três": 3, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7,
+            "oito": 8, "nove": 9, "dez": 10, "onze": 11, "doze": 12, "quinze": 15, "dezoito": 18, "vinte": 20, "trinta": 30}
+_PRAZO = re.compile(r"\b(\d+(?:,\d+)?|" + "|".join(sorted(_NUM_PAL, key=len, reverse=True)) + r")\s*(anos?|m[eê]s(?:es)?)"
+                    r"(\s+e\s+meio)?\b"
+                    # "reserva de 6 meses de gastos" é o tamanho da reserva, não o prazo: lido como prazo, punha a
+                    # aposentadoria de quem já tem reserva toda em renda fixa
+                    r"(?!\s+(?:de|do|dos|da|das)\s+(?:gastos?|despesas?|custos?|sal[aá]rios?|renda|contas|or[cç]amento|"
+                    r"vida|reserva))", re.I)
+_MESES_ANO = {"janeiro": 1, "fevereiro": 2, "marco": 3, "março": 3, "abril": 4, "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
+              "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12}
+_ANO = re.compile(r"\b(?:em|até|ate|para|no fim de|no final de|antes de)\s+(?:(" + "|".join(_MESES_ANO) + r")\s+(?:de\s+)?)?"
+                  r"(20\d{2})\b", re.I)
 TIPOS = [  # (padrão, descrição, liquidez quando não há prazo)
     (r"reserva de emerg|emerg[eê]ncia", "Reserva de emergência", "ALTA"),
     (r"aposentad|aposentar|independ[eê]ncia financeira|renda passiva|viver de renda", "Aposentadoria e independência financeira", "BAIXA"),
@@ -174,7 +187,8 @@ def objetivo(texto):
     tipos = [(d, liq) for pad, d, liq in TIPOS if re.search(pad, low)]
     valor = aporte = 0.0
     for mt in _DINHEIRO.finditer(t):
-        num_, mult = (mt.group(1), mt.group(2)) if mt.group(1) else (mt.group(3), mt.group(4))
+        num_, mult = ((mt.group(1), mt.group(2)) if mt.group(1) else (mt.group(3), mt.group(4)) if mt.group(3)
+                      else (mt.group(5), None))  # o 3º jeito: "500 reais", "500 por mês"
         v = _valor(num_, mult)
         if _MENSAL.match(t[mt.end():mt.end() + 25]):
             aporte = aporte or v
@@ -183,13 +197,18 @@ def objetivo(texto):
     prazo = 0.0
     for mt in _PRAZO.finditer(t):
         antes = low[max(0, mt.start() - 12):mt.start()]
-        if re.search(r"(tenho|idade|com)\s*$", antes):  # "tenho 30 anos" é idade, não prazo
+        # "tenho 30 anos" e "aposentar aos 60 anos" são idade; "invisto há 3 anos", passado: nada disso é prazo
+        if re.search(r"(tenho|idade|com|aos|há|ha|faz|desde)\s*$", antes):
             continue
-        n = float(mt.group(1).replace(",", "."))
+        g = mt.group(1).lower()
+        n = _NUM_PAL[g] if g in _NUM_PAL else float(g.replace(",", "."))
+        n += 0.5 if mt.group(3) else 0  # "e meio"
         prazo = n if mt.group(2).lower().startswith("ano") else n / 12
         break
-    if not prazo and (ma := _ANO.search(t)):
-        prazo = max(int(ma.group(1)) - date.today().year, 0)
+    if not prazo and (ma := _ANO.search(t)):  # "em 2030", "até dezembro de 2027"
+        hoje = date.today()
+        mes = _MESES_ANO.get((ma.group(1) or "").lower())
+        prazo = max(int(ma.group(2)) - hoje.year + ((mes - hoje.month) / 12 if mes else 0), 0)
     reserva = any(d == "Reserva de emergência" for d, _ in tipos)
     principal = next((d for d, _ in tipos if d != "Reserva de emergência"), None) or ("Reserva de emergência" if reserva else "Seu objetivo")
     if prazo:
@@ -202,7 +221,10 @@ def objetivo(texto):
     partes = [f"Você quer: {principal.lower()}" if principal != "Seu objetivo" else
               "Você quer investir" if (valor or prazo or aporte) else "Não reconheci no texto um tipo de objetivo, prazo ou valor"]
     if valor: partes.append(f"juntando {brl(valor, 0)}")
-    if prazo: partes.append(f"em {br(prazo, 0 if prazo == int(prazo) else 1)} {'ano' if prazo == 1 else 'anos'}")
+    if prazo and prazo < 1:
+        meses = max(round(prazo * 12), 1)
+        partes.append(f"em {meses} {'mês' if meses == 1 else 'meses'}")
+    elif prazo: partes.append(f"em {br(prazo, 0 if prazo == int(prazo) else 1)} {'ano' if prazo == 1 else 'anos'}")
     if aporte: partes.append(f"investindo {brl(aporte, 0)} por mês")
     atencao = []
     if not prazo and principal not in ("Reserva de emergência",):
@@ -238,7 +260,13 @@ def alvo_classes(modelo, pan_classes, obj, momento=None):
         for c in risco: alvo[c] -= falta * alvo[c] / tot
         alvo["renda_fixa"] = meta_rf
 
-    if liq == "ALTA":
+    principal = str(((obj or {}).get("metas") or [{}])[0].get("descricao") or "").lower()
+    if liq == "ALTA" and re.search(r"reserva de emerg|emerg[eê]ncia", principal):
+        # a reserva é o dinheiro dos imprevistos: pode ser preciso amanhã, então nada em bolsa, ouro ou exterior (antes,
+        # o conservador com objetivo "reserva de emergência" recebia 10% fora da renda fixa)
+        levar_para_rf(100)
+        motivos.append("Reserva de emergência: tudo em renda fixa com resgate no mesmo dia, porque o dinheiro pode ser preciso a qualquer momento.")
+    elif liq == "ALTA":
         levar_para_rf(90)
         motivos.append("Você vai precisar do dinheiro em até 2 anos (ou a qualquer momento): quase tudo fica em renda fixa segura e com liquidez.")
     elif liq == "MEDIA":
@@ -470,26 +498,64 @@ def acao_mantido(i, peso_alvo, total, sinal, aporte_mensal=0):
     return "MANTER", f"Está dentro da faixa de tolerância do peso recomendado ({pct(peso_alvo)} ± {pct(faixa)}): mexer agora só geraria custos."
 
 
-def ir_venda(t, c, valor_venda, pl_pct, etfs):
-    """Estimativa simples do IR numa venda (regras gerais para pessoa física; confirme com um contador)."""
+ISENCAO_ACOES = 20000.0  # vendas de ações no mês (a soma de todas, não cada venda) até este valor: lucro isento
+REGRA_IR = {"acao": "ações pagam 15% sobre o lucro quando o total vendido em ações no mês passa de R$ 20 mil",
+            "etf": "ETFs e BDRs pagam 15% sobre o lucro, sem a isenção de R$ 20 mil",
+            "fii": "FIIs pagam 20% sobre o lucro, sem isenção",
+            "etf_rf": "ETFs de renda fixa têm de 15% a 25% sobre o lucro descontados na fonte",
+            "exterior": "o lucro no exterior paga 15%, apurado na declaração anual"}
+
+
+def _ganho(valor_venda, pl_pct):
+    return valor_venda * pl_pct / (100 + pl_pct) if pl_pct and pl_pct > 0 else 0.0
+
+
+def numeros_ir(valor_venda, pl_pct):
+    """Os números que uma estimativa de IR desta venda pode citar (lucro e o imposto a 15%, 20% e 25%)."""
+    g = _ganho(valor_venda, pl_pct)
+    return [g, g * .15, g * .2, g * .25]
+
+
+def ir_venda(t, c, valor_venda, pl_pct, tipo, vendas_acoes_mes=None, ja_vendido=0.0, fi_infra=False, bdr=False):
+    """Estimativa do IR numa venda, pelas regras gerais para pessoa física (confirme com um contador). tipo é o de
+    ir.tipo_ativo (acao, etf, etf_rf, fii ou None). Ações: a isenção de R$ 20 mil olha o TOTAL vendido em ações no mês
+    (vendas_acoes_mes = as vendas de ações deste plano + ja_vendido, as já registradas no app), não cada venda."""
     if valor_venda <= 0: return None
-    if c == "renda_fixa":
-        return "Renda fixa: IR de 22,5% a 15% sobre o rendimento, conforme o tempo aplicado (LCI e LCA são isentas)."
-    ganho = valor_venda * pl_pct / (100 + pl_pct) if pl_pct and pl_pct > 0 else 0
+    if fi_infra:
+        return "FI-Infra: o lucro na venda é isento de IR para pessoa física (Lei 12.431)."
+    if c == "renda_fixa" and tipo is None:
+        if t in ("LCI_LCA", "POUPANCA"):
+            return "LCI, LCA e poupança: o rendimento é isento de IR para pessoa física."
+        return "Renda fixa: IR de 22,5% a 15% sobre o rendimento, conforme o tempo aplicado, descontado no resgate."
     if t == "DOLAR":
         return "Dólar: ganho com a variação do câmbio pode ser tributado; confira as regras do seu caso."
+    regra = REGRA_IR["exterior" if t == "VOO" else tipo] if (t == "VOO" or tipo in REGRA_IR) else None
+    if pl_pct is None:  # sem o preço médio não dá para saber se há lucro: nunca dizer que não há imposto
+        return ("Sem o preço médio de compra, o app não sabe se há lucro nesta venda e não consegue estimar o IR: informe o "
+                "preço médio na carteira." + (f" Regra: {regra}." if regra else ""))
+    ganho = _ganho(valor_venda, pl_pct)
     if ganho <= 0:
-        return "Sem lucro nesta posição: não há IR na venda (o prejuízo pode abater ganhos futuros da mesma categoria)."
-    if c == "fii":
+        return "Sem lucro nesta posição: não há IR na venda" + (
+            "." if tipo == "etf_rf" else " (o prejuízo pode abater lucros futuros da mesma categoria).")
+    if tipo == "fii":
         return f"FII: 20% sobre o lucro, sem isenção. Lucro estimado de {brl(ganho)}, IR de ≈ {brl(ganho * .2)}."
     if t == "VOO":
         return f"Exterior: 15% sobre o lucro, apurado na declaração anual. IR de ≈ {brl(ganho * .15)} sobre lucro de {brl(ganho)}."
-    if t in etfs or c == "exterior":
-        return f"ETF: 15% sobre o lucro, sem a isenção de R$ 20 mil. IR de ≈ {brl(ganho * .15)} sobre lucro de {brl(ganho)}."
-    if valor_venda <= 20000:
-        return (f"Ações: vendas de até R$ 20 mil no mês são isentas. Se o total vendido no mês passar disso, "
-                f"15% sobre o lucro (≈ {brl(ganho * .15)}).")
-    return f"Ações: vendas acima de R$ 20 mil no mês pagam 15% sobre o lucro. IR de ≈ {brl(ganho * .15)} sobre lucro de {brl(ganho)}."
+    if tipo == "etf_rf":
+        return (f"ETF de renda fixa: de 15% a 25% sobre o lucro (conforme o prazo dos títulos do fundo), descontado na fonte, "
+                f"sem DARF. Lucro estimado de {brl(ganho)}: IR de ≈ {brl(ganho * .15)} a {brl(ganho * .25)}.")
+    if tipo != "acao":  # ETF de ações, de ouro (GOLD11) ou do exterior, e BDR: sem a isenção das ações
+        return (f"{'BDR' if bdr else 'ETF'}: 15% sobre o lucro, sem a isenção de R$ 20 mil. "
+                f"IR de ≈ {brl(ganho * .15)} sobre lucro de {brl(ganho)}.")
+    total = valor_venda + ja_vendido if vendas_acoes_mes is None else vendas_acoes_mes
+    partes = (["as outras vendas de ações deste plano"] if total - valor_venda - ja_vendido > 0.5 else []) + (
+        [f"{brl(ja_vendido)} já vendidos em ações neste mês, pelas operações registradas no app"] if ja_vendido > 0.5 else [])
+    soma = f", somando {' e '.join(partes)}" if partes else ""
+    if total <= ISENCAO_ACOES:
+        return (f"Ações: o total vendido em ações no mês fica em {brl(total)}{soma}, dentro do limite de R$ 20 mil: o lucro "
+                f"(≈ {brl(ganho)}) é isento de IR, desde que você não venda outras ações neste mês nem compre e venda no mesmo dia.")
+    return (f"Ações: o total vendido em ações no mês chega a {brl(total)}{soma}, acima de R$ 20 mil: 15% sobre o lucro. "
+            f"IR de ≈ {brl(ganho * .15)} sobre lucro de {brl(ganho)}.")
 
 
 def fatos_metricas(m, c):
@@ -515,10 +581,16 @@ def fatos_metricas(m, c):
     return fs
 
 
-def dica_isencao(t, c, venda, pl_pct, etfs):
-    """Ações (não ETFs) vendidas até R$ 20 mil no mês têm o lucro isento de IR: dividir a venda pode evitar o imposto."""
-    if c != "acao" or t in etfs or venda <= 20000 or not pl_pct or pl_pct <= 0:
+def dica_isencao(venda, pl_pct, tipo, vendas_plano, ja_vendido=0.0):
+    """Ações (não ETFs, BDRs nem FIIs): quem vende até R$ 20 mil em ações no mês, somando todas as vendas, tem o lucro
+    isento. Se as vendas de ações do plano (vendas_plano) mais as já feitas no mês passam disso, dividir em meses evita o
+    imposto. A conta é com o total do mês, não com cada venda (duas vendas de R$ 15 mil no mesmo mês pagam imposto)."""
+    if tipo != "acao" or venda <= 0 or not pl_pct or pl_pct <= 0 or vendas_plano + ja_vendido <= ISENCAO_ACOES:
         return None
-    meses = int(-(-venda // 20000))
-    ir = venda * pl_pct / (100 + pl_pct) * 0.15
-    return fato("Dica de IR", f"vender em {meses} meses (até R$ 20 mil por mês)", f"evita ≈ {brl(ir, 0)} de imposto")
+    folga = max(ISENCAO_ACOES - ja_vendido, 0.0)  # o que ainda cabe neste mês
+    meses = (1 if folga > 0 else 0) + int(-(-max(vendas_plano - folga, 0) // ISENCAO_ACOES))
+    quando = (f"em {meses} meses" if folga > 0 else
+              ("no mês que vem" if meses == 1 else f"em {meses} meses, a partir do mês que vem")
+              + " (as vendas deste mês já passam de R$ 20 mil)")
+    return fato("Dica de IR", f"vender as ações {quando}, até R$ 20 mil por mês somando todas as vendas de ações",
+                f"evita ≈ {brl(_ganho(venda, pl_pct) * .15, 0)} de imposto nesta venda")

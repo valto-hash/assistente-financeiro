@@ -241,6 +241,52 @@ notícias do mercado", que esperava o download do histórico de mais de 400 ativ
 - Na tela, a mensagem de carregamento troca também na aba Investir (antes ficava parada em "Lendo as notícias do
   mercado…"), e o horário do panorama sai na hora do Brasil (antes saía 3 horas adiantado).
 
+## Falhas achadas nos testes da sugestão de investimentos (08/12/2026)
+
+Bateria nova com casos extremos (entradas erradas, ativos repetidos, cotação que falha, preço velho, várias vendas no
+mesmo mês, objetivos escritos de jeitos diferentes) e um teste com cotações reais do Yahoo e da brapi, conferidas por
+fora do app. Cada falha virou uma regra conferida em `testes/test_rigor.py` (função `violacoes` e seção 10).
+
+**Falhas que podiam levar a uma ordem errada**
+
+- **A resposta de uma pessoa podia aparecer para outra:** a carteira recomendada ficava guardada por 30 minutos pela
+  carteira, sem dizer de quem era. Duas pessoas com a mesma carteira recebiam o texto montado com a memória da primeira.
+- **Mesmo ativo escrito duas vezes** ("petr4" e "PETR4", ou "PETR4F" do fracionário): um lote apagava o outro, e o
+  total e as vendas saíam errados. Agora viram uma posição só (quantidades somadas, preço médio ponderado).
+- **Parte da carteira fora das contas:** quando um ativo não cotava, tinha código inválido ou passava do limite do
+  plano, o app calculava as ordens com o total incompleto (podia mandar comprar o que a pessoa já tem demais). Agora
+  nenhuma ordem com valor ou quantidade é calculada até a carteira entrar inteira, e a tela diz o motivo
+  (`server.ordens_suspensas`).
+- **Preço velho:** a carteira sugerida usava o preço guardado da lista de ativos (até 12 horas antes), enquanto a
+  ordem usava o de agora. Os ativos que a pessoa tem usam o mesmo preço nos dois lugares, e os ativos novos, a
+  cotação do dia (`server.preco_hoje`, que não usa um último pregão que não dá para confirmar).
+- **Imposto de renda:** cada venda de ações era comparada sozinha com a isenção de R$ 20 mil; duas vendas de R$ 15 mil
+  apareciam como "isentas", mas juntas passam do limite. Agora conta o total do mês (as vendas do plano e as já
+  registradas no app) e sugere dividir entre os meses quando compensa. ETF de ouro (GOLD11) e BDR pagam 15% sem
+  isenção; FI-Infra é isento; sem o preço médio, o app não diz mais que "não há IR".
+- **Números inválidos:** quantidade negativa, preço médio negativo, "NaN", "Infinity" ou valores absurdos davam erro no
+  servidor ou entravam nas contas. Agora são recusados com uma mensagem em português dizendo qual campo corrigir.
+- **Objetivo:** "1 mês", "seis meses", "um ano e meio" e "até dezembro de 2027" ficavam sem prazo, e a proteção de prazo
+  curto (85% ou mais em renda fixa) não era aplicada. "Reserva de 6 meses de gastos" era lida como prazo de 6 meses e
+  deixava a aposentadoria toda em renda fixa; "aposentar aos 60 anos" virava prazo de 60 anos; "500 por mês" sem "R$"
+  não era entendido como aporte.
+- **Perfil:** "Arrojado" ou "arrojado " (com espaço) virava moderado sem aviso.
+- **Tesouro Prefixado:** o código tem 17 letras e a conferência de formato aceitava até 15. A simulação ignorava esse
+  título e a carteira salva no servidor o descartava.
+- **Carteira enorme:** sem limite, 300 ativos levavam a 300 análises e o servidor podia cortar a resposta no meio. O app
+  analisa até 80 de uma vez (`server.MAX_ATIVOS`) e avisa o que ficou de fora, sem calcular ordens.
+- **Reserva de emergência:** com esse objetivo, o perfil conservador recebia 10% em ações, ouro e exterior. A reserva é
+  o dinheiro dos imprevistos e agora fica toda em renda fixa com resgate no mesmo dia (os modelos dos perfis e o
+  simulador não mudam: eles não usam o objetivo).
+- **Estratégia guardada no aparelho que o perfil não oferece mais** ("Modelo do perfil, só ETFs e títulos", hoje igual à
+  recomendada): a tela dizia "Não consegui carregar os dados desta estratégia". Agora diz que é a mesma carteira.
+- **Tela:** com o plano suspenso, "Copiar plano" copiava um plano vazio (agora explica o motivo); no computador, o ícone
+  da linha "Cotações: N conferidas em duas fontes" ocupava a largura do quadro.
+
+**Teste com dados reais:** carteiras realistas (diversificada, concentrada, com dólar, VOO e fracionário, prazo curto,
+só caixa, FIIs com prefixado) contra as cotações de verdade, com os preços conferidos direto no Yahoo, cotas inteiras,
+valor = cotas x preço e os textos de imposto.
+
 ## Imposto de renda do salário, senha do app (PIN) e casa compartilhada (08/12/2026)
 
 - **Imposto de renda do salário** (`irpf.py`, aba Contas): com o salário bruto, o app mostra o INSS, o IR retido e o

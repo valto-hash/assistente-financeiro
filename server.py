@@ -8,10 +8,11 @@ import anthropic
 import requests, pandas as pd, yfinance as yf
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from email.message import EmailMessage
 
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel as _BaseModel, ConfigDict
+from pydantic import BaseModel as _BaseModel, ConfigDict, field_validator
 
 
 class BaseModel(_BaseModel):
@@ -45,7 +46,8 @@ import perfil as teste_perfil
 import planos
 import regras
 import usuarios
-from ativos import CATALOGO, CRIPTO, ETF_ACAO, ETF_EXT, ETF_RF, RF, SETOR, SO_ACOMPANHAR, UNITS, UNIVERSO, eh_individual
+from ativos import (BDRS, CATALOGO, CRIPTO, ETF_ACAO, ETF_EXT, ETF_RF, FI_INFRA, RF, SETOR, SO_ACOMPANHAR, UNITS, UNIVERSO,
+                    eh_individual)
 import simulacao as sim
 
 load_dotenv()
@@ -83,6 +85,22 @@ async def cabecalhos_seguranca(req, chamar):
     if req.url.scheme == "https" or req.headers.get("x-forwarded-proto") == "https":
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
     return resp
+
+
+CAMPOS = {"qtd": "quantidade", "pm": "preço médio", "saldo": "saldo", "pct": "taxa", "renda": "proventos por mês",
+          "venc": "vencimento"}
+
+
+@app.exception_handler(RequestValidationError)
+async def entrada_invalida(req, exc):
+    """Valor que não é número (ou é NaN/infinito) vira uma mensagem em português. A resposta padrão repetia o valor
+    recebido, e um infinito na resposta quebrava o servidor (erro 500) em vez de recusar o pedido."""
+    onde = []
+    for e in exc.errors()[:3]:
+        loc = [str(x) for x in e.get("loc", ())[1:]]
+        if loc: onde.append(" ".join(CAMPOS.get(x, x) for x in loc)[:60])
+    return JSONResponse({"detail": "Algum valor enviado não é um número válido" + (f" ({'; '.join(onde)})" if onde else "")
+                                   + ". Confira os números e tente de novo."}, status_code=422)
 
 
 cache, fails = {}, {}  # as posições chegam do aparelho a cada pedido; a cópia salva da carteira fica em armazem.py
@@ -155,11 +173,21 @@ class AnReq(BaseModel):
     pos: Pos = Pos()
 
 
+def _perfil_txt(v):
+    """'Arrojado', ' arrojado ' e 'ARROJADO' são o mesmo perfil. Antes, qualquer diferença de maiúscula ou espaço virava
+    'moderado' sem aviso, e a pessoa arrojada (ou conservadora) recebia a carteira de outro perfil."""
+    return " ".join(v.split()).lower() if isinstance(v, str) else v
+
+
 class PortReq(BaseModel):
     pos: dict[str, Pos] = {}
     perfil: str = "não informado"
     objetivo: str = ""
     estrategia: str = "app"  # estratégia escolhida pela pessoa (estrategias.py); "app" = a recomendada
+
+    @field_validator("perfil", "estrategia", mode="before")
+    @classmethod
+    def _limpa(cls, v): return _perfil_txt(v)
 
 
 class SimReq(BaseModel):
@@ -173,6 +201,56 @@ class SimReq(BaseModel):
 
 
 def norm(t): return t.strip().upper().replace(" ", "_")
+
+
+# até 24 caracteres: o maior código que o app usa é TESOURO_PREFIXADO (17); com 15, ele virava "código inválido"
+OKT = re.compile(r"^[A-Z0-9_.=-]{1,24}$")
+FRACIONARIO = re.compile(r"^([A-Z]{4}\d{1,2})F$")
+# limites de cada número de uma posição: acima disso é erro de digitação (ou pedido malicioso), não carteira de verdade
+LIMITES_POS = {"qtd": 1e10, "pm": 1e8, "saldo": 1e12, "pct": 1e4, "renda": 1e10}
+# ativos analisados de uma vez: acima disso a consulta demora tanto que o servidor corta no meio. O que passa fica fora
+# das contas e, como o total da carteira fica errado, o app não calcula ordens (ordens_suspensas)
+MAX_ATIVOS = 80
+
+
+def codigo(t):
+    """Código normalizado. O do mercado fracionário (PETR4F) é o mesmo ativo do lote (PETR4): o Yahoo não tem cotação
+    do fracionário, e contar os dois como ativos diferentes dividia a posição em duas."""
+    t = norm(t)
+    m = FRACIONARIO.match(t)
+    return m.group(1) if m and (m.group(1) in UNIVERSO or m.group(1) in CATALOGO) else t
+
+
+def conferir_numeros(t, p):
+    for k, lim in LIMITES_POS.items():
+        v = getattr(p, k)
+        if not math.isfinite(v) or v < 0 or v > lim:
+            raise HTTPException(400, f"{t}: o valor de {CAMPOS[k]} não é válido. Use um número de 0 a {regras.br(lim, 0)} e tente de novo.")
+
+
+def ler_posicoes(pos):
+    """Posições como chegaram → por código. Número negativo, infinito ou absurdo vira erro com o nome do ativo (nada de
+    carteira calculada em cima de um número errado). O mesmo ativo escrito de dois jeitos (petr4 e PETR4, ou PETR4F do
+    fracionário) é somado: antes um apagava o outro e as ordens saíam sobre só parte das cotas. Código que não é de ativo
+    fica de fora e volta na lista de inválidos (a carteira fica incompleta e o app não calcula ordens)."""
+    out, invalidos = {}, []
+    for t0, p in pos.items():
+        t = codigo(t0)
+        if not OKT.match(t):
+            # tira só o que é perigoso na tela (<, >, &, aspas, controle): o aviso mostra o código como a pessoa o vê
+            invalidos.append(re.sub(r"[<>&\"'`\\\x00-\x1f]", "", str(t0)).strip()[:20] or "?")
+            continue
+        conferir_numeros(t, p)
+        if t in out:
+            a = out[t]
+            q, saldo = a.qtd + p.qtd, a.saldo + p.saldo
+            pm_ok = (a.pm > 0 or not a.qtd) and (p.pm > 0 or not p.qtd)  # um lote sem preço médio: o médio do total é desconhecido
+            out[t] = Pos(qtd=q, pm=(a.qtd * a.pm + p.qtd * p.pm) / q if q and pm_ok else 0.0, saldo=saldo,
+                         pct=(a.pct * a.saldo + p.pct * p.saldo) / saldo if saldo else a.pct, renda=a.renda + p.renda,
+                         venc=min([x for x in (a.venc, p.venc) if x], default=None))
+        else:
+            out[t] = p
+    return out, invalidos
 
 
 def classe(t):
@@ -496,6 +574,17 @@ def metrics(t):
             "giro_dia": sim.giro_diario(bruto, h["Volume"]) if "Volume" in h and t not in YF else None,
             "serie": [round(float(x), 2) for x in c.iloc[::5].tolist() + [p]],
             "preco_nao_confirmado": bool(motivo_nc), "motivo_nao_confirmado": motivo_nc, "conferencia_preco": conf_p}
+
+
+def preco_hoje(t):
+    """Último preço de um ativo (guardado por 15 minutos), para calcular as cotas de um ativo novo. O preço das métricas de
+    todos os ativos vem do histórico guardado, que pode ter um dia: comprar cotas com ele errava a conta quando o preço
+    andou. Salto de mais de 40% no último pregão não é confirmado: sem preço, sem cotas."""
+    def calc():
+        c = yf.Ticker(YF.get(t, t + ".SA")).history(period="5d")["Close"].dropna()
+        conf_, suspeito = sim.ultimo_confirmado(c[c > 0])
+        return None if suspeito or not len(conf_) else round(float(conf_.iloc[-1]), 2)
+    return cached("hoje:" + t, 900, calc, ok=lambda v: v is not None, ttl_falha=120)
 
 
 def news(q, n=6):
@@ -1312,8 +1401,9 @@ def freio_venda(t, c, venda, total, m, ibov5):
     return out
 
 
-def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_ia, fonte, conf=None, aporte=0):
-    """O que fazer com cada ativo que você já tem, por quê, quanto movimentar e o IR estimado da venda."""
+def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_ia, fonte, conf=None, aporte=0, vendas_mes=0.0):
+    """O que fazer com cada ativo que você já tem, por quê, quanto movimentar e o IR estimado da venda (vendas_mes: o que
+    a pessoa já vendeu em ações neste mês, para a conta da isenção de R$ 20 mil)."""
     ia = {norm(str(x.get("ativo", ""))): x for x in acoes_ia if isinstance(x, dict)} if fonte == "ia" else {}
     out, ibov5 = [], queda_mercado()
     for i in itens:
@@ -1368,7 +1458,8 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
                                       "diferente do que você informou: confira (compra recente ou provento extra mudam a conta)"))
         fs += regras.fatos_metricas(m, c)[:4]
         if x and conf:  # checagem: número citado pela IA que não está nos dados troca a decisão e o texto pelos das regras
-            custo_ia = regras.ir_venda(t, c, venda, an.get("pl_pct"), ETF_ACAO | ETF_EXT) if venda else None
+            custo_ia = ([regras.ir_venda(t, c, venda, an.get("pl_pct"), irmod.tipo_ativo(t)), regras.numeros_ir(venda, an.get("pl_pct"))]
+                        if venda else None)
             locais = checagem.conhecidos(fs, custo_ia, dif, mov, cotas, pu, i, {k: v for k, v in an.items() if k != "noticias"})
             campos = [str(x.get(k, "")) for k in ("motivo", "porque", "contra") if str(x.get(k, "")).strip()]
             ruins = [n for txt in campos for n in checagem.suspeitos(txt, conf.base | locais)]
@@ -1384,14 +1475,11 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
             acao, x, mov, cotas, venda = "MANTER", {}, 0.0, None, 0
         elif acao in VENDAS and cotas is not None and qtd and cotas >= qtd - 1e-9:
             acao = "VENDER"  # o ajuste equivale a todas as cotas que você tem
-        if acao != "MANTER" and abs(mov) >= 1:
-            fs.append(regras.fato("Para chegar ao recomendado", (("resgatar " if mov < 0 else "aplicar ") if c == "renda_fixa" else
-                                                                 ("vender " if mov < 0 else "comprar "))
-                                  + (f"{qtd_txt(t, cotas)} ≈ " if cotas is not None else "") + regras.brl(abs(mov)),
-                                  f"{regras.brl(pu)} cada" if pu and t != "DOLAR" else ""))
-        custo = regras.ir_venda(t, c, venda, an.get("pl_pct"), ETF_ACAO | ETF_EXT) if venda else None
-        dica = regras.dica_isencao(t, c, venda, an.get("pl_pct"), ETF_ACAO | ETF_EXT | ETF_RF)
-        if dica: fs.append(dica)
+        if acao != "MANTER" and abs(mov) >= 1:  # logo depois do peso: é o que fazer (antes ia para o fim e podia ser cortado)
+            fs.insert(1, regras.fato("Para chegar ao recomendado", (("resgatar " if mov < 0 else "aplicar ") if c == "renda_fixa" else
+                                                                    ("vender " if mov < 0 else "comprar "))
+                                     + (f"{qtd_txt(t, cotas)} ≈ " if cotas is not None else "") + regras.brl(abs(mov)),
+                                     f"{regras.brl(pu)} cada" if pu and t != "DOLAR" else ""))
         renda_perdida = (renda * (venda / i["valor"]) if renda and venda and i["valor"] else 0)
         if renda_perdida >= 1:
             fs.insert(1, regras.fato("Renda que deixaria de entrar", regras.brl(renda_perdida) + " por mês",
@@ -1414,9 +1502,23 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
             contra += f" Você também deixa de receber cerca de {regras.brl(renda_perdida)} por mês de proventos."
         out.append({"ativo": t, "nome": i.get("nome", t), "classe": c, "acao": acao,
                     "motivo": (str(x.get("motivo", "")).strip() or motivo_r)[:320], "porque": porque, "contra": contra,
-                    "fatos": fs[:11], "custo": custo, "valor": round(mov, 2), "cotas": cotas, "preco_cota": round(pu, 2) if pu else None,
+                    "fatos": fs, "custo": None, "valor": round(mov, 2), "cotas": cotas, "preco_cota": round(pu, 2) if pu else None,
                     "fracionavel": pu is None or t in FRACIONAVEIS, "peso_atual": i["pct"], "peso_alvo": peso_alvo,
+                    "_venda": venda, "_pl": an.get("pl_pct"),
                     **freio_venda(t, c, venda if acao in VENDAS else 0, total, m, ibov5)})
+    # IR: a isenção de R$ 20 mil das ações olha o TOTAL vendido em ações no mês (todas as vendas deste plano + as já feitas),
+    # não cada venda. Antes, duas vendas de R$ 15 mil no mesmo mês apareciam como isentas.
+    tipos = {d["ativo"]: irmod.tipo_ativo(d["ativo"]) for d in out}
+    plano_acoes = sum(d["_venda"] for d in out if tipos[d["ativo"]] == "acao")
+    for d in out:
+        t, venda, pl = d["ativo"], d.pop("_venda"), d.pop("_pl")
+        if venda:
+            bdr = t in BDRS or (len(t) >= 6 and t[4:6] in ("32", "33", "34", "35", "39"))
+            d["custo"] = regras.ir_venda(t, d["classe"], venda, pl, tipos[t], vendas_mes + plano_acoes, vendas_mes, t in FI_INFRA, bdr)
+            if (dica := regras.dica_isencao(venda, pl, tipos[t], plano_acoes, vendas_mes)):
+                k = next((j for j, f in enumerate(d["fatos"]) if f["rotulo"] == "Para chegar ao recomendado"), 0)
+                d["fatos"].insert(k + 1, dica)
+        d["fatos"] = d["fatos"][:11]
     ordem = {"VENDER": 0, "REALIZAR_LUCRO": 1, "REDUZIR": 2, "AUMENTAR": 3, "MANTER": 4}
     return sorted(out, key=lambda d: (ordem.get(d["acao"], 5), -abs(d["valor"])))
 
@@ -1465,7 +1567,9 @@ def watchlist(req: Request, authorization: str = Header("")):
 @app.post("/api/analyze")
 def analyze_ep(req: Request, r: AnReq, authorization: str = Header("")):
     uid = auth(req, authorization)
-    t = norm(r.ticker)
+    t = codigo(r.ticker)
+    if not OKT.match(t): raise HTTPException(400, "Código de ativo inválido.")
+    conferir_numeros(t, r.pos)
     try: a = analyze(t, r.pos, IA_ATIVA and planos.premium(uid))
     except Exception as e: raise HTTPException(502, str(e))
     if r.pos.qtd > 0 and (a.get("alvo") or a.get("stop")):
@@ -1520,13 +1624,16 @@ def outlook(req: Request, authorization: str = Header("")):
 @app.post("/api/portfolio")
 def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
     uid = auth(req, authorization)
-    held = {norm(t): p for t, p in r.pos.items() if p.qtd > 0 or p.saldo > 0}
+    pos_n, invalidos = ler_posicoes(r.pos)
+    held = {t: p for t, p in pos_n.items() if p.qtd > 0 or p.saldo > 0}
     prem = planos.premium(uid)
     usar_ia = IA_ATIVA and prem  # a IA (que custa por uso) é do plano Premium
     cortados = []
     if not prem and len(held) > planos.GRATIS["ativos"]:  # plano grátis: só os primeiros ativos entram na análise
         cortados = list(held)[planos.GRATIS["ativos"]:]
         held = dict(list(held.items())[:planos.GRATIS["ativos"]])
+    excesso = list(held)[MAX_ATIVOS:]
+    held = dict(list(held.items())[:MAX_ATIVOS])
     perfil_ef = r.perfil if r.perfil in PERFIS else "moderado"
     objetivo = " ".join(r.objetivo.split())[:600]
     est = r.estrategia if r.estrategia in ESTRATEGIA_NOMES else estrategias.PADRAO
@@ -1536,8 +1643,12 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
     ent = memoria.entrada(perfil_ef if r.perfil in PERFIS else "não informado", objetivo, list(held), orc,
                           ESTRATEGIA_NOMES[est] if est != estrategias.PADRAO else
                           f"Recomendada pelo app, seguindo {ESTRATEGIA_NOMES[segue]}" if segue else None)
-    key = (f"p:{int(usar_ia)}:" + json.dumps({t: p.model_dump() for t, p in sorted(held.items())}) + r.perfil[:30] + "|" + objetivo +
-           f"|{orc['contas_mensais']}|{orc['reserva_meses']}|{orc['renda_mensal']}|e:{est}:{segue}")
+    vendas_mes = vendas_acoes_mes(uid)  # a isenção de R$ 20 mil olha o total vendido em ações no mês, não cada venda
+    # a resposta é de cada pessoa: a memória (o que mudou desde a recomendação anterior) e as vendas do mês entram nela.
+    # Sem o uid na chave, duas pessoas com a mesma carteira recebiam a resposta montada com a memória da outra.
+    key = (f"p:{int(usar_ia)}:{uid}:" + json.dumps({t: p.model_dump() for t, p in sorted(held.items())}) + r.perfil[:30] + "|" + objetivo +
+           f"|{orc['contas_mensais']}|{orc['reserva_meses']}|{orc['renda_mensal']}|e:{est}:{segue}|v:{vendas_mes}"
+           f"|f:{','.join(cortados + invalidos + excesso)}")
 
     def calc():
         with ThreadPoolExecutor(8) as ex:
@@ -1637,18 +1748,22 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         alvo_est = segue or (est if est != estrategias.PADRAO else None)
         if alvo_est:
             est_info = {"id": alvo_est, "nome": ESTRATEGIA_NOMES[alvo_est], "seguida": False, "motivo": None}
-            e = None
+            lista = None
             try:
-                e = next(x for x in estrategias_perfil(perfil_ef)["estrategias"] if x["id"] == alvo_est)
+                lista = estrategias_perfil(perfil_ef)["estrategias"]
             except Exception as ex:
                 print("estratégias indisponíveis:", repr(ex)[:200], flush=True)
-            if e is None:
+            e = next((x for x in lista or [] if x["id"] == alvo_est), None)
+            if lista is None:
                 est_info["motivo"] = "Não consegui carregar os dados desta estratégia agora."
+            elif e is None:  # escolha antiga (guardada no aparelho) que este perfil não oferece mais
+                est_info["motivo"] = (f"No perfil {perfil_ef}, a recomendada já usa só ETFs e títulos: é a mesma carteira."
+                                      if alvo_est == "modelo_fixo" else "Esta estratégia não está disponível para o seu perfil.")
             elif not e["cabe"]:
                 est_info["motivo"] = f"Ela não cabe no seu perfil: {e['motivo_nao_cabe']}"
             else:
                 obj_e = regras.objetivo(objetivo) if objetivo else None
-                bloq = [c for c in checagens_duras(e["ativos"], e["classes"], perfil_ef, obj_e, held, univ, _specs(e["ativos"], r.pos),
+                bloq = [c for c in checagens_duras(e["ativos"], e["classes"], perfil_ef, obj_e, held, univ, _specs(e["ativos"], pos_n),
                                                    e["classes"]) if c["bloqueia"]]
                 if bloq:
                     est_info["motivo"] = "Ela não passou na auditoria para você. " + " ".join(f"{c['titulo']}: {c['detalhe']}" for c in bloq)
@@ -1694,7 +1809,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             if objetivo and obj_da_ia:
                 obj_an, div_obj = conferir_objetivo(obj_an, objetivo)
             # auditoria antes de mostrar: se a carteira da IA não passar numa checagem que bloqueia, vale a das regras
-            bloq = [c for c in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos)) if c["bloqueia"]]
+            bloq = [c for c in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, pos_n)) if c["bloqueia"]]
             if div_obj:  # a carteira da IA foi montada sobre um prazo ou valor que a pessoa não escreveu
                 bloq.append({"titulo": "A IA entendeu o seu objetivo errado", "detalhe": "; ".join(div_obj) + "."})
             if bloq:
@@ -1724,9 +1839,9 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             if mem_cons and mem_cons["dias"] <= 30 and not any(m.startswith(("perfil", "o objetivo", "a estratégia")) for m in mem_cons["mudancas"]):
                 risco_ant = 100 - (mem_cons.get("anterior_comparavel") or mem_cons["anterior"]).get("renda_fixa", 0)  # já com a revisão do modelo
             otimizacao = otimizar_risco(pesos, alvo, perfil_ef, meta_p.get("valor_alvo") or 0, meta_p.get("prazo_anos") or 0,
-                                        total, aporte_p, pan, r.pos, risco_ant, (obj_an or {}).get("liquidez"))
+                                        total, aporte_p, pan, pos_n, risco_ant, (obj_an or {}).get("liquidez"))
             if otimizacao and any(c["bloqueia"] for c in checagens_duras(otimizacao["pesos"], otimizacao["alvo"], perfil_ef, obj_an, held, univ,
-                                                                         _specs(otimizacao["pesos"], r.pos))):
+                                                                         _specs(otimizacao["pesos"], pos_n))):
                 print("otimização descartada: a carteira otimizada não passou na auditoria", flush=True)
                 otimizacao = None  # rede de segurança: a carteira mostrada nunca pode reprovar numa checagem que bloqueia
             if otimizacao:
@@ -1736,7 +1851,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             # última rede de segurança: se a carteira das regras (que preserva o que você já tem) reprovar numa checagem que
             # bloqueia, vale o núcleo do perfil sem contar o que você tem (a carteira testada), e a tela explica
             proteger_mantidos(pesos, atual, total)
-            bloq_r = [c_ for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos)) if c_["bloqueia"]]
+            bloq_r = [c_ for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, pos_n)) if c_["bloqueia"]]
             if bloq_r:
                 pesos, motivos = regras.escolher_ativos(alvo, cand, {}, sinais, (obj_an or {}).get("liquidez"), ETF_ACAO | ETF_EXT | ETF_RF,
                                                         taxas.get("cdi") or 10.0, SETOR, None, NUCLEOS[perfil_ef], ESCOLHE_ATIVOS[perfil_ef])
@@ -1753,7 +1868,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         if fonte == "ia" and not ia_explica:  # com ia_explica, os pesos já são os das regras (a trava já passou neles)
             antes_trava = dict(pesos)
             proteger_mantidos(pesos, atual, total)  # trava única: nada de vender dentro de uma classe abaixo do recomendado
-            if any(c_["bloqueia"] for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, r.pos))):
+            if any(c_["bloqueia"] for c_ in checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, _specs(pesos, pos_n))):
                 pesos = antes_trava  # manter o que a pessoa tem faria a carteira reprovar: segurança vem primeiro
                 print("trava de manutenção desfeita: a carteira não passaria na auditoria", flush=True)
         reserva_ativo = garantir_reserva(pesos, motivos, alvo, atual, orc, total)
@@ -1781,12 +1896,16 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         ia_alertas = [str(x)[:240] for x in ia.get("alertas", [])] if conf else []
         if conf: ia_alertas = [x for x in ia_alertas if conf.ok(x, "alertas")]
         pesos = dict(sorted(pesos.items(), key=lambda kv: -kv[1]))
+        novos = [a for a in pesos if a not in analises and a not in RF]
+        with ThreadPoolExecutor(8) as ex:  # ativos novos: o preço de agora, não o do histórico guardado (que pode ter um dia)
+            hoje = dict(zip(novos, ex.map(lambda a: _seguro(preco_hoje, a), novos)))
         sugerida = []
         for a, w in pesos.items():
             m = univ.get(a) or {}
             an = analises.get(a, {})
             moeda = "USD" if a == "VOO" else "BRL"
-            preco = m.get("preco") or (an.get("metricas") or {}).get("preco")
+            # o que a pessoa tem: o mesmo preço do Resumo e das ordens (antes vinha das métricas guardadas e podia ser outro)
+            preco = (an.get("metricas") or {}).get("preco") if a in analises else None if m.get("preco_nao_confirmado") else hoje.get(a)
             if a in RF: preco = None
             cp = (an.get("metricas") or {}).get("conferencia_preco")
             if preco and not cp and a not in held: cp = conferir_preco(a, round(preco, 2))  # ativo novo: confere numa segunda fonte
@@ -1811,9 +1930,9 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
                                                f"{orc['reserva_meses']} meses de contas de {regras.brl(orc['contas_mensais'], 0)}"))
         aporte_m = ((obj_an or {}).get("aporte_mensal") or max(orc.get("sobra") or 0, 0))
         acoes = explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, ia.get("acoes", []) if fonte == "ia" else [],
-                                  fonte, conf, aporte_m)
+                                  fonte, conf, aporte_m, vendas_mes)
         # auditoria final (da IA ou das regras): checagens objetivas, comparação com planos consagrados e coerência
-        specs_f = _specs(pesos, r.pos)
+        specs_f = _specs(pesos, pos_n)
         chks = checagens_duras(pesos, alvo, perfil_ef, obj_an, held, univ, specs_f, plano_est["classes"] if plano_est else None)
         teste_cart = None
         try:
@@ -1857,8 +1976,20 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
         for i in itens:  # papel que negocia pouco: difícil de vender sem desconto numa crise
             if i["ticker"] not in etfs and (pl := regras.pouca_liquidez((analises.get(i["ticker"]) or {}).get("metricas"), i["classe"])):
                 alertas.append(f"{i['ticker']} {pl[0].lower() + pl[1:]}.")
-        alertas += [f"Não consegui cotar {t} agora; ele ficou fora das contas." for t in falhou]
+        alertas = ([f"Não consegui cotar {t} agora; ele ficou fora das contas." for t in falhou]
+                   + [f"O código '{t}' não é de um ativo que o app conhece e ficou fora das contas: corrija-o na carteira." for t in invalidos]
+                   + ([f"A carteira tem mais de {MAX_ATIVOS} ativos e o app analisa até {MAX_ATIVOS} de uma vez. Ficaram de fora: "
+                       f"{', '.join(excesso[:6])}{'…' if len(excesso) > 6 else ''}."] if excesso else [])
+                   + alertas)
+        suspensas = ordens_suspensas(falhou, invalidos, cortados, excesso)
+        if suspensas:  # sem o valor de tudo o que a pessoa tem, o total está errado: nenhuma ordem com quantidade
+            for d in acoes:
+                if d["acao"] != "MANTER":
+                    d.update(acao="MANTER", valor=0.0, cotas=None, custo=None, grande=False, esperar_24h=False, aviso_espera=None,
+                             motivo="Sem ordem por enquanto: a carteira não entrou inteira nas contas (veja o aviso acima).",
+                             fatos=[f for f in d["fatos"] if f["rotulo"] not in ("Para chegar ao recomendado", "Dica de IR")])
         return {"vazio": not held, "total": round(total, 2), "pl": round(sum(i["pl"] for i in itens), 2),
+                "ordens_suspensas": suspensas,
                 "classes": classes, "ativos": sorted(itens, key=lambda i: -i["valor"]),
                 "perfil": perfil_ef, "perfil_informado": r.perfil in PERFIS,
                 "alvo": alvo, "alvo_perfil": PERFIS[perfil_ef], "alvo_motivo": alvo_motivo,
@@ -1893,6 +2024,27 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
     return visao_gratis(res, cortados)
 
 
+def ordens_suspensas(falhou, invalidos, cortados, excesso=()):
+    """Por que o app não calcula quanto comprar e vender agora (None = calcula). Se um ativo da pessoa fica fora das contas
+    (sem cotação, código inválido, além do limite do plano grátis ou além de MAX_ATIVOS), o total da carteira está errado:
+    um plano de compra poderia mandar comprar o que ela já tem demais, ou vender o que falta."""
+    if not (falhou or invalidos or cortados or excesso): return None
+    partes = ([f"não consegui cotar {', '.join(falhou[:4])}{'…' if len(falhou) > 4 else ''} agora"] if falhou else []) + (
+        [f"o código {', '.join(invalidos[:3])} não é de um ativo que o app conhece"] if invalidos else []) + (
+        [f"no plano grátis só {planos.GRATIS['ativos']} ativos entram nas contas e ficaram de fora "
+         f"{', '.join(cortados[:4])}{'…' if len(cortados) > 4 else ''}"] if cortados else []) + (
+        [f"o app analisa até {MAX_ATIVOS} ativos de uma vez e ficaram de fora {', '.join(excesso[:4])}"
+         f"{'…' if len(excesso) > 4 else ''}"] if excesso else [])
+    remedio = " ".join(([("Tente de novo mais tarde ou confira o código.")] if falhou else [])
+                       + (["Corrija o código na carteira."] if invalidos else [])
+                       + ([f"Assine o Premium ou deixe até {planos.GRATIS['ativos']} ativos na carteira."] if cortados else [])
+                       + ([f"Junte ou tire da carteira os ativos que passam de {MAX_ATIVOS} (por exemplo, títulos pequenos "
+                           "do mesmo tipo)."] if excesso else []))
+    return (f"A carteira não entrou inteira nas contas: {'; '.join(partes)}. Sem o valor de tudo o que você tem, o total fica "
+            "errado e um plano de compra ou venda poderia mandar comprar o que você já tem demais. Por segurança, o app não "
+            f"calcula quanto comprar ou vender até a carteira entrar inteira. {remedio}")
+
+
 def visao_gratis(res, cortados):
     """Plano grátis: a carteira recomendada aparece, mas o quanto vender e comprar de cada ativo é do Premium."""
     r = copy.deepcopy(res)
@@ -1921,7 +2073,6 @@ def spec(a, p):
     return {"classe": c, "tipo": "mercado"}
 
 
-OKT = re.compile(r"^[A-Z0-9_.=-]{1,15}$")
 
 
 @app.post("/api/simulate")
@@ -2795,6 +2946,20 @@ def plano_imposto(uid):
     return irmod.planejar(movs, _precos_atuais(list(pos)))
 
 
+def vendas_acoes_mes(uid):
+    """Quanto a pessoa já vendeu em ações neste mês, pelas operações que o app conhece (planilha da B3 e as registradas
+    aqui): entra na conta da isenção de R$ 20 mil das vendas sugeridas. Se não der para ler, 0 (o texto do IR então só
+    soma as vendas do plano e avisa para não vender outras ações no mês)."""
+    try:
+        hoje = date.today().isoformat()
+        movs = [m for m in irmod.todas(uid, _b3(uid).get("movs", [])) if m["data"] <= hoje]
+        mes = next((m for m in irmod.apurar(movs)["meses"] if m["mes"] == hoje[:7]), None)
+        return round(float(mes["vendas_acoes"]), 2) if mes else 0.0
+    except Exception as e:
+        print("vendas do mês indisponíveis:", repr(e)[:200], flush=True)
+        return 0.0
+
+
 @app.get("/api/ir/planejar")
 def ir_planejar(req: Request, authorization: str = Header("")):
     return plano_imposto(auth(req, authorization))
@@ -3180,6 +3345,10 @@ def corretora_ep(req: Request, authorization: str = Header("")):
 class TestePessoalReq(BaseModel):
     perfil: str = "moderado"
     estrategia: str = "app"
+
+    @field_validator("perfil", mode="before")
+    @classmethod
+    def _limpa(cls, v): return _perfil_txt(v)
     inicial: float = 0
     mensal: float = 0
     anos: float = 10
