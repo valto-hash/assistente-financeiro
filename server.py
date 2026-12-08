@@ -35,6 +35,7 @@ import investimentos as inv
 import ir as irmod
 import rendafixa
 import dividas
+import irpf
 import memoria
 import referencias
 import simulador
@@ -2789,6 +2790,67 @@ def calc_avista(r: AvistaReq):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {**out, "cdi": cdi}
+
+
+class IrMensalReq(BaseModel):
+    bruto: float
+    tipo: str = "clt"
+    dependentes: int = 0
+    pensao: float = 0
+    previdencia: float = 0
+    inss_pago: float = 0
+    livro_caixa: float = 0
+
+
+class IrAnualReq(BaseModel):
+    rendimentos: float
+    ir_retido: float = 0
+    inss: float = 0
+    dependentes: int = 0
+    saude: float = 0
+    educacao: float = 0
+    pessoas_educacao: int = 1
+    pensao: float = 0
+    pgbl: float = 0
+    livro_caixa: float = 0
+
+
+def _irpf_calc(fn, entrada):
+    try:
+        return fn(**entrada) if entrada else None
+    except (TypeError, ValueError):
+        return None
+
+
+@app.get("/api/irpf")
+def irpf_ver(req: Request, authorization: str = Header("")):
+    """Imposto de renda do salário: o que a pessoa informou, as contas e o que os gastos do ano dizem (saúde, educação)."""
+    uid = auth(req, authorization)
+    x = irpf.ler(uid)
+    return {**x, "calc_mensal": _irpf_calc(irpf.mensal, x["mensal"]), "calc_anual": _irpf_calc(irpf.anual, x["anual"]),
+            "gastos": irpf.dos_gastos(gmod.ler(uid)["itens"]), "tipos": irpf.TIPOS, "ano": irpf.ANO}
+
+
+@app.post("/api/irpf/mensal")
+def irpf_mensal(r: IrMensalReq, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        out = irpf.mensal(**r.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    irpf.salvar(uid, "mensal", r.model_dump())
+    return out
+
+
+@app.post("/api/irpf/anual")
+def irpf_anual(r: IrAnualReq, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        out = irpf.anual(**r.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    irpf.salvar(uid, "anual", r.model_dump())
+    return out
 
 
 @app.get("/api/rendafixa/vencimentos")

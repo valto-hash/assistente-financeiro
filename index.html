@@ -139,6 +139,7 @@ details[open]>summary::before{transform:rotate(45deg)}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .chips button{flex:0 0 auto;border:1px solid var(--line);background:var(--sf);color:var(--ink2);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
 .chips button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+button.link{background:none;border:0;color:var(--acc);font:inherit;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:2px}
 .sel-lista{max-height:min(58vh,520px);overflow:auto;margin:8px -4px 0;padding:0 4px}
 .sel-grupo{position:sticky;top:0;background:var(--sf);z-index:1;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:10px 2px 6px;display:flex;align-items:center;gap:8px}
 .sel-item{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;width:100%;text-align:left;padding:10px 6px;border:0;border-bottom:1px solid var(--line2);background:none;color:var(--ink);font:inherit;cursor:pointer;border-radius:8px}
@@ -3665,8 +3666,8 @@ function renderContas() {
     : `<div class="card"><h2>Nenhuma conta neste mês</h2><p class="lead">Cadastre as contas que você paga todo mês (luz, água, internet, aluguel, cartão…) e o app avisa antes de cada vencimento. Quatro jeitos:</p>
         <ul class="ink2" style="padding-left:18px"><li><b>Adicionar conta:</b> digite nome, valor e vencimento.</li><li><b>Ler boleto:</b> cole a linha digitável e o app descobre valor, vencimento e banco.</li>
         <li><b>Enviar PDF ou foto</b> do boleto ou da fatura.</li><li><b>Achar contas no extrato:</b> envie o extrato do banco (OFX ou CSV) e o app identifica o que se repete todo mês.</li></ul></div>`}
-    <div id="dividasCard">${dividasHtml()}</div><div id="calcCard">${calcHtml()}</div>`;
-  ligarDividas(); if (!st.dividas) loadDividas(); ligarCalc();
+    <div id="dividasCard">${dividasHtml()}</div><div id="calcCard">${calcHtml()}</div><div id="irpfCard">${irpfHtml()}</div>`;
+  ligarDividas(); if (!st.dividas) loadDividas(); ligarCalc(); ligarIrpf(); if (!st.irpf) loadIrpf();
   $$('[data-mes]', el).forEach(b => b.onclick = () => mudarMes(+b.dataset.mes));
   ligarGastos(); if (!st.gastos[ymG(st.mesContas)]) loadGastos();
   ligarRapido(); ligarCartoes(); if (!st.cartoes) loadCartoes(); if (!st.wa) loadWa();
@@ -3765,6 +3766,102 @@ function ligarCalc() {
     try { c.res = await api('/api/calc/avista-parcelado', {avista: av, parcelas: n, valor_parcela: vp, primeira_hoje: c.hoje === 'sim'}); } catch (er) { c.res = {err: er.message}; }
     $('#calcCard').innerHTML = calcHtml(); ligarCalc();
   };
+}
+
+/* ---------- imposto de renda do salário e da declaração (regras de 2026) ---------- */
+st.irpf = null; st.irpfAba = 'mes'; st.irpfRes = {};
+async function loadIrpf() {
+  try { st.irpf = await api('/api/irpf'); st.irpfRes = {mes: st.irpf.calc_mensal, ano: st.irpf.calc_anual}; } catch (e) { st.irpf = {err: e.message}; }
+  renderIrpf();
+}
+function renderIrpf() { const el = $('#irpfCard'); if (el) { el.innerHTML = irpfHtml(); ligarIrpf(); } }
+const irIn = v => v == null || v === '' || !+v ? '' : (+v).toLocaleString('pt-BR', {maximumFractionDigits: 2});
+const irCampo = (nome, rotulo, valor, ph = '0,00', ajuda = '', pre = 'R$') => `<label class="fld"><span>${rotulo}${ajuda ? ` <small>${ajuda}</small>` : ''}</span>
+  <div class="inp">${pre ? `<i>${pre}</i>` : ''}<input name="${nome}" inputmode="decimal" value="${escRaw(irIn(valor))}" placeholder="${ph}"></div></label>`;
+function irpfHtml() {
+  const d = st.irpf, h = '<h2>Imposto de renda do salário</h2>';
+  if (!d) return `<div class="card">${h}${busy('Carregando…')}</div>`;
+  if (d.err) return `<div class="card">${h}<p class="err-box">${esc(d.err)}</p></div>`;
+  const aba = st.irpfAba, r = st.irpfRes[aba];
+  const chips = `<div class="chips" role="group" aria-label="Cálculo">${[['mes', 'Salário do mês'], ['ano', 'Declaração anual']].map(([k, t]) =>
+    `<button type="button" data-irab="${k}" aria-pressed="${aba === k}">${t}</button>`).join('')}</div>`;
+  const invest = soOrg() ? '' : '<p class="mut xs" style="margin:10px 0 0">O imposto das ações, FIIs e ETFs (DARF e declaração dos bens) fica na aba Ativos.</p>';
+  if (aba === 'mes') {
+    const m = d.mensal || {}, tipo = m.tipo || 'clt';
+    return `<div class="card">${h}<p class="lead sm">Quanto sai de INSS e de imposto do seu salário, já com a isenção de 2026 (quem ganha até 5 mil reais por mês não paga).</p>${chips}
+      <form id="irpfForm" class="rf-form" novalidate>
+        <label class="fld"><span>Tipo de renda</span><div class="inp"><select name="tipo">${Object.entries(d.tipos).map(([k, t]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>
+        ${irCampo('bruto', 'Rendimento bruto do mês', m.bruto, '6.000,00', 'antes dos descontos')}
+        ${irCampo('dependentes', 'Dependentes', m.dependentes, '0', '', '')}
+        ${irCampo('pensao', 'Pensão alimentícia paga', m.pensao, '0,00', 'judicial')}
+        ${irCampo('previdencia', 'Previdência privada (PGBL)', m.previdencia)}
+        ${tipo === 'autonomo' ? irCampo('inss_pago', 'INSS pago no mês', m.inss_pago) + irCampo('livro_caixa', 'Despesas do livro-caixa', m.livro_caixa, '0,00', 'com comprovante') : ''}
+        <div class="btns"><button class="btn primary" type="submit">Calcular</button></div></form>
+      ${r?.busy ? busy('Calculando…') : r?.err ? `<p class="err-box">${esc(r.err)}</p>` : r ? `
+        <div class="tiles"><div class="tile"><div class="l">INSS</div><div class="v tn">${M(r.inss)}</div><div class="d">${r.tipo === 'clt' ? 'tabela de 2026' : 'informado'}</div></div>
+          <div class="tile"><div class="l">Imposto de renda</div><div class="v tn">${M(r.ir)}</div><div class="d">${P(r.aliquota_efetiva * 100, 1, false)} do bruto</div></div>
+          <div class="tile main"><div class="l">${r.tipo === 'clt' ? 'Salário líquido' : 'Sobra depois do INSS e do IR'}</div><div class="v tn">${M(r.liquido)}</div><div class="d">de ${M(r.bruto)} bruto</div></div></div>
+        <div class="note ${r.ir > 0 ? '' : 'good'}">${r.ir > 0 ? ICON.info : ICON.check}<div>${esc(r.resumo)}</div></div>
+        <details class="mut xs"><summary>Como o app chegou nesse valor</summary><table class="tbl" style="margin-top:6px"><tbody>
+          <tr><td>Rendimento bruto</td><td>${M(r.bruto)}</td></tr>
+          <tr><td>${r.usa_simplificado ? 'Desconto simplificado (vale mais que as deduções)' : 'Deduções (INSS, dependentes, pensão, PGBL)'}</td><td>−${M(r.deducao_usada)}</td></tr>
+          <tr><td>Base do imposto</td><td>${M(r.base)}</td></tr>
+          <tr><td>Imposto pela tabela (faixa de ${P(r.aliquota_faixa * 100, 1, false)})</td><td>${M(r.imposto_tabela)}</td></tr>
+          <tr><td>Redução de 2026 (Lei 15.270)</td><td>−${M(r.reducao_2026)}</td></tr>
+          <tr><td><b>Imposto do mês</b></td><td><b>${M(r.ir)}</b></td></tr></tbody></table></details>
+        ${r.notas.map(n => `<p class="mut xs" style="margin:6px 0 0">${esc(n)}</p>`).join('')}` : ''}
+      ${invest}</div>`;
+  }
+  const a = d.anual || {}, g = d.gastos || {}, m = d.calc_mensal;
+  const sugestao = (g.saude || g.educacao) && !a.saude && !a.educacao ? `<p class="mut xs" style="margin:8px 0 0">Pelos seus gastos de ${g.ano}: saúde ${M(g.saude)}${g.saude_nao_deduz ? ` (mais ${M(g.saude_nao_deduz)} de farmácia e academia, que não deduzem)` : ''}, educação ${M(g.educacao)}${g.educacao_nao_deduz ? ` (mais ${M(g.educacao_nao_deduz)} de cursos livres e material, que não deduzem)` : ''}. <button type="button" class="link" id="irUsaGastos">Usar esses valores</button></p>` : '';
+  const doMes = m && !a.rendimentos ? `<p class="mut xs" style="margin:8px 0 0">Pelo salário do mês informado: cerca de ${M(m.bruto * 12)} no ano, ${M(m.ir * 12)} de imposto retido e ${M(m.inss * 12)} de INSS (sem o 13º). <button type="button" class="link" id="irUsaMes">Usar esses valores</button></p>` : '';
+  return `<div class="card">${h}<p class="lead sm">Simulação da declaração de ${d.ano + 1} (ano de ${d.ano}): completa ou simplificada, quanto pagar ou receber de restituição.</p>${chips}
+    <form id="irpfForm" class="rf-form" novalidate>
+      ${irCampo('rendimentos', 'Rendimentos tributáveis no ano', a.rendimentos, '72.000,00', 'salários, aluguéis, autônomo')}
+      ${irCampo('ir_retido', 'Imposto já retido ou pago', a.ir_retido, '0,00', 'no informe de rendimentos')}
+      ${irCampo('inss', 'INSS pago no ano', a.inss)}
+      ${irCampo('dependentes', 'Dependentes', a.dependentes, '0', '', '')}
+      ${irCampo('saude', 'Saúde', a.saude, '0,00', 'plano, médicos, dentista')}
+      ${irCampo('educacao', 'Educação', a.educacao, '0,00', 'escola, faculdade')}
+      ${irCampo('pessoas_educacao', 'Pessoas com educação', a.pessoas_educacao || '', '1', 'você e dependentes', '')}
+      ${irCampo('pensao', 'Pensão alimentícia paga', a.pensao, '0,00', 'judicial')}
+      ${irCampo('pgbl', 'PGBL', a.pgbl)}
+      ${irCampo('livro_caixa', 'Livro-caixa', a.livro_caixa, '0,00', 'autônomo')}
+      <div class="btns"><button class="btn primary" type="submit">Simular declaração</button></div></form>
+    ${doMes}${sugestao}
+    ${r?.busy ? busy('Calculando…') : r?.err ? `<p class="err-box">${esc(r.err)}</p>` : r ? `
+      <div class="tiles"><div class="tile ${r.melhor === 'completa' ? 'main' : ''}"><div class="l">Completa</div><div class="v tn">${M(r.completa.devido)}</div><div class="d">deduções de ${M(r.completa.deducao)}</div></div>
+        <div class="tile ${r.melhor === 'simplificada' ? 'main' : ''}"><div class="l">Simplificada</div><div class="v tn">${M(r.simplificada.devido)}</div><div class="d">desconto de ${M(r.simplificada.deducao)}</div></div>
+        <div class="tile"><div class="l">${r.saldo > 0 ? 'A pagar' : r.saldo < 0 ? 'A restituir' : 'Saldo'}</div><div class="v tn ${r.saldo > 0 ? 'dn' : r.saldo < 0 ? 'up' : ''}">${M(Math.abs(r.saldo))}</div><div class="d">já descontado o retido</div></div></div>
+      <div class="note ${r.saldo > 0 ? 'warn' : 'good'}">${r.saldo > 0 ? ICON.warn : ICON.check}<div>${esc(r.resumo)}</div></div>
+      ${r.notas.map(n => `<p class="mut xs" style="margin:6px 0 0">${esc(n)}</p>`).join('')}` : ''}
+    ${invest}</div>`;
+}
+function ligarIrpf() {
+  $$('[data-irab]').forEach(b => b.onclick = () => { st.irpfAba = b.dataset.irab; renderIrpf(); });
+  const f = $('#irpfForm'); if (!f) return;
+  const aba = st.irpfAba;
+  f.querySelector('select[name=tipo]')?.addEventListener('change', e => { st.irpf.mensal = {...lerIrpf(f), tipo: e.target.value}; renderIrpf(); });
+  $('#irUsaGastos')?.addEventListener('click', () => { const g = st.irpf.gastos; st.irpf.anual = {...lerIrpf(f), saude: g.saude, educacao: g.educacao}; renderIrpf(); });
+  $('#irUsaMes')?.addEventListener('click', () => { const m = st.irpf.calc_mensal;
+    st.irpf.anual = {...lerIrpf(f), rendimentos: +(m.bruto * 12).toFixed(2), ir_retido: +(m.ir * 12).toFixed(2), inss: +(m.inss * 12).toFixed(2), dependentes: st.irpf.mensal.dependentes || 0}; renderIrpf(); });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const x = lerIrpf(f);
+    if (aba === 'mes') st.irpf.mensal = x; else st.irpf.anual = x;
+    if (!(x[aba === 'mes' ? 'bruto' : 'rendimentos'] > 0)) { st.irpfRes[aba] = {err: aba === 'mes' ? 'Informe o rendimento bruto do mês (antes dos descontos).' : 'Informe os rendimentos tributáveis do ano.'}; renderIrpf(); return; }
+    st.irpfRes[aba] = {busy: true}; renderIrpf();
+    try {
+      st.irpfRes[aba] = await api(aba === 'mes' ? '/api/irpf/mensal' : '/api/irpf/anual', x);
+      if (aba === 'mes') st.irpf.calc_mensal = st.irpfRes.mes; else st.irpf.calc_anual = st.irpfRes.ano;
+    } catch (er) { st.irpfRes[aba] = {err: er.message}; }
+    renderIrpf();
+  };
+}
+function lerIrpf(f) {
+  const fd = new FormData(f), x = {};
+  for (const [k, v] of fd.entries()) x[k] = k === 'tipo' ? v : ['dependentes', 'pessoas_educacao'].includes(k) ? (parseInt(v, 10) || (k === 'pessoas_educacao' ? 1 : 0)) : (num(v) || 0);
+  return x;
 }
 
 async function editarConta(c = {}) {
