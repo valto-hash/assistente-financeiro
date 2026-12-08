@@ -14,7 +14,7 @@ import armazem
 SESSAO_DIAS = 180
 COLECOES_DO_USUARIO = ["carteira", "contas", "financas", "avisos", "avisos_cfg", "avisos_estado", "niveis", "push",
                        "perfil_teste", "plano", "gastos", "b3", "memoria", "operacoes", "whatsapp_usuario", "saldo_conta", "empresa",
-                       "dividas", "irpf"]
+                       "dividas", "irpf", "casa", "casa_de"]
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,}$")
 UID = re.compile(r"^[0-9a-f]{32}$")
 CODIGO_VALIDADE = 30 * 60
@@ -244,7 +244,8 @@ def publico(uid):
     return {"id": uid, "nome": d["nome"], "email": d["email"], "google": bool(d.get("google")),
             "tem_senha": bool(d.get("senha")), "admin": d["email"] in admins(), "criado": d.get("criado"),
             "dois_fatores": bool(d.get("totp_ativo")), "empresa": bool(armazem.ler("empresa", uid)),
-            "pin": bool(d.get("pin")), "pin_minutos": d.get("pin_minutos", 5)}
+            "pin": bool(d.get("pin")), "pin_minutos": d.get("pin_minutos", 5),
+            "casa": bool(armazem.ler("casa_de", uid) or ((armazem.ler("casa", uid) or {}).get("dados") or {}).get("membros"))}
 
 
 # ---------------------------------------------------------------- verificação em duas etapas (app autenticador, TOTP)
@@ -379,6 +380,8 @@ def excluir(uid):
     wa = ((armazem.ler("whatsapp_usuario", uid) or {}).get("dados") or {}).get("numero")
     if wa:
         armazem.apagar("whatsapp", wa)
+    import casa  # conta compartilhada: quem entrou sai; se for a dona, a casa passa para quem entrou primeiro
+    casa.ao_excluir(uid)
     for col in COLECOES_DO_USUARIO:
         armazem.apagar(col, uid)
     encerrar_todas(uid)

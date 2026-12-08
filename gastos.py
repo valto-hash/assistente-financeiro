@@ -99,8 +99,9 @@ def _categoria_valida(cat, valor):
     return cat if cat in (RECEITAS if valor > 0 else DESPESAS) else None
 
 
-def adicionar(uid, novos, origem="manual"):
-    """novos: [{data, descricao, valor, categoria?}]. Ignora os que já existem (mesma data, valor e descrição)."""
+def adicionar(uid, novos, origem="manual", por=None):
+    """novos: [{data, descricao, valor, categoria?}]. Ignora os que já existem (mesma data, valor e descrição).
+    por: primeiro nome de quem lançou, na conta compartilhada da casa."""
     d = ler(uid)
     vistos = {(x["data"], x["valor"], x.get("chave") or contas._chave(x["descricao"])) for x in d["itens"]}
     criados, repetidos = [], 0
@@ -115,6 +116,7 @@ def adicionar(uid, novos, origem="manual"):
         cat = _categoria_valida(x.get("categoria"), valor) or categoria_auto(desc, valor, d["regras"])
         it = {"id": uuid.uuid4().hex[:12], "data": dt.isoformat(), "descricao": desc, "valor": valor, "categoria": cat,
               "chave": k, "origem": origem, "criado": time.time()}
+        if por: it["por"] = por
         d["itens"].append(it)
         criados.append(it)
     _gravar(uid, d)
@@ -474,7 +476,7 @@ def adicionar_compra(uid, x):
         novos.append({"data": dk.isoformat(), "descricao": desc + (f" ({k + 1}/{n})" if n > 1 else ""), "valor": -v,
                       "categoria": x.get("categoria"), "_extra": {"cartao": c["id"], "fatura": fat, "vencimento": venc.isoformat(),
                                                                   "parcela": f"{k + 1}/{n}", "grupo": grupo}})
-    criados, _ = adicionar(uid, novos, origem=x.get("origem") or "cartao")
+    criados, _ = adicionar(uid, novos, origem=x.get("origem") or "cartao", por=x.get("por"))
     d = ler(uid)
     por_id = {i["id"]: i for i in d["itens"]}
     for it, nv in zip(criados, novos):

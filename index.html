@@ -245,6 +245,11 @@ details.estr-fora{margin-top:12px}
 #rapMic.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 .cartao{border-top:1px solid var(--line2);padding-top:10px;margin-top:10px}.cartao:first-of-type{border-top:0;margin-top:4px;padding-top:0}
 .cartao-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.cartao-h .mut{flex:1}
+.casa-cod{display:block;font-size:28px;font-weight:700;letter-spacing:.14em;text-align:center;padding:14px 8px;margin:4px 0 12px;border:1px dashed var(--line);border-radius:12px;background:var(--sf2);user-select:all;-webkit-user-select:all}
+.casa-lista{list-style:none;margin:0 0 12px;padding:0}
+.casa-lista li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line2)}
+.casa-lista li>span{min-width:0;overflow-wrap:anywhere}
+.lanc .por{display:block}
 code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 8px;border-radius:6px;background:var(--line2);word-break:break-all;user-select:all}
 .rf-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;margin-top:8px}.rf-form .btns{grid-column:1/-1;margin:0}
 .tbl-wrap{overflow-x:auto;margin:6px 0}
@@ -1290,7 +1295,7 @@ async function loadGastos(force) {
 function renderGastos() { const el = $('#gastosCard'); if (el) { el.innerHTML = gastosHtml(); ligarGastos(); } }
 function gastosHtml() {
   const ym = ymG(st.mesContas), g = st.gastos[ym], {ano, mes} = st.mesContas;
-  const cab = `<div class="mes-nav"><button class="btn" type="button" data-mes="-1" aria-label="Mês anterior">‹</button><h2>Gastos de ${MESES[mes]} de ${ano}</h2><button class="btn" type="button" data-mes="1" aria-label="Próximo mês">›</button></div>`;
+  const cab = `<div class="mes-nav"><button class="btn" type="button" data-mes="-1" aria-label="Mês anterior">‹</button><h2>Gastos de ${MESES[mes]} de ${ano}</h2><button class="btn" type="button" data-mes="1" aria-label="Próximo mês">›</button></div>${eu?.casa ? '<p class="mut xs" style="margin:2px 0 10px">Gastos da casa: todos da casa veem e lançam aqui.</p>' : ''}`;
   if (!g) return `<div class="card">${cab}${st.gastosErr ? `<p class="err-box">${esc(st.gastosErr)}</p>` : busy('Somando seus gastos…') + sk(3)}</div>`;
   const btns = `<div class="btns"><button class="btn primary" type="button" data-gnovo="-1">+ Gasto</button><button class="btn" type="button" data-gnovo="1">+ Receita</button>
     <button class="btn" type="button" id="gImp">${premium() ? '' : ICON.cadeado}Importar extrato ou fatura</button><button class="btn" type="button" id="gLim">Limites por categoria</button><button class="btn" type="button" data-exp="gastos">Baixar planilha</button></div>`;
@@ -1312,7 +1317,7 @@ function gastosHtml() {
   const porDia = {};
   g.itens.forEach(x => (porDia[x.data] ||= []).push(x));
   const dia = d => { const t = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', {weekday: 'long', day: 'numeric', month: 'long'}); return t[0].toUpperCase() + t.slice(1); };
-  const lancs = Object.entries(porDia).map(([d, xs]) => `<p class="dia-l">${dia(d)}</p>${xs.map(x => `<div class="lanc"><div class="ds"><b>${esc(x.descricao)}</b><button type="button" class="cat" data-gcat="${x.id}" aria-label="Categoria: ${esc(x.categoria)}. Trocar">${esc(x.categoria)} ▾</button></div>
+  const lancs = Object.entries(porDia).map(([d, xs]) => `<p class="dia-l">${dia(d)}</p>${xs.map(x => `<div class="lanc"><div class="ds"><b>${esc(x.descricao)}</b><button type="button" class="cat" data-gcat="${x.id}" aria-label="Categoria: ${esc(x.categoria)}. Trocar">${esc(x.categoria)} ▾</button>${x.por ? `<span class="por mut xs">lançado por ${esc(x.por)}</span>` : ''}</div>
       <span class="vl ${x.valor > 0 ? 'rec' : ''}">${x.valor > 0 ? '+' + M(x.valor) : M(-x.valor)}</span><button type="button" class="x" data-gdel="${x.id}" aria-label="Apagar ${esc(x.descricao)}">×</button></div>`).join('')}`).join('');
   const fora = g.investido || g.faturas ? `<p class="mut xs" style="margin:8px 0 0">${[g.investido ? `Aplicado: ${M(g.investido)}` : '', g.faturas ? `faturas de cartão pagas: ${M(g.faturas)}` : ''].filter(Boolean).join(' · ')}. Não entram em “Gastou”: aplicar é guardar dinheiro, e a fatura é a soma das compras do cartão (importe a fatura para ver em que você gastou).${g.fatura_ja_nos_gastos > 0 ? ` ${M(g.fatura_ja_nos_gastos)} dessa fatura já estão nos gastos, compra a compra, no mês em que você comprou: não saem de novo da sobra.` : ''}</p>` : '';
   const obsCls = {good: 'good', warn: 'warn', bad: 'warn', info: ''};
@@ -2973,6 +2978,7 @@ document.addEventListener('click', async e => {
   if (acao === 'exportar') return exportarTudo();
   if (acao === '2fa') return doisFatores();
   if (acao === 'pin') return configurarPin();
+  if (acao === 'casa') return abrirCasa();
   if (acao === 'empresa') return go('empresa');
   if (acao === 'planilhas') return ask({title: 'Baixar planilhas', desc: 'Arquivos CSV, que abrem no Excel e no Google Planilhas.', ok: 'Fechar', cancelar: false,
     extraHtml: `<div class="menu-conta">${[['carteira', 'Carteira'], ['operacoes', 'Compras e vendas'], ['ir', 'Imposto de renda mês a mês'], ['gastos', 'Gastos e receitas']]
@@ -2990,7 +2996,8 @@ document.addEventListener('click', async e => {
   if (acao === 'excluir') {
     const v = await ask({title: 'Excluir minha conta', desc: 'Apaga para sempre sua carteira, contas do mês, avisos e o seu acesso. Não dá para desfazer.',
       fields: [eu?.tem_senha === false ? {name: 's', label: 'Digite EXCLUIR para confirmar'} : {name: 's', label: 'Digite sua senha para confirmar', type: 'password'}],
-      extraHtml: st.plano?.fontes && Object.keys(st.plano.fontes).some(f => ['play', 'mercadopago'].includes(f)) ? '<p class="mut sm">Se você assina o Premium, cancele também no Google Play ou no Mercado Pago: excluir a conta não cancela a cobrança na loja.</p>' : '',
+      extraHtml: (eu?.casa ? '<p class="mut sm">Casa compartilhada: se foi você quem criou a casa, ela passa para quem entrou primeiro, com os gastos e as contas da casa. Se você entrou na casa de alguém, você sai dela e os dados da casa continuam lá.</p>' : '')
+        + (st.plano?.fontes && Object.keys(st.plano.fontes).some(f => ['play', 'mercadopago'].includes(f)) ? '<p class="mut sm">Se você assina o Premium, cancele também no Google Play ou no Mercado Pago: excluir a conta não cancela a cobrança na loja.</p>' : ''),
       ok: 'Excluir para sempre', validate: v => v.s ? '' : eu?.tem_senha === false ? 'Digite EXCLUIR.' : 'Digite sua senha.'});
     if (!v) return;
     try { await api('/api/conta', {senha: v.s}, 'DELETE'); } catch (er) { return toast(er.message); }
@@ -3000,6 +3007,7 @@ document.addEventListener('click', async e => {
 $('#btnConta').onclick = () => ask({title: eu?.nome || 'Minha conta', desc: eu?.email || '', ok: 'Fechar', cancelar: false,
   extraHtml: `${planoLinha()}<div class="menu-conta">
     ${st.plano?.assinatura_ligada === false ? '' : '<button class="btn primary" type="button" data-conta="planos">Planos e assinatura</button>'}
+    <button class="btn" type="button" data-conta="casa">Casa compartilhada (família): ${eu?.casa ? 'ligada' : 'desligada'}</button>
     <button class="btn" type="button" data-conta="modo">${soOrg() ? 'Mostrar também os investimentos' : 'Usar só organização e planejamento'}</button>
     ${soOrg() ? '' : '<button class="btn" type="button" data-conta="teste">Refazer o teste de perfil</button>'}
     <button class="btn" type="button" data-conta="backup">Backup da carteira</button>
@@ -3380,6 +3388,61 @@ async function doisFatores() {
   try { await api('/api/conta/2fa/ativar', {codigo: v.c.trim()}); salvarEu(true); toast('Verificação em duas etapas ligada'); } catch (er) { toast(er.message); }
 }
 
+
+/* ---------- casa compartilhada: gastos, cartões, contas do mês, orçamento e dívidas em comum (casa.py) ---------- */
+const quando = ts => new Date(ts * 1000).toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+function marcarCasa(c) { if (eu && eu.casa !== c.ativa) { eu = {...eu, casa: c.ativa}; rawSet('eu', JSON.stringify(eu)); } }
+async function abrirCasa() {
+  let c;
+  try { c = await api('/api/casa'); } catch (er) { return toast(er.message); }
+  marcarCasa(c);
+  const lista = c.ativa ? `<ul class="casa-lista">${c.pessoas.map(p => `<li><span><b>${esc(p.nome)}</b>${p.id === eu?.id ? ' <span class="mut xs">(você)</span>' : ''}${p.dona ? ' <span class="mut xs">· criou a casa</span>' : ''}</span>${c.sou_dona && !p.dona ? `<button type="button" class="btn ghost" data-casa-tirar="${escRaw(p.id)}" data-nome="${escRaw(p.nome)}">Remover</button>` : ''}</li>`).join('')}</ul>` : '';
+  const btns = [];
+  if (c.sou_dona && c.pessoas.length < c.max) btns.push(`<button class="btn primary" type="button" data-casa="convidar">${c.ativa ? 'Convidar mais alguém' : 'Convidar alguém da casa'}</button>`);
+  if (c.sou_dona && c.convite_expira) btns.push('<button class="btn" type="button" data-casa="cancelar">Cancelar o código enviado</button>');
+  if (!c.ativa) btns.push('<button class="btn" type="button" data-casa="entrar">Recebi um código: entrar na casa</button>');
+  if (!c.sou_dona) btns.push('<button class="btn perigo" type="button" data-casa="sair">Sair da casa</button>');
+  ask({title: 'Casa compartilhada', ok: 'Fechar', cancelar: false,
+    desc: `${c.ativa ? 'Vocês veem e lançam juntos' : 'Divida com quem mora com você'}: ${c.o_que}. Investimentos, imposto de renda, empresa e assinatura continuam de cada pessoa.`,
+    extraHtml: `${lista}${c.sou_dona && c.convite_expira ? `<p class="mut sm">Há um código de convite valendo até ${quando(c.convite_expira)}.</p>` : ''}<div class="menu-conta">${btns.join('')}</div>`});
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-casa],[data-casa-tirar]');
+  if (!b) return;
+  $('#dlg').close();
+  const acao = b.dataset.casa, recarregar = () => location.reload();  // gastos, contas e orçamento mudam todos de uma vez
+  try {
+    if (b.dataset.casaTirar) {
+      const v = await ask({title: `Remover ${b.dataset.nome}?`, ok: 'Remover', desc: `${b.dataset.nome} deixa de ver os gastos e as contas da casa e volta para os próprios dados. O que essa pessoa lançou na casa fica na casa.`});
+      if (!v) return abrirCasa();
+      await api('/api/casa/pessoas/' + encodeURIComponent(b.dataset.casaTirar), null, 'DELETE'); toast(`${b.dataset.nome} saiu da casa`); return abrirCasa();
+    }
+    if (acao === 'convidar') {
+      const r = await api('/api/casa/convite', {});
+      const txt = `Entre na minha casa no Assistente Financeiro: abra o app, toque na sua conta, em Casa compartilhada e em "Recebi um código". Código: ${r.codigo}`;
+      const v = await ask({title: 'Código de convite', ok: navigator.share ? 'Compartilhar' : 'Copiar', cancelar: true,
+        desc: 'Mande este código para a pessoa. Ela abre o app, toca na conta, em Casa compartilhada e em "Recebi um código".',
+        extraHtml: `<code class="casa-cod" aria-label="Código ${esc(r.codigo.split('').join(' '))}">${esc(r.codigo)}</code><p class="mut sm">Vale uma vez só, até ${quando(r.expira)}. Só convide quem mora com você: a pessoa vai ver e mexer nos gastos, nas contas e no orçamento da casa.</p>`});
+      if (!v) return;
+      if (navigator.share) return navigator.share({text: txt}).catch(() => {});
+      return (navigator.clipboard?.writeText(txt) || Promise.reject()).then(() => toast('Convite copiado'), () => toast('Código: ' + r.codigo));
+    }
+    if (acao === 'cancelar') { await api('/api/casa/convite', null, 'DELETE'); toast('Código cancelado'); return abrirCasa(); }
+    if (acao === 'entrar') {
+      const v = await ask({title: 'Entrar na casa', ok: 'Entrar',
+        desc: 'Você passa a ver e lançar nos gastos, cartões, contas do mês, orçamento e dívidas da casa. Os seus de agora não são apagados: ficam guardados e voltam se você sair da casa. Seus investimentos continuam só seus.',
+        fields: [{name: 'c', label: 'Código de convite', ph: 'ABCD-1234', upper: true}],
+        validate: v => (v.c || '').replace(/[^0-9a-z]/gi, '').length !== 8 ? 'O código tem 8 letras e números.' : ''});
+      if (!v) return;
+      await api('/api/casa/entrar', {codigo: v.c}); toast('Pronto: você está na casa'); return recarregar();
+    }
+    if (acao === 'sair') {
+      const v = await ask({title: 'Sair da casa?', ok: 'Sair da casa', desc: 'Você deixa de ver os gastos e as contas da casa e volta para os seus dados de antes. O que você lançou na casa fica na casa.'});
+      if (!v) return;
+      await api('/api/casa/sair', {}); toast('Você saiu da casa'); return recarregar();
+    }
+  } catch (er) { toast(er.message); }
+});
 
 /* ---------- PIN do app: trava ao abrir e ao voltar depois de alguns minutos fora (o servidor recusa os dados até o PIN) ---------- */
 const ssGet = k => { try { return sessionStorage.getItem(k); } catch { return null; } };

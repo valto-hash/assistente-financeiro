@@ -36,6 +36,7 @@ import ir as irmod
 import rendafixa
 import dividas
 import irpf
+import casa
 import memoria
 import referencias
 import simulador
@@ -1431,7 +1432,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
     est = r.estrategia if r.estrategia in ESTRATEGIA_NOMES else estrategias.PADRAO
     pad = _padroes().get(perfil_ef, {}) if est == estrategias.PADRAO else {}
     segue = pad.get("id") if pad.get("id") in ESTRATEGIA_NOMES and pad.get("id") != estrategias.PADRAO else None
-    orc = orcamento(uid)
+    orc = orcamento(casa.dono(uid))  # renda e contas da casa, quando a pessoa está numa conta compartilhada
     ent = memoria.entrada(perfil_ef if r.perfil in PERFIS else "não informado", objetivo, list(held), orc,
                           ESTRATEGIA_NOMES[est] if est != estrategias.PADRAO else
                           f"Recomendada pelo app, seguindo {ESTRATEGIA_NOMES[segue]}" if segue else None)
@@ -2048,12 +2049,12 @@ class FinancasReq(BaseModel):
 
 @app.get("/api/financas")
 def financas_ler(req: Request, authorization: str = Header("")):
-    return orcamento(auth(req, authorization))
+    return orcamento(casa.dono(auth(req, authorization)))
 
 
 @app.put("/api/financas")
 def financas_gravar(req: Request, r: FinancasReq, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     armazem.gravar("financas", uid, {"renda_mensal": round(min(max(r.renda_mensal, 0), 1e8), 2), "dia_renda": min(max(r.dia_renda, 0), 31),
                                      "reserva_meses": min(max(r.reserva_meses, 1), 24), "separar_contas": bool(r.separar_contas),
                                      "renda_origem": r.renda_origem if r.renda_origem in ("manual", "extrato") else "manual"})
@@ -2062,16 +2063,17 @@ def financas_gravar(req: Request, r: FinancasReq, authorization: str = Header(""
 
 @app.get("/api/contas")
 def contas_listar(req: Request, authorization: str = Header("")):
-    return {"itens": itens_contas(auth(req, authorization)), "categorias": cmod.CATEGORIAS}
+    return {"itens": itens_contas(casa.dono(auth(req, authorization))), "categorias": cmod.CATEGORIAS}
 
 
 @app.post("/api/contas")
 def contas_criar(req: Request, r: list[ContaReq], authorization: str = Header("")):
     uid = auth(req, authorization)
+    dono = casa.dono(uid)  # na conta compartilhada, vale o plano de quem lança ou da dona da casa
     novas = [limpar_conta(c) for c in r[:30]]
-    if not planos.premium(uid) and len(itens_contas(uid)) + len(novas) > planos.GRATIS["contas"]:
+    if not (planos.premium(uid) or planos.premium(dono)) and len(itens_contas(dono)) + len(novas) > planos.GRATIS["contas"]:
         raise HTTPException(402, f"No plano grátis dá para cadastrar até {planos.GRATIS['contas']} contas. Assine o Premium para cadastrar todas.")
-    d = avisos.atualizar("contas", uid, {"itens": []}, lambda d: d.update(itens=(d["itens"] + novas)[:200]))
+    d = avisos.atualizar("contas", dono, {"itens": []}, lambda d: d.update(itens=(d["itens"] + novas)[:200]))
     return {"itens": d["itens"]}
 
 
@@ -2089,12 +2091,12 @@ def _alterar_conta(uid, cid, fn):
 
 @app.put("/api/contas/{cid}")
 def contas_editar(cid: str, req: Request, r: ContaReq, authorization: str = Header("")):
-    return _alterar_conta(auth(req, authorization), cid, lambda it: limpar_conta(r, cid, it))
+    return _alterar_conta(casa.dono(auth(req, authorization)), cid, lambda it: limpar_conta(r, cid, it))
 
 
 @app.delete("/api/contas/{cid}")
 def contas_apagar(cid: str, req: Request, authorization: str = Header("")):
-    return _alterar_conta(auth(req, authorization), cid, lambda it: None)
+    return _alterar_conta(casa.dono(auth(req, authorization)), cid, lambda it: None)
 
 
 @app.post("/api/contas/{cid}/pagar")
@@ -2105,7 +2107,7 @@ def contas_pagar(cid: str, req: Request, r: PagarReq, authorization: str = Heade
         if r.pago: pg[r.mes] = {"em": date.today().isoformat(), "valor": round(r.valor if r.valor is not None else it["valor"], 2)}
         else: pg.pop(r.mes, None)
         return {**it, "pagamentos": dict(sorted(pg.items())[-36:])}
-    return _alterar_conta(auth(req, authorization), cid, f)
+    return _alterar_conta(casa.dono(auth(req, authorization)), cid, f)
 
 
 @app.post("/api/contas/ler-codigo")
@@ -2177,7 +2179,7 @@ async def contas_extrato(req: Request, arquivo: UploadFile = File(...), authoriz
         print("falha ao ler extrato:", repr(e), flush=True)
         trans = []
     if not trans: raise HTTPException(422, "Não reconheci este extrato. Exporte em OFX (recomendado) ou CSV com colunas de data, descrição e valor.")
-    existentes = itens_contas(uid)
+    existentes = itens_contas(casa.dono(uid))
     sug = cmod.recorrentes(trans)
     for x in sug:  # marca o que já está cadastrado (mesma categoria e valor parecido, ou mesmo nome)
         x["ja_cadastrada"] = any(cmod._chave(e["nome"]) == cmod._chave(x["nome"]) or
@@ -2211,7 +2213,7 @@ class GastoEdReq(BaseModel):
 def gastos_ver(req: Request, mes: str = "", authorization: str = Header("")):
     uid = auth(req, authorization)
     if mes and not re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", mes): raise HTTPException(400, "Mês inválido (use AAAA-MM).")
-    return {**gmod.resumo(uid, mes or None), "premium": planos.premium(uid)}
+    return {**gmod.resumo(casa.dono(uid), mes or None), "premium": planos.premium(uid)}
 
 
 @app.post("/api/gastos")
@@ -2220,10 +2222,11 @@ def gastos_criar(req: Request, r: list[GastoReq], authorization: str = Header(""
     if not 0 < len(r) <= 200: raise HTTPException(400, "Envie de 1 a 200 lançamentos.")
     try:
         comuns = [x.model_dump(exclude={"cartao", "parcelas"}) for x in r if not x.cartao]
-        criados = gmod.adicionar(uid, comuns)[0] if comuns else []
+        dono, por = casa.dono(uid), casa.autor(uid)
+        criados = gmod.adicionar(dono, comuns, por=por)[0] if comuns else []
         for x in r:
             if x.cartao:
-                criados += gmod.adicionar_compra(uid, x.model_dump())
+                criados += gmod.adicionar_compra(dono, {**x.model_dump(), "por": por})
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"criados": criados}
@@ -2235,13 +2238,15 @@ class RapidoReq(BaseModel):
 
 
 def lancar_texto(uid, texto, confirmar=True):
-    """Frase livre ("gastei 50 no mercado", "comprei TV 2400 em 10x no Nubank") -> lançamento."""
+    """Frase livre ("gastei 50 no mercado", "comprei TV 2400 em 10x no Nubank") -> lançamento (nos gastos da casa, se houver)."""
+    uid, por = casa.dono(uid), casa.autor(uid)
     x = gmod.interpretar(texto, date.today(), gmod.cartoes(uid))
     if not x:
         raise ValueError("Não encontrei o valor. Exemplo: \"gastei 52,90 no mercado ontem\".")
     if not confirmar:
         return {"entendido": x, "criados": []}
-    criados = gmod.adicionar_compra(uid, {**x, "origem": "rapido"}) if x.get("cartao") else gmod.adicionar(uid, [x], origem="rapido")[0]
+    criados = (gmod.adicionar_compra(uid, {**x, "origem": "rapido", "por": por}) if x.get("cartao")
+               else gmod.adicionar(uid, [x], origem="rapido", por=por)[0])
     return {"entendido": x, "criados": criados}
 
 
@@ -2265,13 +2270,13 @@ class CartaoReq(BaseModel):
 
 @app.get("/api/cartoes")
 def cartoes_ver(req: Request, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     return {"cartoes": gmod.faturas(uid)}
 
 
 @app.post("/api/cartoes")
 def cartoes_salvar(req: Request, r: CartaoReq, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     try:
         return gmod.salvar_cartao(uid, r.model_dump())
     except ValueError as e:
@@ -2280,7 +2285,7 @@ def cartoes_salvar(req: Request, r: CartaoReq, authorization: str = Header("")):
 
 @app.delete("/api/cartoes/{cid}")
 def cartoes_apagar(cid: str, req: Request, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     try: gmod.apagar_cartao(uid, cid)
     except KeyError: raise HTTPException(404, "Cartão não encontrado.")
     return {"ok": True}
@@ -2288,7 +2293,7 @@ def cartoes_apagar(cid: str, req: Request, authorization: str = Header("")):
 
 @app.put("/api/gastos/{gid}")
 def gastos_editar(gid: str, req: Request, r: GastoEdReq, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     try:
         it, n = gmod.editar(uid, gid, r.model_dump(exclude={"semelhantes"}), r.semelhantes)
     except KeyError:
@@ -2300,7 +2305,7 @@ def gastos_editar(gid: str, req: Request, r: GastoEdReq, authorization: str = He
 
 @app.delete("/api/gastos/{gid}")
 def gastos_apagar(gid: str, req: Request, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     try: gmod.apagar(uid, gid)
     except KeyError: raise HTTPException(404, "Lançamento não encontrado.")
     return {"ok": True}
@@ -2308,15 +2313,16 @@ def gastos_apagar(gid: str, req: Request, authorization: str = Header("")):
 
 @app.put("/api/gastos-limites")
 def gastos_limites(req: Request, r: dict[str, float], authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     return {"limites": gmod.definir_limites(uid, r)}
 
 
 @app.post("/api/gastos/importar")
 async def gastos_importar(req: Request, arquivo: UploadFile = File(...), authorization: str = Header("")):
     """Extrato do banco ou fatura do cartão (OFX ou CSV) -> lançamentos com categoria; não duplica o que já existe."""
-    uid = auth(req, authorization)
-    if not planos.premium(uid):
+    pessoa = auth(req, authorization)
+    uid = casa.dono(pessoa)
+    if not planos.premium(pessoa):
         raise HTTPException(402, "Importar o extrato do banco é do Premium.")
     conteudo = await arquivo.read(5 * 1024 * 1024 + 1)
     if len(conteudo) > 5 * 1024 * 1024: raise HTTPException(413, "Extrato maior que 5 MB.")
@@ -2326,7 +2332,7 @@ async def gastos_importar(req: Request, arquivo: UploadFile = File(...), authori
         print("falha ao ler extrato:", repr(e), flush=True)
         trans = []
     if not trans: raise HTTPException(422, "Não reconheci este extrato. Exporte em OFX (recomendado) ou CSV com colunas de data, descrição e valor.")
-    criados, repetidos = gmod.adicionar(uid, gmod.do_extrato(trans), origem="extrato")
+    criados, repetidos = gmod.adicionar(uid, gmod.do_extrato(trans), origem="extrato", por=casa.autor(pessoa))
     cats = {}
     for x in criados:
         if x["valor"] < 0: cats[x["categoria"]] = round(cats.get(x["categoria"], 0) - x["valor"], 2)
@@ -2424,7 +2430,7 @@ def b3_apagar(req: Request, authorization: str = Header("")):
 
 @app.get("/api/previsao")
 def previsao_ver(req: Request, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     return copiloto.previsao(uid, orcamento(uid), itens_contas(uid))
 
 
@@ -2434,7 +2440,7 @@ class SaldoReq(BaseModel):
 
 @app.post("/api/saldo")
 def saldo_conferir(req: Request, r: SaldoReq, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     try:
         conf = copiloto.conferir(uid, r.valor)
     except ValueError as e:
@@ -2445,11 +2451,12 @@ def saldo_conferir(req: Request, r: SaldoReq, authorization: str = Header("")):
 def contexto_pessoa(uid):
     """Os números da pessoa que as respostas podem usar (e contra os quais a resposta da IA é conferida)."""
     hoje = date.today()
-    orc = orcamento(uid)
-    g = gmod.resumo(uid)
-    prev = copiloto.previsao(uid, orc, itens_contas(uid))
+    dono = casa.dono(uid)  # organização: da casa; carteira e imposto: da pessoa
+    orc = orcamento(dono)
+    g = gmod.resumo(dono)
+    prev = copiloto.previsao(dono, orc, itens_contas(dono))
     pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
-    fat = [{**c, "faturas": [{k: f[k] for k in ("mes", "vencimento", "total")} for f in c["faturas"]]} for c in gmod.faturas(uid)]
+    fat = [{**c, "faturas": [{k: f[k] for k in ("mes", "vencimento", "total")} for f in c["faturas"]]} for c in gmod.faturas(dono)]
     em7 = (hoje + timedelta(days=7)).isoformat()
     ctx = {"hoje": hoje.isoformat(), "orcamento": orc,
            "gastos": {k: g[k] for k in ("mes", "receitas", "gastos", "saldo", "categorias", "tem_dados", "media_gastos_3m")},
@@ -2759,14 +2766,14 @@ class DividasReq(BaseModel):
 
 @app.get("/api/dividas")
 def dividas_ver(req: Request, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     x = dividas.ler(uid)
     return {**x, "plano": dividas.plano(x["itens"], x["extra"])}
 
 
 @app.put("/api/dividas")
 def dividas_salvar(r: DividasReq, req: Request, authorization: str = Header("")):
-    uid = auth(req, authorization)
+    uid = casa.dono(auth(req, authorization))
     try:
         x = dividas.salvar(uid, [i.model_dump() for i in r.itens], r.extra)
     except ValueError as e:
@@ -2830,7 +2837,7 @@ def irpf_ver(req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
     x = irpf.ler(uid)
     return {**x, "calc_mensal": _irpf_calc(irpf.mensal, x["mensal"]), "calc_anual": _irpf_calc(irpf.anual, x["anual"]),
-            "gastos": irpf.dos_gastos(gmod.ler(uid)["itens"]), "tipos": irpf.TIPOS, "ano": irpf.ANO}
+            "gastos": irpf.dos_gastos(gmod.ler(casa.dono(uid))["itens"]), "tipos": irpf.TIPOS, "ano": irpf.ANO}
 
 
 @app.post("/api/irpf/mensal")
@@ -2895,7 +2902,7 @@ def exportar(tipo: str, req: Request, authorization: str = Header("")):
                    ["vencimento", "pago_ou_recebido_em", "tipo", "descricao", "categoria", "cliente_ou_fornecedor", "valor_rs"])
     elif tipo == "gastos":
         txt = _csv([[g["data"], g["descricao"], g["valor"], g.get("categoria", ""), g.get("parcela", "")]
-                    for g in gmod.ler(uid)["itens"]], ["data", "descricao", "valor_rs", "categoria", "parcela"])
+                    for g in gmod.ler(casa.dono(uid))["itens"]], ["data", "descricao", "valor_rs", "categoria", "parcela"])
     else:
         raise HTTPException(404, "Tipo de exportação desconhecido.")
     return HTMLResponse(txt, media_type="text/csv; charset=utf-8",
@@ -3358,7 +3365,7 @@ def _verificar(uid):
                        f"{regras.pct(niv['alvo'].get(c, 0), 0)}. Veja o plano em Onde investir.", "investir")
     if cfg["contas"]:
         hoje = date.today()
-        for it in itens_contas(uid):
+        for it in itens_contas(casa.dono(uid)):
             for venc in vencimentos(it, hoje):
                 ym = venc.strftime("%Y-%m")
                 if (it.get("pagamentos") or {}).get(ym): continue
@@ -3372,7 +3379,7 @@ def _verificar(uid):
                 elif -5 <= dias < 0:
                     avisar(f"conta:{it['id']}:{ym}:atrasada", "conta", f"{it['nome']} venceu", f"Venceu em {venc:%d/%m}{valor} e ainda não foi marcada como paga.", "contas")
     if cfg["contas"]:  # limite de gasto por categoria: avisa ao passar de 80% e de 100% no mês
-        for a in gmod.alertas_limite(uid):
+        for a in gmod.alertas_limite(casa.dono(uid)):
             titulo = f"{a['categoria']}: passou do limite" if a["nivel"] == 100 else f"{a['categoria']}: {a['usado']}% do limite"
             avisar(f"gasto:{a['categoria']}:{a['mes']}:{a['nivel']}", "conta", titulo,
                    f"Você gastou R$ {br(a['valor'], 0)} de R$ {br(a['limite'], 0)} neste mês.", "contas")
@@ -3721,6 +3728,62 @@ def dois_fatores_desativar(req: Request, r: CodigoReq, authorization: str = Head
         falhou(req)
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- conta compartilhada da casa (casa.py)
+
+class CasaEntrarReq(BaseModel):
+    codigo: str
+
+
+@app.get("/api/casa")
+def casa_ver(req: Request, authorization: str = Header("")):
+    return casa.resumo(auth(req, authorization))
+
+
+@app.post("/api/casa/convite")
+def casa_convidar(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: cv = casa.convidar(uid)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {**casa.resumo(uid), **cv}
+
+
+@app.delete("/api/casa/convite")
+def casa_cancelar_convite(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    casa.cancelar_convite(uid)
+    return casa.resumo(uid)
+
+
+@app.post("/api/casa/entrar")
+def casa_entrar(req: Request, r: CasaEntrarReq, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    limitar(req)
+    try:
+        casa.entrar(uid, r.codigo[:40])
+    except PermissionError as e:
+        falhou(req)
+        raise HTTPException(400, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return casa.resumo(uid)
+
+
+@app.post("/api/casa/sair")
+def casa_sair(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: casa.sair(uid)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return casa.resumo(uid)
+
+
+@app.delete("/api/casa/pessoas/{pid}")
+def casa_remover(pid: str, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try: casa.remover(uid, pid)
+    except KeyError: raise HTTPException(404, "Esta pessoa não está na sua casa.")
+    return casa.resumo(uid)
 
 
 # ---------------------------------------------------------------- PIN do app (trava no aparelho, conferida aqui)
