@@ -177,6 +177,90 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Falhas corrigidas na parte financeira e o que veio dos concorrentes (08/12/2026)
+
+Contas conferidas com as regras de 2026 e com casos difíceis (fechamento no dia 30, virada do ano, parcelas, imposto).
+
+**Falhas corrigidas**
+
+- **Renda fixa:** o comparador não descontava o **IOF** dos resgates antes de 30 dias (tabela regressiva de 96% a 0%
+  do rendimento). Agora desconta, e o IR é calculado sobre o que sobra. LCI e LCA têm **prazo mínimo de 6 meses**
+  (regra do CMN desde 2025): abaixo disso aparecem como "Prazo curto demais" e não são escolhidas como a melhor. A
+  custódia de 0,2% ao ano do Tesouro agora incide sobre o saldo de cada mês (o Tesouro Selic é isento até R$ 10 mil).
+- **Imposto de renda:** ETFs de renda fixa (IMAB11, B5P211, FIXA11...) têm o IR **retido na fonte**: não entram mais no
+  DARF nem nas perdas a compensar (antes eram tratados como ações, com 15%). A declaração anual avisa sobre o **JCP com
+  17,5%** retido a partir de 2026 e sobre **dividendos acima de R$ 50 mil por mês da mesma empresa** (10% retidos sobre
+  o total, lei de 2025).
+- **MEI:** o limite sobe para R$ 110 mil em 2027 e R$ 140 mil a partir de 2028 (lei complementar de 2026). O app usa o
+  limite de cada ano e avisa a partir de outubro quando o do ano seguinte é maior.
+- **Cartão de crédito:** compra parcelada feita no dia do fechamento pulava uma fatura (29/01 com fechamento dia 30 dava
+  parcelas em fev, abr, abr). A fatura fechada **sumia** entre o fechamento e o vencimento, justamente quando ainda falta
+  pagar: agora continua contando no limite e na previsão do saldo até o pagamento ("Fatura do cartão") ou o vencimento.
+- **Lançamento por frase:** "3 vezes de 1.000,00" virava R$ 3,00; "10x de 240" virava R$ 240 em vez de R$ 2.400.
+- **Contagem dupla:** quem lançava as compras do cartão e também o pagamento da fatura via a fatura contada duas vezes
+  na sobra do mês e na previsão do saldo (a fatura nas contas do mês e no cartão). Agora conta uma vez só.
+- **Número inválido:** a API aceitava "NaN" e "Infinity" como valor. Um lançamento assim era gravado (no armazenamento em
+  arquivo) e depois a lista de gastos inteira daquela pessoa dava erro. Agora toda entrada recusa esses valores.
+- **Valores grandes no celular:** R$ 1.234.567,89 passava da borda dos quadros. Agora o número diminui até caber; quem
+  cabe continua do tamanho normal.
+
+**O que faltava em relação aos concorrentes (Mobills, Organizze, Olivia, Kinvo, Gorila)**
+
+- **Modo privado:** o olho no topo esconde todos os valores (útil em lugar público). Fica lembrado no aparelho.
+- **Dívidas e empréstimos:** a pessoa anota cada dívida (saldo, juros, parcela) e o app mostra em quantos meses quita e
+  quanto paga de juros pelos métodos avalanche (juros mais altos primeiro, menos juros) e bola de neve (menor saldo
+  primeiro), quanto economiza com um valor a mais por mês e avisos de parcela que nem cobre os juros ou de juros de
+  rotativo (`dividas.py`, aba Contas).
+- **À vista ou parcelado:** compara o desconto à vista com as parcelas "sem juros", deixando o dinheiro rendendo como
+  um CDB de 100% do CDI (já sem IR) até cada parcela, e mostra os juros escondidos no parcelado.
+- **Assinaturas:** o app encontra as cobranças que se repetem todo mês (streaming, academia, aplicativos), soma quanto
+  custam por mês e por ano e avisa quando o preço subiu.
+
+**O que ficou de fora, e por quê**
+
+- **Conexão automática com o banco (Open Finance):** exige contrato com um agregador autorizado (Pluggy, Belvo) e custa
+  por conta conectada. Enquanto isso, a importação de extrato (OFX, CSV) e o lançamento por frase cobrem o caso.
+
+A conta compartilhada e a senha do app (PIN) vieram logo depois: veja a seção seguinte.
+
+## Imposto de renda do salário, senha do app (PIN) e casa compartilhada (08/12/2026)
+
+- **Imposto de renda do salário** (`irpf.py`, aba Contas): com o salário bruto, o app mostra o INSS, o IR retido e o
+  líquido do mês, com as tabelas de 2026 (INSS da portaria de 2026; tabela mensal do IR com o desconto simplificado de
+  R$ 607,20 e R$ 189,59 por dependente) e a **redução da Lei 15.270/2025**: quem ganha até R$ 5 mil por mês não paga, e
+  a redução diminui aos poucos até R$ 7.350. A redução usa o rendimento tributável (o bruto), não a base depois das
+  deduções. Para autônomo ou aluguel, o mesmo cálculo vira o carnê-leão (DARF 0190), com o livro-caixa. A **declaração
+  anual** compara o modelo completo (dependentes, saúde, educação até R$ 3.561,50 por pessoa, pensão, PGBL até 12%) com o
+  simplificado (20%, até R$ 17.640 a partir do ano-calendário 2026), aplica a redução anual (até R$ 60 mil não paga,
+  some aos poucos até R$ 88.200) e diz se sobra imposto a pagar ou a restituir. Os gastos de Saúde e Educação lançados no
+  ano entram como sugestão, separando o que não deduz (farmácia, academia). Valores conferidos em `testes/test_irpf.py`.
+  O imposto dos investimentos continua no `ir.py` (DARF mensal e declaração dos bens).
+- **Senha do app (PIN):** quem pega o celular com o app aberto não vê as finanças. Com o PIN ligado, o app trava ao abrir
+  e ao voltar depois de 1 a 60 minutos fora da tela, e o **servidor** não entrega nenhum dado (responde 423) até o PIN
+  certo; não é só uma tela por cima. Cinco PINs errados encerram a sessão, e aí só entra quem sabe a senha da conta. A
+  trava é por aparelho. O PIN tem de 4 a 8 números, não pode ser óbvio (1111, 1234) e fica guardado só como hash. Os
+  erros de PIN não contam no limite de tentativas por IP, para não travar o login de quem usa o mesmo Wi-Fi.
+- **Casa compartilhada (família):** a pessoa gera um código de convite no menu da conta (8 letras, uso único, vale 48
+  horas, guardado só como hash) e quem mora com ela entra com o código. Daí em diante as duas veem e lançam nos mesmos
+  gastos, cartões, contas do mês, renda e reserva, dívidas e saldo conferido (`casa.py`); cada gasto mostra quem lançou e
+  os avisos de contas a vencer chegam a todos da casa. Investimentos, imposto de renda, empresa, assinatura e PIN
+  continuam de cada pessoa. Quem entra não perde nada: os próprios lançamentos ficam guardados e voltam se sair da casa.
+  Quem criou a casa pode remover alguém; se apagar a conta, a casa passa para quem entrou primeiro, com os dados da casa.
+  Até 6 pessoas por casa.
+
+## Para quem não pretende investir, e mais segurança nas contas (08/12/2026)
+
+- **"Você pretende investir?"**: o app pergunta na primeira entrada. Quem responde "não" usa uma versão só de organização
+  e planejamento: abas Resumo e Contas (gastos, lançamento por frase ou voz, contas do mês, cartões, previsão do saldo,
+  orçamento, reserva de emergência e "Pergunte ao app"). As abas de investimento somem e o app nem carrega dados de mercado.
+  A resposta fica na conta (`investe` em `/api/carteira`) e muda no menu da conta. Quem já tem investimentos anotados
+  continua com o app completo, sem ser perguntado.
+- **Senha e código do app autenticador**: além do limite por IP, 20 erros numa mesma conta a bloqueiam por 1 hora, de
+  qualquer IP. O IP vem do `CF-Connecting-IP` (escrito pela Cloudflare, na frente do Render), não do primeiro item do
+  `X-Forwarded-For`, que quem chama pode inventar.
+- **Cabeçalhos de segurança**: a página não abre dentro de outro site (clickjacking), `nosniff`, HTTPS obrigatório e
+  política de referência. `HEAD /` e `/favicon.ico` respondem (antes davam 405 e 404 nos registros do Render).
+
 ## Mais segurança nas sugestões, sem tirar nenhuma (29/11/2026)
 
 1. **A IA explica, o modelo testado decide os percentuais.** A carteira recomendada usa sempre os pesos do modelo do perfil e
@@ -350,7 +434,7 @@ das chaves dele no Render. A documentação da Belvo não pôde ser lida desta s
 
 Não feito, porque depende de contrato ou conta de quem publica: Open Finance (sincronizar bancos e corretoras
 automaticamente, por um agregador como Pluggy ou Belvo), app nas lojas (contas de desenvolvedor Google Play e Apple),
-fundos de investimento, criptomoedas e conta compartilhada da família.
+fundos de investimento e criptomoedas. (A conta compartilhada da família veio depois: veja acima.)
 
 ## Auditoria das recomendações, planos consagrados e memória
 

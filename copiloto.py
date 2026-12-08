@@ -91,6 +91,7 @@ def previsao(uid, orc, contas_itens, hoje=None, dias=DIAS_PREVISAO):
             if d > hoje:
                 ev(d, "Salário (renda informada)", renda, "renda")
                 prox_salario = prox_salario or d
+    contas_cartao = {}
     for it in contas_itens:
         for k in range(0, 3):
             m = _mais_meses(date(hoje.year, hoje.month, 1), k)
@@ -110,11 +111,21 @@ def previsao(uid, orc, contas_itens, hoje=None, dias=DIAS_PREVISAO):
                 if (hoje - d).days > 5:
                     continue  # vencida há mais de 5 dias sem "Paguei": o app supõe que já foi paga
                 d = hoje + timedelta(days=1)  # vencida há poucos dias e não marcada como paga: conta como a pagar amanhã
-            ev(d, it.get("nome") or "Conta", -float(it.get("valor") or 0), "conta")
+            if it.get("categoria") == "Cartão de crédito":
+                contas_cartao.setdefault(ym, []).append((d, it.get("nome") or "Fatura do cartão", -float(it.get("valor") or 0)))
+            else:
+                ev(d, it.get("nome") or "Conta", -float(it.get("valor") or 0), "conta")
+    fat_mes = {}
     for c in gmod.faturas(uid, hoje):
         for f in c["faturas"]:
             if f.get("vencimento") and f["total"] > 0:
-                ev(date.fromisoformat(f["vencimento"]), f"Fatura {c['nome']}", -f["total"], "fatura")
+                fat_mes.setdefault(f["vencimento"][:7], []).append((date.fromisoformat(f["vencimento"]), f"Fatura {c['nome']}", -f["total"]))
+    # a mesma fatura pode estar nas contas do mês (boleto ou PDF da fatura) e no cartão cadastrado: no mesmo mês, conta só
+    # o maior dos dois grupos, para não tirar a fatura duas vezes do saldo
+    for ym in set(contas_cartao) | set(fat_mes):
+        a, b = contas_cartao.get(ym, []), fat_mes.get(ym, [])
+        for d, desc, v in (a if -sum(x[2] for x in a) > -sum(x[2] for x in b) else b):
+            ev(d, desc, v, "fatura")
     serie, s, sem_var = [], atual if atual is not None else 0.0, atual if atual is not None else 0.0
     menor = None
     for k in range(1, dias + 1):
@@ -213,9 +224,14 @@ def responder_regras(pergunta, ctx):
         partes = []
         for c in fat:
             at = next((f for f in c["faturas"] if f["mes"] == c["fatura_atual"]), None)
-            partes.append(f"{c['nome']}: fatura de {_mes_nome(c['fatura_atual'])} em {_brl(at['total'] if at else 0)}"
+            fe = next((f for f in c["faturas"] if f.get("situacao") == "fechada"), None)
+            futuras = round(sum(f["total"] for f in c["faturas"] if f["mes"] > c["fatura_atual"]), 2)
+            partes.append(f"{c['nome']}: "
+                          + (f"fatura de {_mes_nome(fe['mes'])} já fechada em {_brl(fe['total'])}, vence {_dia(date.fromisoformat(fe['vencimento']))}; "
+                             if fe else "")
+                          + f"fatura de {_mes_nome(c['fatura_atual'])} em {_brl(at['total'] if at else 0)}"
                           + (f", vence {_dia(date.fromisoformat(at['vencimento']))}" if at and at.get("vencimento") else "")
-                          + (f"; parcelas já compradas para os próximos meses: {_brl(c['limite_usado'] - (at['total'] if at else 0))}" if c["limite_usado"] else ""))
+                          + (f"; parcelas já compradas para os próximos meses: {_brl(futuras)}" if futuras else ""))
         return ". ".join(partes) + ".", "cartao"
     if re.search(r"imposto|darf|\bir\b|receita federal|isen", p):
         if not ir:
@@ -242,6 +258,9 @@ def responder_regras(pergunta, ctx):
         if not g.get("tem_dados"):
             return "Ainda não há gastos lançados. Use Lançar rápido na aba Contas: “gastei 30 no almoço”.", "gastos"
         mes = _mes_nome(g["mes"])
+        sem_gasto = next((n for n in gmod.DESPESAS if cmod.sem_acento(n).lower().split()[0] in p), None)
+        if not alvo_cat and sem_gasto:  # perguntou de uma categoria sem nada lançado no mês: diz isso, não o total geral
+            return f"Em {mes}, nada lançado em {sem_gasto} até agora.", "gastos"
         if alvo_cat:
             c = alvo_cat
             t = f"Em {mes}, {c['categoria']}: {_brl(c['valor'])}"

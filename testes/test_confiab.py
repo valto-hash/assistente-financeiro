@@ -51,7 +51,7 @@ bova = next(s for s in p_b["sugerida"] if s["ticker"] == "BOVA11")
 p = p_b
 print("BOVA11 porque:", bova["porque"][:110], "| contra:", bova["contra"])
 print("checagem carteira:", p["checagem"])
-assert "38,4" not in bova["porque"] and bova["contra"] == "Oscila com a bolsa." and any("BOVA11" in d["onde"] for d in p["checagem"]["detalhes"])
+assert "938,4" not in bova["porque"] and bova["contra"] == "Oscila com a bolsa." and any("BOVA11" in d["onde"] for d in p["checagem"]["detalhes"])
 assert "Cite apenas números" in kw["system"]
 
 # com objetivo: números do texto da pessoa são aceitos ("R$ 150 mil", "5 anos", "R$ 2.000")

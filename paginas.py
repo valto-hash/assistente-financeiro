@@ -57,10 +57,12 @@ quais dados o {html.escape(c['app'])} usa, para quê e como você controla seus 
 <li><b>Inteligência artificial (Anthropic)</b>: no plano Premium, quando o servidor usa IA, os ativos, valores, perfil e objetivo da sua carteira são enviados para gerar as análises. Seu nome e e-mail não são enviados.</li>
 <li><b>Fontes de cotações e notícias</b> (Yahoo Finance, Banco Central, Google Notícias): recebem apenas consultas públicas, como o código de um ativo; nenhum dado pessoal.</li>
 <li>Serviços de notificação do seu navegador ou celular, quando você ativa os avisos.</li>
+<li><b>Pessoas da sua casa compartilhada</b>, só se você convidar alguém ou entrar com um código: elas veem e alteram os gastos, cartões, contas do mês, orçamento e dívidas da casa, e veem o seu nome. Investimentos, imposto de renda e empresa não são compartilhados. Você pode sair ou remover alguém a qualquer momento.</li>
 <li>Autoridades, quando a lei exigir.</li></ul></section>
 <section><h2>4. Segurança e guarda</h2>
 <p>Conexões criptografadas (HTTPS), senhas com hash, sessões com token de validade limitada e acesso restrito ao banco de dados.
-Guardamos seus dados enquanto sua conta existir. Ao excluir a conta, apagamos na hora a conta e todos os dados dela, exceto o que a lei obrigar a manter.</p></section>
+Guardamos seus dados enquanto sua conta existir. Ao excluir a conta, apagamos na hora a conta e todos os dados dela, exceto o que a lei obrigar a manter.
+Na casa compartilhada, os dados da casa continuam com as outras pessoas da casa.</p></section>
 <section><h2>5. Seus direitos</h2>
 <p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app; baixar uma cópia (menu da conta &gt; Backup);
 excluir a conta e todos os dados (menu da conta &gt; Excluir minha conta, ou pela página <a href="/excluir-conta">excluir conta</a>);

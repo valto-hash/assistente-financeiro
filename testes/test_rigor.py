@@ -315,6 +315,8 @@ server.requests.get = orig_get; server._brapi_falha[0] = 0; limpar_cache(T2)
 
 # ---------------------------------------------------------------- 6b) a IA explica, quem decide os pesos é o modelo testado
 dif_ia = []
+gravar_mem = server.memoria._gravar
+server.memoria._gravar = lambda uid, d: None  # as duas consultas partem da mesma memória: só a IA muda
 for k in range(max(N // 10, 15)):
     pos = {t: {"qtd": rng.choice([10, 100, 500]), "pm": 30} for t in rng.sample(["PETR4", "VALE3", "ITUB4", "BOVA11", "HGLG11", "IVVB11", "WEGE3", "KNCR11"], 3)}
     pos["TESOURO_SELIC"] = {"saldo": rng.choice([5000, 50000]), "pct": 100}
@@ -327,6 +329,7 @@ for k in range(max(N // 10, 15)):
     pc = {x["ticker"]: x["peso"] for x in com["sugerida"]}; ps = {x["ticker"]: x["peso"] for x in sem["sugerida"]}
     if com.get("fonte") == "ia" and pc != ps:
         dif_ia.append(f"{perfil}: com IA {pc} x regras {ps}")
+server.memoria._gravar = gravar_mem
 for e in dif_ia[:3]: print("     -", e)
 ok(not dif_ia, f"com IA, os percentuais são exatamente os do modelo testado e das regras (a IA só explica) ({len(dif_ia)} diferenças)")
 
