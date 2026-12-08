@@ -177,6 +177,19 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Para quem não pretende investir, e mais segurança nas contas (08/12/2026)
+
+- **"Você pretende investir?"**: o app pergunta na primeira entrada. Quem responde "não" usa uma versão só de organização
+  e planejamento: abas Resumo e Contas (gastos, lançamento por frase ou voz, contas do mês, cartões, previsão do saldo,
+  orçamento, reserva de emergência e "Pergunte ao app"). As abas de investimento somem e o app nem carrega dados de mercado.
+  A resposta fica na conta (`investe` em `/api/carteira`) e muda no menu da conta. Quem já tem investimentos anotados
+  continua com o app completo, sem ser perguntado.
+- **Senha e código do app autenticador**: além do limite por IP, 20 erros numa mesma conta a bloqueiam por 1 hora, de
+  qualquer IP. O IP vem do `CF-Connecting-IP` (escrito pela Cloudflare, na frente do Render), não do primeiro item do
+  `X-Forwarded-For`, que quem chama pode inventar.
+- **Cabeçalhos de segurança**: a página não abre dentro de outro site (clickjacking), `nosniff`, HTTPS obrigatório e
+  política de referência. `HEAD /` e `/favicon.ico` respondem (antes davam 405 e 404 nos registros do Render).
+
 ## Mais segurança nas sugestões, sem tirar nenhuma (29/11/2026)
 
 1. **A IA explica, o modelo testado decide os percentuais.** A carteira recomendada usa sempre os pesos do modelo do perfil e

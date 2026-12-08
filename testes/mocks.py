@@ -140,7 +140,7 @@ def fake_create(**kw):
         mod = server.PERFIS.get(payload.get("perfil"), {"renda_fixa": 50, "acao": 18, "fii": 15, "exterior": 12, "cambio": 5})
         return Msg(json.dumps({"resumo": "Carteira concentrada em ações.", "alvo": dict(mod),  # como uma IA bem comportada: perto do perfil
             "alvo_motivo": "Selic alta.", "carteira": [{"ativo": a, "peso": w, "motivo": "Porque " + a,
-                **({"porque": "Rendeu 38,4% em 12 meses, bem acima do CDI.", "contra": "Oscila com a bolsa."} if a == "BOVA11" else {})}
+                **({"porque": "Rendeu 938,4% em 12 meses, bem acima do CDI.", "contra": "Oscila com a bolsa."} if a == "BOVA11" else {})}
                 for a, w in cart if a in enum],
             "acoes": [{"ativo": "PETR4", "acao": "REDUZIR", "motivo": "Concentração."}], "alertas": ["Sem reserva de emergência"]}))
     return Msg("{}")

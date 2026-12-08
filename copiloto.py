@@ -242,6 +242,9 @@ def responder_regras(pergunta, ctx):
         if not g.get("tem_dados"):
             return "Ainda não há gastos lançados. Use Lançar rápido na aba Contas: “gastei 30 no almoço”.", "gastos"
         mes = _mes_nome(g["mes"])
+        sem_gasto = next((n for n in gmod.DESPESAS if cmod.sem_acento(n).lower().split()[0] in p), None)
+        if not alvo_cat and sem_gasto:  # perguntou de uma categoria sem nada lançado no mês: diz isso, não o total geral
+            return f"Em {mes}, nada lançado em {sem_gasto} até agora.", "gastos"
         if alvo_cat:
             c = alvo_cat
             t = f"Em {mes}, {c['categoria']}: {_brl(c['valor'])}"

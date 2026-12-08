@@ -517,6 +517,8 @@ body.travado{overflow:hidden}
 .ref-tbl tr.fora td{opacity:.6}
 .nref{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;border-radius:99px;border:1px solid var(--line);font-size:11px;margin-right:6px;vertical-align:1px}
 .ref-tbl tr.sua .nref{background:var(--acc);border-color:var(--acc);color:#fff}
+nav.tabs button[hidden] { display: none !important; }
+.so-org #btnPerfil { display: none !important; }
 </style>
 </head>
 <body>
@@ -609,20 +611,20 @@ const ICON = {
 
 let sess = raw('sessao') || '', eu = ld('eu', null);  // sessão e dados da pessoa que entrou
 const U = k => eu ? `u:${eu.id}:${k}` : k;          // cada pessoa tem os próprios dados neste aparelho
-let pos = {}, extra = [], perfil = 'não informado', estrategia = 'app';
+let pos = {}, extra = [], perfil = 'não informado', estrategia = 'app', investe = '';
 let objetivo = '', objDraft = '';  // objetivo aplicado e o texto em edição
 const EXEMPLOS = ['Montar minha reserva de emergência', 'Entrada de um apartamento em 5 anos', 'Aposentadoria daqui a 25 anos', 'Viagem em 2 anos', 'Fazer o dinheiro crescer no longo prazo'];
 let aporte = 5000, modo = 'aporte';
 const SIM_PADRAO = {inicial: null, mensal: 500, anos: 10, cenario: 'ponderado', real: false, foco: 'sugerida'};
 const simCfg = {...SIM_PADRAO};
 function carregarLocal() {
-  pos = ld(U('pos'), {}); extra = ld(U('extra'), []); perfil = raw(U('perfil')) || 'não informado'; estrategia = raw(U('estrategia')) || 'app';
+  pos = ld(U('pos'), {}); extra = ld(U('extra'), []); perfil = raw(U('perfil')) || 'não informado'; estrategia = raw(U('estrategia')) || 'app'; investe = raw(U('investe')) || '';
   objetivo = (raw(U('objetivo')) || '').slice(0, 600); objDraft = objetivo; aporte = ld(U('aporte'), 5000);
   Object.keys(simCfg).forEach(k => delete simCfg[k]); Object.assign(simCfg, SIM_PADRAO, ld(U('simcfg'), {}));
   sync = Object.assign({versao: 0, hash: null, quando: null}, ld(U('sync'), {}));
 }
 const st = {uni: {}, port: null, pan: null, sim: null, an: {}, portErr: null, panErr: null, simErr: null, portBusy: false, simBusy: false, tab: 'resumo'};
-const sv = () => { if (!eu) return; rawSet(U('pos'), JSON.stringify(pos)); rawSet(U('extra'), JSON.stringify(extra)); rawSet(U('perfil'), perfil); rawSet(U('estrategia'), estrategia === 'app' ? null : estrategia);
+const sv = () => { if (!eu) return; rawSet(U('pos'), JSON.stringify(pos)); rawSet(U('extra'), JSON.stringify(extra)); rawSet(U('perfil'), perfil); rawSet(U('estrategia'), estrategia === 'app' ? null : estrategia); rawSet(U('investe'), investe || null);
   rawSet(U('objetivo'), objetivo || null); rawSet(U('aporte'), JSON.stringify(aporte)); rawSet(U('simcfg'), JSON.stringify(simCfg)); agendarEnvio(); };
 
 /* ---------- sincronização da carteira com o servidor ----------
@@ -644,14 +646,14 @@ function canon(d) {
   });
   const est = typeof d.estrategia === 'string' && /^[a-z0-9_]{1,40}$/.test(d.estrategia) && d.estrategia !== 'app' ? {estrategia: d.estrategia} : {};
   return {pos: pp, extra: [...new Set((d.extra || []).filter(t => OKT.test(t)))], perfil: PERFIS[d.perfil] ? d.perfil : 'não informado',
-    objetivo: String(d.objetivo || '').replace(/\s+/g, ' ').trim().slice(0, 600), ...est};
+    objetivo: String(d.objetivo || '').replace(/\s+/g, ' ').trim().slice(0, 600), ...est, ...(['sim', 'nao'].includes(d.investe) ? {investe: d.investe} : {})};
 }
-const dadosLocais = () => canon({pos, extra, perfil, objetivo, estrategia});
+const dadosLocais = () => canon({pos, extra, perfil, objetivo, estrategia, investe});
 const hashDe = d => JSON.stringify(d);
-const temDados = d => Object.keys(d.pos).length > 0 || d.extra.length > 0 || !!d.objetivo || d.perfil !== 'não informado';
+const temDados = d => Object.keys(d.pos).length > 0 || d.extra.length > 0 || !!d.objetivo || d.perfil !== 'não informado' || !!d.investe;
 const nAtivos = d => Object.values(d.pos).filter(p => p.qtd > 0 || p.saldo > 0).length;
 const salvarSync = v => { sync = v; rawSet(U('sync'), JSON.stringify(sync)); };
-function aplicarDados(d) { pos = d.pos; extra = d.extra; perfil = d.perfil; objetivo = d.objetivo; objDraft = objetivo; estrategia = d.estrategia || 'app'; }
+function aplicarDados(d) { pos = d.pos; extra = d.extra; perfil = d.perfil; objetivo = d.objetivo; objDraft = objetivo; estrategia = d.estrategia || 'app'; investe = d.investe || ''; aplicarModo(); }
 async function apiSync(method, body) {
   const r = await fetch('/api/carteira', {method, headers: {Authorization: 'Bearer ' + sess, 'Content-Type': 'application/json'}, body: body && JSON.stringify(body)});
   let j = {};
@@ -927,6 +929,29 @@ document.addEventListener('click', async e => {
   try { st.plano = await api('/api/plano/acesso', {codigo: v.c.trim()}); toast('Acesso completo liberado'); setTimeout(() => location.reload(), 900); }
   catch (er) { toast(er.message); }
 });
+
+/* ---------- você pretende investir? ---------- */
+async function perguntarInveste(primeira) {
+  const v = await ask({title: 'Você pretende investir?', cancelar: false, ok: 'Continuar',
+    desc: 'Assim o app mostra só o que serve para você. Dá para mudar depois no menu da sua conta.',
+    fields: [{name: 'v', type: 'radio', value: 'sim', options: [
+      {value: 'sim', label: 'Sim, quero investir', desc: 'App completo: organização das contas e também carteira recomendada, simulação e acompanhamento dos investimentos.'},
+      {value: 'nao', label: 'Não, por enquanto não', desc: 'Só organização e planejamento: gastos, contas do mês, cartões, previsão do saldo e reserva de emergência.'}]}]});
+  investe = v?.v === 'nao' ? 'nao' : 'sim'; sv(); aplicarModo();
+  if (soOrg()) { rawSet(U('teste_pendente'), null); renderResumo(); go('resumo'); }
+  else { if (primeira) abrirTestePerfil(true); if (!st.port) loadPort(); }
+}
+async function trocarModo() {
+  if (soOrg()) {
+    investe = 'sim'; sv(); aplicarModo(); go('resumo'); renderResumo(); toast('Investimentos de volta no app');
+    if (!st.port) loadPort(); if (!st.pan) loadPan();
+    if (!raw(U('teste_feito')) && perfil === 'não informado') abrirTestePerfil(false);
+  } else {
+    const v = await ask({title: 'Usar só organização e planejamento?', desc: 'As abas de investimento somem da tela. Seus ativos continuam guardados na conta e voltam quando você quiser.', ok: 'Usar só organização'});
+    if (!v) return;
+    investe = 'nao'; sv(); aplicarModo(); go('resumo'); renderResumo(); toast('Modo organização e planejamento');
+  }
+}
 
 /* ---------- teste de perfil e objetivos ---------- */
 async function abrirTestePerfil(primeira) {
@@ -1529,14 +1554,23 @@ function ligarRank() {
 }
 
 /* ---------- abas ---------- */
+const ABAS_INVEST = ['investir', 'sim', 'mercado', 'ativos'];
+const soOrg = () => investe === 'nao';  // a pessoa disse que não pretende investir: só organização e planejamento
+function aplicarModo() {
+  $$('nav.tabs button').forEach(b => b.hidden = soOrg() && ABAS_INVEST.includes(b.dataset.t));
+  document.body.classList.toggle('so-org', soOrg());
+  if (st.tab !== 'empresa') $('#hero').style.display = soOrg() ? 'none' : '';
+  if (soOrg() && ABAS_INVEST.includes(st.tab)) go('resumo');
+}
 function go(t) {
+  if (soOrg() && ABAS_INVEST.includes(t)) t = 'resumo';
   st.tab = t; rawSet('tab', t);
   $$('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === t));
   $$('main>section').forEach(s => s.hidden = s.id !== 't-' + t);
   if (t === 'sim') { if (!st.sim && !st.simBusy) runSim(); else drawChart(); }
   if (t === 'ativos') loadNovAtivos();
   const ehEmp = t === 'empresa';
-  $('nav.tabs').style.display = ehEmp ? 'none' : ''; $('#hero').style.display = ehEmp ? 'none' : '';
+  $('nav.tabs').style.display = ehEmp ? 'none' : ''; $('#hero').style.display = ehEmp || soOrg() ? 'none' : '';
   if (ehEmp) loadEmp(); else st.ultimaPessoal = t;
   renderModoSw();
   window.scrollTo({top: 0});
@@ -1586,7 +1620,19 @@ function renderHero() {
 }
 
 /* ---------- Resumo ---------- */
+function renderResumoOrg() {  // Resumo de quem não investe: o mês, as contas, a previsão e o planejamento
+  $('#t-resumo').innerHTML = `${avisosTopo()}
+    <div class="card"><h2>Seu dinheiro este mês</h2>
+      <p class="lead sm">Organização e planejamento: gastos, contas a pagar, cartões, previsão do saldo e reserva de emergência. Tudo fica na aba <b>Contas</b>.</p>
+      <div class="btns"><button class="btn primary" type="button" onclick="go('contas')">Ver gastos e contas</button><button class="btn" type="button" onclick="go('contas');setTimeout(()=>document.getElementById('rapTxt')?.focus(),300)">Lançar um gasto</button></div></div>
+    <div id="resumoContas"></div><div id="pergCard">${pergHtml()}</div>
+    <div class="card"><h2>Pensando em investir um dia?</h2>
+      <p class="lead sm">Quando quiser, o app mostra por onde começar com o dinheiro que sobrar, com carteira para o seu perfil e simulação do futuro.</p>
+      <div class="btns"><button class="btn" type="button" data-conta="modo">Mostrar também os investimentos</button></div></div>`;
+  renderResumoContas(); ligarPerg();
+}
 function renderResumo() {
+  if (soOrg()) return renderResumoOrg();
   const el = $('#t-resumo'), p = st.port;
   if (!p) {
     el.innerHTML = st.portErr ? `<div class="card"><h2>Não consegui montar sua análise</h2><p class="err-box">${esc(st.portErr)}</p><div class="btns"><button class="btn" type="button" onclick="loadPort(true)">Tentar de novo</button></div></div>`
@@ -1637,7 +1683,7 @@ function avisosTopo() {
     const dias = Math.max(Math.ceil((p.ate * 1000 - Date.now()) / 864e5), 0);
     h += `<div class="note">${ICON.spark}<div>Você está no teste grátis do Premium: ${dias === 0 ? 'termina hoje' : `faltam ${dias} ${dias === 1 ? 'dia' : 'dias'}`}. <a href="#" onclick="abrirPlanos();return false">Ver planos</a></div></div>`;
   }
-  if (!raw(U('teste_feito')) && perfil === 'não informado') h += `<div class="note">${ICON.target}<div><b>Faça o teste de perfil (2 minutos)</b> para receber uma carteira sob medida para você. <a href="#" onclick="abrirTestePerfil(false);return false">Começar</a></div></div>`;
+  if (!soOrg() && !raw(U('teste_feito')) && perfil === 'não informado') h += `<div class="note">${ICON.target}<div><b>Faça o teste de perfil (2 minutos)</b> para receber uma carteira sob medida para você. <a href="#" onclick="abrirTestePerfil(false);return false">Começar</a></div></div>`;
   return h;
 }
 function decisaoHtml(d) {
@@ -2633,7 +2679,7 @@ function rm(t) {
   extra = extra.filter(x => x !== t); delete pos[t]; delete st.an[t]; sv();
   document.getElementById('r-' + t)?.remove(); posChanged();
 }
-let pcT; function posChanged() { clearTimeout(pcT); pcT = setTimeout(() => { loadPort(true); if (st.tab === 'ativos') loadNovAtivos(); }, 400); }
+let pcT; function posChanged() { if (soOrg()) return; clearTimeout(pcT); pcT = setTimeout(() => { loadPort(true); if (st.tab === 'ativos') loadNovAtivos(); }, 400); }
 
 /* ---------- perfil, configurações e backup ---------- */
 $('#btnPerfil').onclick = async () => {
@@ -2868,6 +2914,7 @@ document.addEventListener('click', async e => {
   if (acao === 'backup') return abrirBackup();
   if (acao === 'planos') return abrirPlanos();
   if (acao === 'teste') return abrirTestePerfil(false);
+  if (acao === 'modo') return trocarModo();
   if (acao === 'exportar') return exportarTudo();
   if (acao === '2fa') return doisFatores();
   if (acao === 'empresa') return go('empresa');
@@ -2897,7 +2944,8 @@ document.addEventListener('click', async e => {
 $('#btnConta').onclick = () => ask({title: eu?.nome || 'Minha conta', desc: eu?.email || '', ok: 'Fechar', cancelar: false,
   extraHtml: `${planoLinha()}<div class="menu-conta">
     ${st.plano?.assinatura_ligada === false ? '' : '<button class="btn primary" type="button" data-conta="planos">Planos e assinatura</button>'}
-    <button class="btn" type="button" data-conta="teste">Refazer o teste de perfil</button>
+    <button class="btn" type="button" data-conta="modo">${soOrg() ? 'Mostrar também os investimentos' : 'Usar só organização e planejamento'}</button>
+    ${soOrg() ? '' : '<button class="btn" type="button" data-conta="teste">Refazer o teste de perfil</button>'}
     <button class="btn" type="button" data-conta="backup">Backup da carteira</button>
     <button class="btn" type="button" data-conta="senha">${eu?.tem_senha === false ? 'Criar uma senha' : 'Trocar senha'}</button>
     <button class="btn" type="button" data-conta="empresa">${eu?.empresa ? 'Minha empresa' : 'Versão para empresas (MEI, ME)'}</button>
@@ -3803,13 +3851,17 @@ async function novoAlerta(t, preco) {
   loadContas(); loadAvisos(); loadAcertos();
   renderSync();
   await sincronizarInicio();
-  renderPerfilChip(); renderInvestir();
-  if (raw(U('teste_pendente'))) abrirTestePerfil(true);
+  renderPerfilChip(); renderInvestir(); aplicarModo();
+  const semInvest = !Object.keys(pos).length && !extra.length;
+  if (!investe && !semInvest) { investe = 'sim'; sv(); }  // quem já tem investimentos anotados continua com o app completo
+  if (!investe) perguntarInveste(!!raw(U('teste_pendente')));
+  else if (!soOrg() && raw(U('teste_pendente'))) abrirTestePerfil(true);
+  if (soOrg()) { renderResumo(); go(ABAS_INVEST.includes(st.tab) ? 'resumo' : st.tab || 'resumo'); return; }
   const ts = [...new Set([...w.tickers, ...extra, ...Object.keys(pos)])];
   $('#list').innerHTML = '';
   ts.forEach(addRow);
   loadPan();
-  loadPort();
+  if (investe) loadPort();
   await Promise.allSettled(ts.map(load));
 })();
 </script>

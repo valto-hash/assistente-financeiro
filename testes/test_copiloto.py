@@ -77,7 +77,10 @@ r = c.get("/api/ir/planejar", headers=H)
 ok(r.status_code == 200 and "folga_isencao" in r.json() and r.json()["notas"], "rota /api/ir/planejar")
 
 print("== perguntas com números conferidos")
+gastos.adicionar(uid, [{"data": date.today().isoformat(), "descricao": "Supermercado", "valor": -50, "categoria": "Mercado"}])  # no mês de hoje
 ctx = server.contexto_pessoa(uid)
+x = copiloto.responder("quanto gastei com educação?", ctx)
+ok("nada lançado em educação" in x["resposta"].lower(), f"categoria sem gasto no mês: diz que não há nada, não o total geral ({x['resposta'][:80]})")
 for perg, palavra in [("Quanto posso gastar por dia até o salário?", "por dia"), ("quanto está a fatura do cartão?", "Nubank"),
                       ("tenho imposto pra pagar?", "DARF"), ("quanto gastei com mercado?", "Mercado"), ("minha reserva de emergência?", "reserva")]:
     x = copiloto.responder(perg, ctx)

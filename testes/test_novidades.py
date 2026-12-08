@@ -144,4 +144,27 @@ time.sleep(0.5)
 ok(enviados and "Anotado" in enviados[0][1], f"responde no WhatsApp: {enviados[:1]}")
 ok("desligado" in server.wa_mensagem("5511988887777", "desvincular") and c.get("/api/whatsapp", headers=H).json()["vinculado"] is None, "desvincula")
 
+# ---- "Você pretende investir?": a resposta fica na conta e vale em qualquer aparelho
+r_ = c.put("/api/carteira", headers=H, json={"dados": {"pos": {}, "investe": "nao"}, "base": c.get("/api/carteira", headers=H).json()["versao"]})
+ok(r_.status_code == 200 and c.get("/api/carteira", headers=H).json()["dados"].get("investe") == "nao", "a resposta 'não pretendo investir' fica salva na conta")
+r_ = c.put("/api/carteira", headers=H, json={"dados": {"pos": {}, "investe": "talvez<script>"}, "base": r_.json()["versao"]})
+ok("investe" not in c.get("/api/carteira", headers=H).json()["dados"], "valor inválido não é guardado")
+
+# ---- segurança: trocar de IP não ajuda a adivinhar senha; HEAD / e favicon respondem
+server.fails.clear()
+cods = [c.post("/api/conta/entrar", json={"email": "nova@ex.com", "senha": f"errada{i}"},
+               headers={"x-forwarded-for": f"9.9.{i}.1"}).status_code for i in range(server.LIMITE_CONTA + 2)]
+ok(cods[:server.LIMITE_CONTA] == [401] * server.LIMITE_CONTA and cods[-1] == 429,
+   f"20 senhas erradas de IPs diferentes bloqueiam a conta por 1 hora ({cods[-3:]})")
+ok(c.post("/api/conta/entrar", json={"email": "outra@ex.com", "senha": "x"}, headers={"x-forwarded-for": "7.7.7.7"}).status_code == 401,
+   "as outras contas continuam entrando normalmente")
+falso = [c.post("/api/conta/entrar", json={"email": f"z{i}@ex.com", "senha": "x"},
+                headers={"cf-connecting-ip": "5.5.5.5", "x-forwarded-for": f"1.2.{i}.3"}).status_code for i in range(server.LIMITE_IP + 1)]
+ok(falso[-1] == 429, "o IP vem do CF-Connecting-IP (escrito pela Cloudflare), não do X-Forwarded-For que quem chama inventa")
+server.fails.clear()
+hd = c.get("/").headers
+ok(hd.get("x-frame-options") == "DENY" and hd.get("x-content-type-options") == "nosniff" and "frame-ancestors" in hd.get("content-security-policy", ""),
+   "cabeçalhos de segurança na página (sem abrir dentro de outro site)")
+ok(c.head("/").status_code == 200 and c.get("/favicon.ico").status_code == 200, "HEAD / e /favicon.ico respondem 200")
+
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

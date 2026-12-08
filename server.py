@@ -57,6 +57,25 @@ IA_ATIVA = USAR_IA not in ("0", "nao", "não", "false", "off") and (
     USAR_IA in ("1", "sim", "true", "on") or bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN")))
 client = anthropic.Anthropic() if IA_ATIVA else None
 app = FastAPI()
+
+
+@app.middleware("http")
+async def cabecalhos_seguranca(req, chamar):
+    """Cabeçalhos que protegem a página: ninguém a abre dentro de outro site (clickjacking), o navegador não "adivinha" tipos
+    de arquivo, só HTTPS, e o endereço completo não vaza para outros sites. Microfone (lançar por voz) e câmera continuam
+    liberados para o próprio app."""
+    resp = await chamar(req)
+    h = resp.headers
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    h.setdefault("Permissions-Policy", "microphone=(self), camera=(self), geolocation=()")
+    if req.url.scheme == "https" or req.headers.get("x-forwarded-proto") == "https":
+        h.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return resp
+
+
 cache, fails = {}, {}  # as posições chegam do aparelho a cada pedido; a cópia salva da carteira fica em armazem.py
 _locks, _guard = {}, threading.Lock()
 
@@ -157,19 +176,30 @@ def nome(t): return UNIVERSO[t][1] if t in UNIVERSO else CATALOGO[t]["nome"] if 
 
 
 def _ip(req):
-    return (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "?")).split(",")[0].strip()
+    """IP de quem pediu. O primeiro item do X-Forwarded-For quem chama pode inventar; o CF-Connecting-IP (e o True-Client-IP)
+    é escrito pela Cloudflare, na frente do Render, e não dá para falsificar."""
+    h = req.headers
+    ip = h.get("cf-connecting-ip") or h.get("true-client-ip") or h.get("x-forwarded-for") or (req.client.host if req.client else "?")
+    return ip.split(",")[0].strip()
 
 
-def limitar(req):
-    """Bloqueia por 1 hora o IP que errar a senha ou o código de convite 10 vezes (erros de digitação não contam)."""
-    ip = _ip(req)
-    fails[ip] = [s for s in fails.get(ip, []) if time.time() - s < 3600]
-    if len(fails[ip]) >= 10:
-        raise HTTPException(429, "muitas tentativas; aguarde 1 hora")
+LIMITE_IP, LIMITE_CONTA = 10, 20  # erros por hora
 
 
-def falhou(req):
+def limitar(req, conta=None):
+    """Bloqueia por 1 hora o IP que errar a senha ou um código 10 vezes, e a conta que receber 20 erros (de qualquer IP:
+    trocar de IP não ajuda a adivinhar a senha ou o código do app autenticador de alguém)."""
+    agora = time.time()
+    for k, lim in ((_ip(req), LIMITE_IP), (f"conta:{conta}" if conta else None, LIMITE_CONTA)):
+        if not k: continue
+        fails[k] = [s for s in fails.get(k, []) if agora - s < 3600]
+        if len(fails[k]) >= lim:
+            raise HTTPException(429, "muitas tentativas; aguarde 1 hora")
+
+
+def falhou(req, conta=None):
     fails.setdefault(_ip(req), []).append(time.time())
+    if conta: fails.setdefault(f"conta:{conta}", []).append(time.time())
 
 
 def token_de(authorization):
@@ -1283,8 +1313,13 @@ def explicar_mantidos(itens, analises, pesos, alvo, classes, pan, total, acoes_i
 PASTA = os.path.dirname(os.path.abspath(__file__))
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])  # HEAD: monitores de disponibilidade e verificações do Google
 def home(): return FileResponse(os.path.join(PASTA, "index.html"))
+
+
+@app.get("/favicon.ico")
+def favicon(): return FileResponse(os.path.join(PASTA, "static", "icone-192.png"), media_type="image/png",
+                                   headers={"Cache-Control": "max-age=86400"})
 
 
 ESTATICOS = {"sw.js": "text/javascript", "manifest.webmanifest": "application/manifest+json", "icone-192.png": "image/png",
@@ -1818,6 +1853,7 @@ class CarteiraDados(BaseModel):
     perfil: str = "não informado"
     objetivo: str = ""
     estrategia: str = "app"
+    investe: str = ""  # "sim", "nao" (só organização e planejamento) ou "" (ainda não respondeu)
 
 
 class SalvarReq(BaseModel):
@@ -1838,7 +1874,8 @@ def limpar_carteira(d):
     extra = list(dict.fromkeys(t for t in (norm(x) for x in d.extra[:300]) if OKT.match(t)))
     perfil = d.perfil if d.perfil in PERFIS else "não informado"
     est = {"estrategia": d.estrategia} if d.estrategia in ESTRATEGIA_NOMES and d.estrategia != estrategias.PADRAO else {}
-    return {"pos": pos, "extra": extra, "perfil": perfil, "objetivo": " ".join(d.objetivo.split())[:600], **est}
+    inv = {"investe": d.investe} if d.investe in ("sim", "nao") else {}
+    return {"pos": pos, "extra": extra, "perfil": perfil, "objetivo": " ".join(d.objetivo.split())[:600], **est, **inv}
 
 
 def _info():
@@ -3388,9 +3425,10 @@ class CodigoReq(BaseModel):
 
 
 def _exigir_2fa(req, uid, codigo):
+    limitar(req, uid)
     if usuarios.conferir_2fa(uid, codigo):
         return
-    if codigo: falhou(req)
+    if codigo: falhou(req, uid)
     raise HTTPException(401, {"precisa_2fa": True, "msg": "Código incorreto." if codigo else
                               "Digite o código de 6 números do seu app autenticador."})
 
@@ -3500,8 +3538,9 @@ def conta_redefinir(req: Request, r: RedefinirReq):
     limitar(req)
     idx = armazem.ler("email", usuarios.normalizar_email(r.email))
     uid_ = ((idx or {}).get("dados") or {}).get("uid")
+    if uid_: limitar(req, uid_)
     if uid_ and not usuarios.conferir_2fa(uid_, r.codigo_2fa):  # confere antes de trocar a senha
-        if r.codigo_2fa: falhou(req)
+        if r.codigo_2fa: falhou(req, uid_)
         raise HTTPException(401, {"precisa_2fa": True, "msg": "Digite também o código do seu app autenticador."})
     try:
         uid = usuarios.redefinir_senha(r.email, r.codigo, r.senha)
@@ -3513,10 +3552,11 @@ def conta_redefinir(req: Request, r: RedefinirReq):
 
 @app.post("/api/conta/entrar")
 def conta_entrar(req: Request, r: LoginReq):
-    limitar(req)
+    conta = usuarios.normalizar_email(r.email)
+    limitar(req, conta)
     uid = usuarios.entrar(r.email, r.senha)
     if not uid:
-        falhou(req)
+        falhou(req, conta)
         raise HTTPException(401, "E-mail ou senha incorretos.")
     _exigir_2fa(req, uid, r.codigo)
     return {"token": usuarios.criar_sessao(uid), "usuario": usuarios.publico(uid)}
