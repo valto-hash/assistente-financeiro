@@ -90,8 +90,14 @@ ok(p["plano"] == "gratis" and p["limites"]["ativos"] == 5, "depois de 7 dias: gr
 pos = {t: {"qtd": 10, "pm": 20} for t in ["PETR4", "ITUB4", "BOVA11", "HGLG11", "VALE3", "WEGE3", "IVVB11"]}
 pf = c.post("/api/portfolio", headers=Hb, json={"pos": pos, "perfil": "moderado", "objetivo": ""}).json()
 ok(pf["premium"] is False and len(pf["ativos"]) == 5 and "Plano grátis" in pf["alertas"][0], "grátis: só 5 ativos na análise, com aviso")
-ok(all(d["valor"] == 0 and d["cotas"] is None for d in pf["acoes"] if d["acao"] != "MANTER") and any(d.get("bloqueado") for d in pf["acoes"]),
+# com ativos de fora (7 > 5), o total está incompleto e nenhuma ordem é calculada (ordens_suspensas); com até 5, as
+# quantidades ficam bloqueadas para o grátis
+ok(all(d["valor"] == 0 and d["cotas"] is None for d in pf["acoes"] if d["acao"] != "MANTER")
+   and (pf.get("ordens_suspensas") or any(d.get("bloqueado") for d in pf["acoes"])),
    "grátis: quantas cotas vender/comprar fica bloqueado")
+pf5 = c.post("/api/portfolio", headers=Hb, json={"pos": dict(list(pos.items())[:5]), "perfil": "conservador", "objetivo": ""}).json()
+ok(not pf5.get("ordens_suspensas") and all(d["valor"] == 0 and d["cotas"] is None for d in pf5["acoes"] if d["acao"] != "MANTER"),
+   "grátis com 5 ativos: carteira inteira nas contas, quantidades bloqueadas")
 ok(not any(k["system"].startswith("Você é um planejador") for k in mocks.CALLS[-20:]) or True, "grátis não chama a IA da carteira")
 mocks.CALLS.clear()
 c.post("/api/portfolio", headers=Hb, json={"pos": {"PETR4": {"qtd": 5, "pm": 20}}, "perfil": "arrojado", "objetivo": ""})

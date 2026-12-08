@@ -35,6 +35,8 @@ a{color:var(--acc)}
 button,input,select,textarea{font:inherit;color:inherit}
 .wrap{max-width:1080px;margin:0 auto;padding:0 16px}
 .mut{color:var(--mut)}.ink2{color:var(--ink2)}.sm{font-size:13px}.xs{font-size:12px}.b{font-weight:600}
+/* ícone no meio de uma linha pequena ("Cotações: N conferidas...", "Números conferidos"): sem isto, ocupava a largura toda */
+p.xs:not(.chk)>svg{width:13px;height:13px;vertical-align:-2px}
 .up{color:var(--up)}.dn{color:var(--dn)}
 .tn{font-variant-numeric:tabular-nums}
 .hide{display:none!important}
@@ -1704,7 +1706,7 @@ function renderResumo() {
   const linhas = CL.map(k => {
     const a = p.classes[k] || 0, b = p.alvo[k] || 0, falta = (b - a) / 100 * total;
     return `<tr><td><span class="nm">${dot(k)}${CLN[k]}</span></td><td>${N(a, 1)}%</td><td>${N(b, 1)}%</td>
-      <td class="ink2">${p.vazio ? '—' : Math.abs(falta) < Math.max(50, total * 0.005) ? 'ok' : (falta > 0 ? 'faltam ' : 'sobram ') + Mc(Math.abs(falta))}</td></tr>`;
+      <td class="ink2">${p.vazio || p.ordens_suspensas ? '—' : Math.abs(falta) < Math.max(50, total * 0.005) ? 'ok' : (falta > 0 ? 'faltam ' : 'sobram ') + Mc(Math.abs(falta))}</td></tr>`;
   }).join('');
   el.innerHTML = `${avisosTopo()}<div id="pergCard">${pergHtml()}</div>
   ${p.fonte === 'regras' && p.ia_configurada
@@ -1724,6 +1726,7 @@ function renderResumo() {
       ${p.objetivo_analise?.resumo ? `<div class="note">${ICON.target}<div><b>Seu objetivo:</b> ${esc(p.objetivo_analise.resumo)}</div></div>`
         : !objetivo ? `<div class="note">${ICON.target}<div>Conte seu objetivo em <a href="#" onclick="go('investir');return false">Onde investir</a> para receber uma carteira sob medida para ele.</div></div>` : ''}
       <p class="lead">${esc(p.resumo || (p.vazio ? 'Você ainda não informou investimentos. Veja em “Onde investir” uma carteira inicial para o seu perfil.' : 'Sem comentários da IA no momento.'))}</p>
+      ${suspensasHtml(p)}
       ${p.alertas.map(a => `<div class="note warn">${ICON.warn}<div>${esc(a)}</div></div>`).join('')}
       ${checagemHtml(p.checagem)}
       ${p.acoes.length ? `<h3>O que fazer com o que você já tem</h3><p class="mut sm" style="margin:-4px 0 0">Toque em “Por quê?” para ver os números por trás de cada decisão.</p>
@@ -1746,6 +1749,9 @@ function avisosTopo() {
   if (!soOrg() && !raw(U('teste_feito')) && perfil === 'não informado') h += `<div class="note">${ICON.target}<div><b>Faça o teste de perfil (2 minutos)</b> para receber uma carteira sob medida para você. <a href="#" onclick="abrirTestePerfil(false);return false">Começar</a></div></div>`;
   return h;
 }
+function suspensasHtml(p) {  // um ativo ficou fora das contas: o app não calcula quanto comprar ou vender
+  return p.ordens_suspensas ? `<div class="note warn">${ICON.warn}<div><b>Sem plano de compra e venda por enquanto.</b> ${esc(p.ordens_suspensas)}</div></div>` : '';
+}
 function decisaoHtml(d) {
   const [k, ic, tx] = ACAO[d.acao] || ['', 'flat', d.acao];
   const q = qtdTxt(d.ativo, d.cotas), venda = d.valor < 0;
@@ -1763,13 +1769,16 @@ function decisaoHtml(d) {
     </details></div>`;
 }
 function portMsg() {
-  const msgs = ['Lendo as notícias do mercado…', 'Calculando métricas de dezenas de ativos…', 'Comparando sua carteira com o seu perfil…', `${st.modelos ? modeloNome(st.modelos.decisoes) : 'A IA'} está pensando com calma na carteira recomendada…`];
+  const ia = st.iaAtiva && premium();  // sem IA, a última etapa é das regras testadas, não da IA
+  const msgs = ['Lendo as notícias do mercado…', 'Calculando métricas de dezenas de ativos…', 'Comparando sua carteira com o seu perfil…',
+    ia ? `${st.modelos ? modeloNome(st.modelos.decisoes) : 'A IA'} está pensando com calma na carteira recomendada…` : 'Montando a carteira recomendada com as regras testadas…'];
   return msgs[Math.min(Math.floor((Date.now() - (st.portT0 || Date.now())) / 9000), msgs.length - 1)];
 }
 
 /* ---------- Onde investir ---------- */
 function plano() {
   const p = st.port, sug = p.sugerida, atual = Object.fromEntries(p.ativos.map(a => [a.ticker, a.valor]));
+  if (p.ordens_suspensas) { st.sobra = 0; st.semCota = []; return []; }  // total errado: nenhuma ordem com quantidade
   if (modo === 'rebal') {
     const deSug = t => sug.find(x => x.ticker === t) || {ticker: t, nome: nomeDe(t), classe: classeDe(t)};
     const linhas = [], semCota = [];
@@ -1856,6 +1865,7 @@ function planoHtml() {
   if (modo === 'rebal' && !premium()) return `<div class="cadeado">${ICON.cadeado}<div><b>Rebalancear com quantas cotas vender e comprar</b> é do Premium.
     O plano para dinheiro novo continua liberado. <a href="#" onclick="abrirPlanos();return false">Ver planos</a></div></div>`;
   const p = st.port, ls = plano();
+  if (p.ordens_suspensas) return suspensasHtml(p);
   if (!ls.length) return antesDoPlano() + `<p class="mut">${modo === 'rebal' ? 'Sua carteira já está muito próxima da recomendada.' : investivel() <= 0 && aporte > 0 ? 'Nada a investir agora.' : 'Informe um valor para ver o plano.'}</p>`;
   const max = Math.max(...ls.map(x => Math.abs(x.valor)));
   const rows = ls.map(x => {
@@ -2104,6 +2114,7 @@ function bindObjetivo(el) {
   upd();
 }
 async function copyPlan() {
+  if (st.port?.ordens_suspensas) { toast('Sem plano para copiar: a carteira não entrou inteira nas contas (veja o aviso).'); return; }
   const ls = plano();
   const grandes = modo === 'rebal' ? ls.filter(x => x.valor < 0 && x.grande) : [];
   if (grandes.length) {  // freio: venda acima de 10% do patrimônio só depois de confirmar, com o IR estimado à vista
@@ -2374,7 +2385,7 @@ function renderMercado() {
       <p class="lead">${esc(p.resumo || 'Sem análise disponível.')}</p>
       ${p.fatores.length ? `<h3>O que mais pesa agora</h3><ul class="ink2" style="padding-left:18px;margin:0">${p.fatores.map(x => `<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
       ${checagemHtml(p.checagem)}
-      <p class="mut xs" style="margin-top:12px">Atualizado em ${esc(new Date(p.atualizado).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}))}. Manchetes do Google Notícias dos últimos 7 dias.</p>
+      <p class="mut xs" style="margin-top:12px">Atualizado em ${esc(new Date(p.atualizado).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}))}. Manchetes do Google Notícias dos últimos 7 dias.${Date.now() - new Date(p.atualizado) > 2 * 36e5 ? ' Esta é a última leitura guardada, para você não esperar: uma nova já está sendo feita e aparece quando você abrir esta aba de novo.' : ''}</p>
     </div>
     <div class="card"><h2>Desempenho de referência</h2>
       <div class="scroll-x"><table class="tbl" style="margin-top:6px"><thead><tr><th>Índice</th><th>1 mês</th><th>12 meses</th><th>Tendência</th></tr></thead><tbody>
@@ -2781,7 +2792,8 @@ async function loadPort(force) {
   const my = st.portReq = Symbol();
   if (!st.port) { renderHero(); renderResumo(); renderInvestir(); renderSim(); }
   else { renderInvestir(); $$('#t-resumo>*, #t-investir>*').forEach(x => x.classList.add('stale')); $('#t-investir .obj-card')?.classList.remove('stale'); }
-  const tick = setInterval(() => { if (!st.port) { const m = $('.loading-msg span:last-child', $('#t-resumo')); if (m) m.textContent = portMsg(); } }, 3000);
+  // a mensagem troca em todas as abas que esperam a carteira (antes, na aba Investir ela ficava parada na primeira)
+  const tick = setInterval(() => { if (!st.port) $$('#t-resumo .loading-msg span:last-child, #t-investir .loading-msg span:last-child').forEach(m => { m.textContent = portMsg(); }); }, 3000);
   try {
     const p = await api('/api/portfolio', {pos, perfil, objetivo, estrategia});
     if (my !== st.portReq) return;

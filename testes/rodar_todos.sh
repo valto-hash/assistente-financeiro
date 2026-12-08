@@ -7,7 +7,7 @@
 # para mais carteiras). test_plano_tela.js: o plano de compra da tela em milhares de carteiras (precisa de Node e Playwright).
 cd "$(dirname "$0")/.." || exit 1
 falhou=0
-for t in test_simulador test_estrategias test_corretora test_garantias test_diferenciais test_trader test_mestre test_confiab test_lancamento test_novidades test_copiloto test_empresa test_irpf test_conta test_rigor test_prova; do
+for t in test_simulador test_estrategias test_corretora test_garantias test_diferenciais test_trader test_mestre test_confiab test_lancamento test_novidades test_copiloto test_empresa test_irpf test_conta test_rapidez test_rigor test_prova; do
   printf '%-22s ' "$t"
   saida=$(python3 "testes/$t.py" arquivo 2>&1)
   if echo "$saida" | grep -q "TUDO OK"; then echo "ok"; else echo "FALHOU"; echo "$saida" | grep -E "FALHA|Traceback|Error" | head -5; falhou=1; fi

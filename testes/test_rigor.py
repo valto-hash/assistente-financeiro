@@ -41,8 +41,13 @@ RF_MIN = {p: d["rf_min"] for p, d in teste_perfil.DEFINICOES.items()}
 def violacoes(r, ent):
     """Tudo o que está errado numa resposta da carteira recomendada (lista vazia = tudo certo)."""
     v = []
-    pos = {server.norm(t): p for t, p in ent["pos"].items()}
-    perfil = ent["perfil"] if ent["perfil"] in server.PERFIS else "moderado"
+    pos = {}  # o mesmo ativo escrito duas vezes ("petr4" e "PETR4") ou no fracionário ("PETR4F") é uma posição só
+    for t0, p0 in ent["pos"].items():
+        q = pos.setdefault(server.codigo(t0), {"qtd": 0.0, "saldo": 0.0, "pm": p0.get("pm") or 0})
+        q["qtd"] += p0.get("qtd") or 0; q["saldo"] += p0.get("saldo") or 0
+        if not p0.get("pm"): q["pm"] = 0  # um lote sem preço médio: o preço médio do total é desconhecido
+    perfil = " ".join(str(ent["perfil"]).split()).lower()
+    perfil = perfil if perfil in server.PERFIS else "moderado"
     sug = r.get("sugerida") or []
     soma = sum(x["peso"] for x in sug)
     if sug and abs(soma - 100) > 0.6: v.append(f"pesos somam {soma:.2f}%")
@@ -98,13 +103,49 @@ def violacoes(r, ent):
         liq = sum(x["peso"] for x in sug if x["ticker"] in server.LIQUIDOS) / 100 * r["total"]
         precisa = min(orc["reserva_alvo"], (alvo.get("renda_fixa") or 0) / 100 * r["total"])
         if liq + max(1, 0.006 * r["total"]) < precisa: v.append(f"reserva: {liq:.0f} em liquidez, precisa de {precisa:.0f}")
+    # preço: o ativo que a pessoa tem aparece com o mesmo preço na carteira sugerida e na ordem (antes, a sugerida usava
+    # o preço guardado do universo, de até 12 horas atrás)
+    pc_ordem = {a["ativo"]: a["preco_cota"] for a in r.get("acoes") or [] if a.get("preco_cota")}
+    for x in sug:
+        p_o = pc_ordem.get(x["ticker"])
+        if p_o and x.get("preco_brl") and abs(x["preco_brl"] - p_o) > 0.005 * p_o + 0.01:
+            v.append(f"{x['ticker']}: preço {x['preco_brl']} na carteira sugerida e {p_o} na ordem")
+    # ordens suspensas (parte da carteira fora das contas): nenhuma ordem com valor ou quantidade
+    if r.get("ordens_suspensas"):
+        for a in r.get("acoes") or []:
+            if a["acao"] != "MANTER" or a.get("cotas") or abs(a.get("valor") or 0) > 0.01 or a.get("custo"):
+                v.append(f"{a['ativo']}: ordem {a['acao']} {a.get('valor')} com as ordens suspensas")
+            if any(f["rotulo"] in ("Para chegar ao recomendado", "Dica de IR") for f in a.get("fatos") or []):
+                v.append(f"{a['ativo']}: valor a comprar ou vender nos fatos com as ordens suspensas")
+    # IR de cada venda, pelas regras da Receita
+    acoes_ = r.get("acoes") or []
+    tipo = {a["ativo"]: server.irmod.tipo_ativo(a["ativo"]) for a in acoes_}
+    vendas_acoes = sum(abs(a.get("valor") or 0) for a in acoes_ if a["acao"] in VENDAS and tipo[a["ativo"]] == "acao")
+    for a in acoes_:
+        t, txt_ir = a["ativo"], a.get("custo") or ""
+        if a["acao"] not in VENDAS or not txt_ir: continue
+        isento = "é isento" in txt_ir or "são isentos" in txt_ir
+        sem_pm = t in pos and not (pos[t].get("pm") or 0) and a["classe"] != "renda_fixa"
+        if sem_pm and (txt_ir.startswith("Sem lucro") or isento) and t not in server.FI_INFRA:
+            v.append(f"{t}: sem preço médio, mas o IR diz '{txt_ir[:60]}'")
+        if t in server.FI_INFRA and "isento" not in txt_ir: v.append(f"{t}: FI-Infra sem a isenção ({txt_ir[:60]})")
+        if t not in server.FI_INFRA and tipo[t] in ("etf", "fii") and isento: v.append(f"{t}: {tipo[t]} chamado de isento ({txt_ir[:60]})")
+        if tipo[t] == "acao" and vendas_acoes > server.regras.ISENCAO_ACOES + 1 and isento:
+            v.append(f"{t}: vendas de ações somam {vendas_acoes:.0f} no plano, mas o IR diz isento")
     # objetivo: os números são os que a pessoa escreveu
     oa, txt = r.get("objetivo_analise"), ent.get("objetivo") or ""
     if oa and txt:
-        ref = regras.objetivo(txt)["metas"][0]
+        obj_ref = regras.objetivo(txt)
+        ref = obj_ref["metas"][0]
         m0 = (oa.get("metas") or [{}])[0]
         if ref["prazo_anos"] and abs((m0.get("prazo_anos") or 0) - ref["prazo_anos"]) > 0.05: v.append(f"prazo do objetivo {m0.get('prazo_anos')} ≠ texto {ref['prazo_anos']}")
         if ref["valor_alvo"] and abs((m0.get("valor_alvo") or 0) - ref["valor_alvo"]) > 0.5: v.append(f"valor da meta {m0.get('valor_alvo')} ≠ texto {ref['valor_alvo']}")
+        # dinheiro para até 2 anos: pelo menos 85% em renda fixa
+        if obj_ref["liquidez"] == "ALTA" and alvo and alvo.get("renda_fixa", 0) < 84.5:
+            v.append(f"objetivo de curto prazo com só {alvo.get('renda_fixa')}% em renda fixa")
+        # reserva de emergência (só ela): nada em bolsa, ouro ou exterior
+        if ref["descricao"] == "Reserva de emergência" and alvo and r.get("fonte") != "estrategia" and alvo.get("renda_fixa", 0) < 99.5:
+            v.append(f"objetivo de reserva de emergência com {100 - alvo.get('renda_fixa', 0):.1f}% fora da renda fixa")
     return v
 
 
@@ -429,5 +470,187 @@ for k in range(max(N // 20, 9)):
 server.queda_mercado = queda_orig; server.memoria._gravar = gravar_orig; server.cache.clear(); server.IA_ATIVA = ia_antes
 for e in erros9[:5]: print("     -", e)
 ok(not erros9, f"queda forte do mercado: as vendas continuam no plano, iguais, com a sugestão de esperar 24 horas ({len(erros9)} erros)")
+
+# ---------------------------------------------------------------- 10) entradas estranhas, IR e preços (falhas achadas em 08/12/2026)
+import copy as _copy  # noqa: E402
+from datetime import date as _date  # noqa: E402
+server.cache.clear(); server.IA_ATIVA = False
+c2 = TestClient(server.app, raise_server_exceptions=False)
+erros10 = []
+def checa(nome, resp, ent):
+    if resp.status_code != 200:
+        erros10.append(f"{nome}: erro {resp.status_code} {resp.text[:150]}"); return {}
+    r = resp.json()
+    erros10.extend(f"{nome}: {x}" for x in violacoes(r, ent))
+    return r
+def acao_de(r, t): return next((a for a in r.get("acoes") or [] if a["ativo"] == t), {})
+
+# números que não são números, negativos ou absurdos: recusados com mensagem em português, nunca erro 500
+for nome, raw in (("Infinity", '{"pos": {"PETR4": {"qtd": Infinity, "pm": 30}}}'), ("NaN", '{"pos": {"PETR4": {"qtd": 10, "pm": NaN}}}')):
+    resp = c2.post("/api/portfolio", headers={**H, "Content-Type": "application/json"}, content=raw)
+    ok(resp.status_code == 422 and "número" in resp.json().get("detail", ""), f"{nome} na carteira → recusado com mensagem clara (HTTP {resp.status_code})")
+for nome, t, p in (("quantidade negativa", "PETR4", {"qtd": -100, "pm": 30}), ("preço médio negativo", "PETR4", {"qtd": 100, "pm": -30}),
+                   ("saldo negativo", "TESOURO_SELIC", {"saldo": -5000}), ("quantidade absurda", "PETR4", {"qtd": 1e15, "pm": 30})):
+    resp = c2.post("/api/portfolio", headers=H, json={"pos": {t: p, "BOVA11": {"qtd": 10, "pm": 100}}})
+    ok(resp.status_code == 400 and "não é válido" in resp.json().get("detail", ""), f"{nome} → recusado, sem conta com o número errado (HTTP {resp.status_code})")
+resp = c2.post("/api/analyze", headers=H, json={"ticker": "PETR4", "pos": {"qtd": -5, "pm": 10}})
+ok(resp.status_code == 400, f"análise de um ativo com quantidade negativa → recusada (HTTP {resp.status_code})")
+
+# o mesmo ativo escrito de jeitos diferentes vira uma posição só (antes, um lote apagava o outro)
+pp = server.metrics("PETR4")["preco"]
+resp, ent = carteira(pos={"petr4": {"qtd": 100, "pm": 30}, "PETR4": {"qtd": 50, "pm": 30}, "PETR4F": {"qtd": 7, "pm": 30},
+                          "TESOURO_SELIC": {"saldo": 3000, "pct": 100}})
+r = checa("repetido", resp, ent)
+linhas = [a for a in r.get("ativos", []) if a["ticker"].startswith("PETR4")]
+ok(len(linhas) == 1 and abs(linhas[0]["valor"] - 157 * pp) < 0.5,
+   f"petr4 + PETR4 + PETR4F (fracionário) → uma posição de 157 ações (R$ {linhas[0]['valor'] if linhas else '?'})")
+
+# código que o app não conhece ou com lixo: fica fora, com aviso, e nenhuma ordem é calculada
+resp, ent = carteira(pos={"ZZZZ3": {"qtd": 1000, "pm": 50}, "<script>x</script>": {"qtd": 1, "pm": 1}, "PETR4": {"qtd": 4000, "pm": 30},
+                          "TESOURO_SELIC": {"saldo": 2000, "pct": 100}}, perfil="conservador")
+r = checa("código inválido", resp, ent)
+# (ZZZZ3 tem cotação nos dados simulados dos testes; de verdade, sem cotação, ele cai no caso "ativo que não cota" abaixo)
+ok(r.get("ordens_suspensas") and "código" in r["ordens_suspensas"] and all(a["acao"] == "MANTER" for a in r.get("acoes", []))
+   and "<script>" not in json.dumps(r) and any("não é de um ativo que o app conhece" in x for x in r.get("alertas", [])),
+   "código com lixo → aviso, sem ordem nenhuma e sem devolver o lixo na tela")
+
+# todo código que o app usa é aceito (TESOURO_PREFIXADO tem 17 letras: com o limite antigo de 15, virava "código
+# inválido", sumia da carteira salva e da simulação)
+longos = [t for t in list(RF) + list(UNIVERSO) if not server.OKT.match(t)]
+ok(not longos, f"todos os códigos do app passam na conferência de formato ({longos[:3]})")
+resp, ent = carteira(pos={t: {"saldo": 1000, "pct": 100} for t in RF if t not in ("DOLAR",)}, perfil="conservador")
+r = checa("toda a renda fixa", resp, ent)
+ok(not r.get("ordens_suspensas") and {a["ticker"] for a in r.get("ativos", [])} >= {t for t in RF if t != "DOLAR"},
+   f"carteira com todos os {len(RF)} tipos de renda fixa entra inteira nas contas")
+sim_ = c.post("/api/simulate", headers=H, json={"carteiras": {"x": {"TESOURO_PREFIXADO": 100}}, "inicial": 1000, "anos": 2}).json()
+ok("TESOURO_PREFIXADO" in json.dumps(sim_), "a simulação considera o Tesouro Prefixado")
+
+# ativo que não cota agora: fica fora das contas e nenhuma ordem é calculada (o total estaria errado)
+orig_market = server.market
+server.market = lambda t, ia=True: (_ for _ in ()).throw(RuntimeError("sem cotação")) if t == "VALE3" else orig_market(t, ia)
+server.cache.clear()
+resp, ent = carteira(pos={"VALE3": {"qtd": 5000, "pm": 10}, "PETR4": {"qtd": 1000, "pm": 30}, "TESOURO_SELIC": {"saldo": 1000, "pct": 100}}, perfil="conservador")
+r = checa("sem cotação", resp, ent)
+ok(r.get("ordens_suspensas") and "VALE3" in r["ordens_suspensas"] and all(a["acao"] == "MANTER" and not a.get("cotas") for a in r.get("acoes", [])),
+   "ativo sem cotação → as ordens ficam suspensas até a carteira entrar inteira")
+server.market = orig_market; server.cache.clear()
+
+# plano grátis com mais ativos do que o limite: os de fora não entram e nenhuma ordem é calculada
+premium_orig = server.planos.premium
+server.planos.premium = lambda uid: False; server.cache.clear()
+pos_g = {t: {"qtd": 100, "pm": 20} for t in ["PETR4", "VALE3", "ITUB4", "BOVA11", "HGLG11", "IVVB11", "WEGE3"]}
+resp, ent = carteira(pos=pos_g)
+r = checa("plano grátis", resp, ent)
+ok(r.get("ordens_suspensas") and all(a["acao"] == "MANTER" and not a.get("cotas") for a in r.get("acoes", [])),
+   f"plano grátis com {len(pos_g)} ativos (limite {server.planos.GRATIS['ativos']}) → sem ordens até caber no limite")
+server.planos.premium = premium_orig; server.cache.clear()
+
+# carteira enorme: o app analisa até MAX_ATIVOS de uma vez e avisa o que ficou de fora
+muitos = [t for t in UNIVERSO if t not in RF][:server.MAX_ATIVOS + 5]
+resp, ent = carteira(pos={t: {"qtd": 10, "pm": 10} for t in muitos})
+r = checa("muitos ativos", resp, ent)
+ok(r.get("ordens_suspensas") and str(server.MAX_ATIVOS) in r["ordens_suspensas"] and len(r.get("ativos", [])) <= server.MAX_ATIVOS,
+   f"{len(muitos)} ativos → analisa {len(r.get('ativos', []))} e suspende as ordens com o motivo")
+
+# perfil com maiúscula ou espaço é o mesmo perfil (antes virava moderado sem aviso)
+for txt in ("ARROJADO", " arrojado ", "Conservador"):
+    resp, ent = carteira(pos={"BOVA11": {"qtd": 100, "pm": 100}}, perfil=txt)
+    r = checa(f"perfil '{txt}'", resp, ent)
+    ok(r.get("perfil") == txt.strip().lower() and r.get("perfil_informado"), f"perfil '{txt}' entendido como {r.get('perfil')}")
+
+# IR: ETF de ouro sem isenção, FI-Infra isento, preço médio desconhecido, vendas de ações somadas no mês
+resp, ent = carteira(pos={"PETR4": {"qtd": 900, "pm": 1}, "VALE3": {"qtd": 900, "pm": 1}, "ITUB4": {"qtd": 900, "pm": 1},
+                          "GOLD11": {"qtd": 3000, "pm": 1}, "TESOURO_SELIC": {"saldo": 100, "pct": 100}}, perfil="conservador")
+r = checa("IR várias vendas", resp, ent)
+g = acao_de(r, "GOLD11").get("custo") or ""
+ok(g.startswith("ETF: 15%") and "é isento" not in g, f"GOLD11: 15% sem a isenção das ações ({g[:50]})")
+resp, ent = carteira(pos={"PETR4": {"qtd": 3000}, "TESOURO_SELIC": {"saldo": 100, "pct": 100}}, perfil="conservador")
+r = checa("IR sem preço médio", resp, ent)
+g = acao_de(r, "PETR4").get("custo") or ""
+ok(g.startswith("Sem o preço médio"), f"sem preço médio → o app não diz que não há IR ({g[:50]})")
+fi = next(iter(sorted(server.FI_INFRA)))
+resp, ent = carteira(pos={fi: {"qtd": 3000, "pm": 1}, "PETR4": {"qtd": 10, "pm": 1}}, perfil="arrojado")
+r = checa("IR FI-Infra", resp, ent)
+g = acao_de(r, fi).get("custo") or ""
+ok(not g or "isento" in g, f"{fi} (FI-Infra): venda isenta ({g[:50] or 'sem venda'})")
+pv = server.metrics("VALE3")["preco"]
+resp, ent = carteira(pos={"PETR4": {"qtd": round(17000 / pp), "pm": pp / 2}, "VALE3": {"qtd": round(17000 / pv), "pm": pv / 2},
+                          "TESOURO_SELIC": {"saldo": 30000, "pct": 100}}, perfil="conservador")
+r = checa("duas vendas de ~17 mil", resp, ent)
+vend = [a for a in r.get("acoes", []) if a["acao"] in VENDAS and a["ativo"] in ("PETR4", "VALE3")]
+ok(len(vend) < 2 or sum(abs(a["valor"]) for a in vend) <= 20000 or all("acima de R$ 20 mil" in (a.get("custo") or "") for a in vend),
+   "duas vendas de ações que juntas passam de R$ 20 mil → 15% nas duas, não 'isento' em cada uma")
+ok(len(vend) < 2 or sum(abs(a["valor"]) for a in vend) <= 20000 or any(f["rotulo"] == "Dica de IR" for a in vend for f in a["fatos"]),
+   "… e a dica de dividir as vendas entre os meses aparece")
+# vendas de ações já registradas no mês contam para o limite de R$ 20 mil
+hoje = _date.today()
+c.post("/api/operacoes", headers=H, json={"data": f"{hoje:%Y-%m}-01", "ticker": "BBAS3", "tipo": "compra", "qtd": 1000, "preco": 20})
+c.post("/api/operacoes", headers=H, json={"data": f"{hoje:%Y-%m-%d}", "ticker": "BBAS3", "tipo": "venda", "qtd": 1000, "preco": 18})
+server.cache.clear()
+resp, ent = carteira(pos={"PETR4": {"qtd": round(9000 / pp), "pm": pp / 2}, "TESOURO_SELIC": {"saldo": 2000, "pct": 100}}, perfil="conservador")
+r = checa("vendas registradas no mês", resp, ent)
+g = acao_de(r, "PETR4").get("custo") or ""
+ok(acao_de(r, "PETR4").get("acao") not in VENDAS or ("acima de R$ 20 mil" in g and "já vendidos" in g),
+   f"R$ 18 mil já vendidos em ações no mês + nova venda → passa de R$ 20 mil ({g[:70]})")
+for o in c.get("/api/operacoes", headers=H).json().get("itens", []):
+    c.delete(f"/api/operacoes/{o['id']}", headers=H)
+server.cache.clear()
+
+# preço: ativo que a pessoa tem usa o preço de agora (não o guardado do universo) e ativo novo usa a cotação do dia
+u = server.universo()
+orig_univ = server.universo
+u_velho = _copy.deepcopy(u); u_velho["PETR4"]["preco"] = round(pp * 0.9, 2)
+server.universo = lambda: u_velho; server.cache.clear()
+resp, ent = carteira(pos={"PETR4": {"qtd": 100, "pm": 30}, "TESOURO_SELIC": {"saldo": 1000, "pct": 100}})
+r = checa("universo com preço velho", resp, ent)
+s_ = next((x for x in r.get("sugerida", []) if x["ticker"] == "PETR4"), {})
+ok(not s_.get("preco_brl") or abs(s_["preco_brl"] - pp) < 0.01, f"PETR4 na carteira sugerida pelo preço de agora ({s_.get('preco_brl')} x {pp})")
+for x_ in u_velho.values():
+    if x_.get("preco"): x_["preco"] = round(x_["preco"] * 1.08, 2)
+orig_get = mocks.requests.get
+server.requests.get = lambda url, *a, **kw: (_ for _ in ()).throw(ConnectionError("fora")) if "brapi" in url else orig_get(url, *a, **kw)
+server.cache.clear()
+resp, ent = carteira(pos={"TESOURO_SELIC": {"saldo": 100000, "pct": 100}}, perfil="arrojado")
+r = checa("ativos novos com preço velho", resp, ent)
+velhos = [x["ticker"] for x in r.get("sugerida", []) if x.get("novo") and x.get("preco_brl") and x["ticker"] in u
+          and abs(x["preco_brl"] - u[x["ticker"]]["preco"]) > 0.005 * u[x["ticker"]]["preco"] + 0.01]
+ok(not velhos, f"ativos novos pela cotação do dia, não pela guardada ({velhos[:4]})")
+server.requests.get = orig_get; server._brapi_falha[0] = 0
+server.universo = orig_univ; server.cache.clear()
+
+# a resposta é de cada pessoa: a memória de uma não aparece para outra com a mesma carteira
+def conta_nova(email):
+    s = c.post("/api/conta/cadastrar", json={"nome": "Rigor", "email": email, "senha": "senhateste1"}).json()
+    return {"Authorization": "Bearer " + s["token"]}
+H2, H3 = conta_nova("rigor2@ex.com"), conta_nova("rigor3@ex.com")
+p_ = {"BOVA11": {"qtd": 10, "pm": 100}, "TESOURO_SELIC": {"saldo": 5000, "pct": 100}}
+c.post("/api/portfolio", headers=H2, json={"pos": p_, "perfil": "arrojado"})
+r2_ = c.post("/api/portfolio", headers=H2, json={"pos": p_, "perfil": "moderado"}).json()
+r3_ = c.post("/api/portfolio", headers=H3, json={"pos": p_, "perfil": "moderado"}).json()
+ok(r2_.get("mudancas") and not r3_.get("mudancas"), "a mesma carteira em duas contas: a memória de uma não aparece na outra")
+
+# objetivo: o prazo e o aporte são os que a pessoa escreveu (antes, '1 mês', 'seis meses' e 'um ano e meio' ficavam sem prazo)
+dez = round(2027 - hoje.year + (12 - hoje.month) / 12, 1)
+for txt, prazo, aporte in (("reserva para daqui 1 mês", 0.1, 0), ("em seis meses quero 3 mil", 0.5, 0),
+                           ("comprar carro em um ano e meio, 60 mil", 1.5, 0), ("guardar 500 por mês para aposentar em 25 anos", 25, 500),
+                           ("já tenho reserva de 6 meses de gastos, quero aposentar em 25 anos", 25, 0),
+                           ("aposentar aos 60 anos", 0, 0), ("invisto há 3 anos, quero 100 mil em 5 anos", 5, 0),
+                           ("até dezembro de 2027 juntar 30 mil", dez, 0), ("2 anos e meio, R$ 1.200 por mês", 2.5, 1200)):
+    o_ = regras.objetivo(txt)
+    ok(abs(o_["metas"][0]["prazo_anos"] - prazo) < 0.051 and abs(o_["aporte_mensal"] - aporte) < 0.01,
+       f"'{txt}' → prazo {o_['metas'][0]['prazo_anos']} (esperado {prazo}), aporte {o_['aporte_mensal']} (esperado {aporte})")
+for txt in ("viagem em 6 meses, R$ 8 mil", "comprar carro em um ano e meio, 60 mil"):
+    resp, ent = carteira(pos={"BOVA11": {"qtd": 300, "pm": 100}, "TESOURO_SELIC": {"saldo": 5000, "pct": 100}}, perfil="arrojado", objetivo=txt)
+    r = checa(f"objetivo '{txt}'", resp, ent)
+    ok((r.get("alvo") or {}).get("renda_fixa", 0) >= 84.5, f"'{txt}' (arrojado) → {(r.get('alvo') or {}).get('renda_fixa')}% em renda fixa (mínimo 85%)")
+
+for perfil_ in ("conservador", "arrojado"):
+    resp, ent = carteira(pos={"TESOURO_SELIC": {"saldo": 30000, "pct": 100}}, perfil=perfil_, objetivo="reserva de emergência")
+    r = checa(f"reserva ({perfil_})", resp, ent)
+    fora = [x["ticker"] for x in r.get("sugerida", []) if x["classe"] != "renda_fixa"]
+    ok(not fora, f"objetivo 'reserva de emergência' ({perfil_}) → tudo em renda fixa (fora dela: {fora})")
+
+for e in erros10[:10]: print("     -", e)
+ok(not erros10, f"casos extremos de entrada, IR e preço sem nenhuma violação ({len(erros10)} encontradas)")
 
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

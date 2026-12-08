@@ -74,6 +74,15 @@ const N = +process.argv[2] || 3000, PORTA = 8765, URL = `http://127.0.0.1:${PORT
         const liquido = lr.reduce((a, x) => a + x.valor, 0) + (st.sobra || 0);
         if (Math.abs(liquido) > 0.02) add(k, `rebal: compras - vendas - sobra = ${liquido.toFixed(2)} (devia ser 0)`);
       }
+      // 3) parte da carteira fora das contas (ordens_suspensas do servidor): a tela não monta plano nenhum e diz o motivo
+      if (k % 10 === 0) {
+        st.port = {...st.port, ordens_suspensas: 'A carteira não entrou inteira nas contas.'};
+        for (const m of ['aporte', 'rebal']) {
+          modo = m; const l = plano();
+          if (l.length || (st.sobra || 0) !== 0) add(k, `ordens suspensas, mas o plano (${m}) tem ${l.length} linhas`);
+        }
+        if (!planoHtml().includes('Sem plano de compra')) add(k, 'ordens suspensas sem o aviso na tela');
+      }
     }
     Object.assign(st, {port: ant.port, contas: ant.contas, fin: ant.fin}); modo = ant.modo; aporte = ant.aporte;
     return erros;

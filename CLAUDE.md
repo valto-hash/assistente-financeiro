@@ -91,6 +91,15 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
    sinal nem ordem com quantidade. Venda acima de `VENDA_GRANDE` (10% do patrimônio) pede confirmação com o IR; queda forte
    (`QUEDA_MERCADO`, `QUEDA_ATIVO`) só acrescenta a sugestão de esperar 24 horas: o freio nunca tira nem muda a sugestão.
 
+14. Carteira inteira ou nenhuma ordem: a carteira passa por `server.ler_posicoes` (código com `server.codigo`: maiúsculas,
+   fracionário "PETR4F" vira "PETR4", repetidos somados; números conferidos em `conferir_numeros`, fora de `LIMITES_POS` é
+   400). Se algum ativo fica fora das contas (sem cotação, código desconhecido, limite do grátis ou `MAX_ATIVOS`),
+   `ordens_suspensas` zera todas as ordens e a tela diz o motivo. A resposta da carteira é de cada pessoa: o `uid` vai na
+   chave do cache. Preço: o ativo que a pessoa tem usa o mesmo preço na sugerida e na ordem; ativo novo usa `preco_hoje`.
+   IR de venda de ações (`regras.ir_venda`): a isenção de R$ 20 mil olha o total do mês (vendas do plano + `vendas_acoes_mes`),
+   nunca cada venda sozinha; sem preço médio, nunca dizer que não há IR. Formato de código (`OKT`) aceita até 24 caracteres
+   (TESOURO_PREFIXADO tem 17). Tudo isso está em `test_rigor.violacoes` e na seção 10.
+
 ## Armadilhas de dados já encontradas (o Yahoo erra)
 
 - Cotações absurdas por poucos dias e desdobramentos não ajustados (ex.: XPML11 em jan/2026): `sim.limpar`.
@@ -130,5 +139,8 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
   conta). `testes/test_conta.py` confere.
 - PIN do app: `auth()` responde 423 quando a sessão está travada; rota que precisa funcionar travada (sair, travar,
   destravar) confere a sessão com `usuarios.sessao_info`, sem `auth()`.
+- Cálculo pesado e igual para todos (universo, panorama): use `guardado(chave, ttl, fn, ok, velho=...)`, que guarda no banco
+  (o Render grátis desliga e perde a memória) e só guarda o que volta exatamente igual. O panorama não pode depender do
+  universo (usa `mercado_ref`, só os 5 índices). Ao mudar algo assim, rode `testes/test_rapidez.py`.
 - `corretora.py` ainda trata ETF de renda fixa com 15% no DARF (aproximação mantida para não mudar os resultados já
   comparados nas regras 5 e 9).
