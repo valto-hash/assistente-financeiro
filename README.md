@@ -220,9 +220,33 @@ Contas conferidas com as regras de 2026 e com casos difíceis (fechamento no dia
 
 - **Conexão automática com o banco (Open Finance):** exige contrato com um agregador autorizado (Pluggy, Belvo) e custa
   por conta conectada. Enquanto isso, a importação de extrato (OFX, CSV) e o lançamento por frase cobrem o caso.
-- **Conta compartilhada (casal, família):** muda o modelo de dados e de permissões; fica para uma rodada própria.
-- **Senha de abertura só no aparelho:** trava só na tela é fácil de contornar; a proteção real é a senha da conta com o
-  app autenticador, que já existe.
+
+A conta compartilhada e a senha do app (PIN) vieram logo depois: veja a seção seguinte.
+
+## Imposto de renda do salário, senha do app (PIN) e casa compartilhada (08/12/2026)
+
+- **Imposto de renda do salário** (`irpf.py`, aba Contas): com o salário bruto, o app mostra o INSS, o IR retido e o
+  líquido do mês, com as tabelas de 2026 (INSS da portaria de 2026; tabela mensal do IR com o desconto simplificado de
+  R$ 607,20 e R$ 189,59 por dependente) e a **redução da Lei 15.270/2025**: quem ganha até R$ 5 mil por mês não paga, e
+  a redução diminui aos poucos até R$ 7.350. A redução usa o rendimento tributável (o bruto), não a base depois das
+  deduções. Para autônomo ou aluguel, o mesmo cálculo vira o carnê-leão (DARF 0190), com o livro-caixa. A **declaração
+  anual** compara o modelo completo (dependentes, saúde, educação até R$ 3.561,50 por pessoa, pensão, PGBL até 12%) com o
+  simplificado (20%, até R$ 17.640 a partir do ano-calendário 2026), aplica a redução anual (até R$ 60 mil não paga,
+  some aos poucos até R$ 88.200) e diz se sobra imposto a pagar ou a restituir. Os gastos de Saúde e Educação lançados no
+  ano entram como sugestão, separando o que não deduz (farmácia, academia). Valores conferidos em `testes/test_irpf.py`.
+  O imposto dos investimentos continua no `ir.py` (DARF mensal e declaração dos bens).
+- **Senha do app (PIN):** quem pega o celular com o app aberto não vê as finanças. Com o PIN ligado, o app trava ao abrir
+  e ao voltar depois de 1 a 60 minutos fora da tela, e o **servidor** não entrega nenhum dado (responde 423) até o PIN
+  certo; não é só uma tela por cima. Cinco PINs errados encerram a sessão, e aí só entra quem sabe a senha da conta. A
+  trava é por aparelho. O PIN tem de 4 a 8 números, não pode ser óbvio (1111, 1234) e fica guardado só como hash. Os
+  erros de PIN não contam no limite de tentativas por IP, para não travar o login de quem usa o mesmo Wi-Fi.
+- **Casa compartilhada (família):** a pessoa gera um código de convite no menu da conta (8 letras, uso único, vale 48
+  horas, guardado só como hash) e quem mora com ela entra com o código. Daí em diante as duas veem e lançam nos mesmos
+  gastos, cartões, contas do mês, renda e reserva, dívidas e saldo conferido (`casa.py`); cada gasto mostra quem lançou e
+  os avisos de contas a vencer chegam a todos da casa. Investimentos, imposto de renda, empresa, assinatura e PIN
+  continuam de cada pessoa. Quem entra não perde nada: os próprios lançamentos ficam guardados e voltam se sair da casa.
+  Quem criou a casa pode remover alguém; se apagar a conta, a casa passa para quem entrou primeiro, com os dados da casa.
+  Até 6 pessoas por casa.
 
 ## Para quem não pretende investir, e mais segurança nas contas (08/12/2026)
 
@@ -410,7 +434,7 @@ das chaves dele no Render. A documentação da Belvo não pôde ser lida desta s
 
 Não feito, porque depende de contrato ou conta de quem publica: Open Finance (sincronizar bancos e corretoras
 automaticamente, por um agregador como Pluggy ou Belvo), app nas lojas (contas de desenvolvedor Google Play e Apple),
-fundos de investimento, criptomoedas e conta compartilhada da família.
+fundos de investimento e criptomoedas. (A conta compartilhada da família veio depois: veja acima.)
 
 ## Auditoria das recomendações, planos consagrados e memória
 
