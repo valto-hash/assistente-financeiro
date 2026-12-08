@@ -4,6 +4,8 @@ Fontes das operações: as negociações importadas da B3 (Área do Investidor) 
 app ("Registrei compra/venda"), guardadas aqui. Regras usadas (pessoa física, mercado à vista):
 - ações (inclusive units): 15% sobre o lucro do mês; isento se o total de VENDAS de ações no mês for até R$ 20.000;
 - ETFs de ações e BDRs: 15%, sem isenção;
+- ETFs de renda fixa (IMAB11, B5P211...): IR retido na fonte pela corretora na venda (Lei 13.043/2014, 15% a 25% pelo
+  prazo médio da carteira do fundo), sem DARF e sem compensar prejuízo com ações; entram só nos bens e direitos;
 - fundos imobiliários (FIIs e Fiagros): 20%, sem isenção;
 - day trade (compra e venda do mesmo ativo no mesmo dia): 20%, sem isenção;
 - prejuízo compensa lucro futuro do mesmo tipo (operações comuns entre si, FIIs entre si, day trade entre si);
@@ -22,7 +24,9 @@ from ativos import BDRS, CATALOGO, ETF_ACAO, ETF_EXT, ETF_RF, FI_INFRA, RF, UNIV
 ISENCAO_ACOES = 20000.0
 DARF_MINIMO = 10.0
 ALIQ = {"comum": 0.15, "fii": 0.20, "day": 0.20}
-NOME_TIPO = {"acao": "Ações", "etf": "ETFs e BDRs", "fii": "Fundos imobiliários", "day": "Day trade"}
+NOME_TIPO = {"acao": "Ações", "etf": "ETFs e BDRs", "fii": "Fundos imobiliários", "day": "Day trade",
+             "etf_rf": "ETFs de renda fixa (IR retido na fonte)"}
+DIVIDENDO_LIMITE_MES = 50000.0  # Lei 15.270/2025: acima disso, por empresa e por mês, retenção de 10% (pagamentos desde 2026)
 
 
 # ---------------------------------------------------------------- operações registradas no app
@@ -81,12 +85,15 @@ def todas(uid, movs_b3=None):
 # ---------------------------------------------------------------- apuração
 
 def tipo_ativo(t):
-    """acao, etf (ETF de ações e BDR), fii, ou None (renda fixa e o que não é bolsa)."""
+    """acao, etf (ETF de ações e BDR), etf_rf (ETF de renda fixa: IR na fonte, sem DARF), fii, ou None (renda fixa e o
+    que não é bolsa)."""
     if t in RF or t in ("DOLAR", "VOO") or t in FI_INFRA:
         return None  # FI-Infra: rendimentos e ganho de capital isentos para pessoa física (Lei 12.431)
+    if t in ETF_RF:
+        return "etf_rf"
     if t in BDRS:
         return "etf"  # BDR: 15% sem isenção, como os ETFs
-    if t in ETF_ACAO | ETF_EXT | ETF_RF or t == "GOLD11":
+    if t in ETF_ACAO | ETF_EXT or t == "GOLD11":
         return "etf"
     c = UNIVERSO.get(t, (None,))[0] or CATALOGO.get(t, {}).get("classe")
     if c == "fii":
@@ -121,8 +128,8 @@ def apurar(movs):
         tp = tipo_ativo(t)
         if tp is None:
             continue
-        mes = meses.setdefault(ym, {"vendas_acoes": 0.0, "lucro": {"acao": 0.0, "etf": 0.0, "fii": 0.0, "day": 0.0},
-                                    "vendas": {"acao": 0.0, "etf": 0.0, "fii": 0.0}, "operacoes": 0})
+        mes = meses.setdefault(ym, {"vendas_acoes": 0.0, "lucro": {"acao": 0.0, "etf": 0.0, "fii": 0.0, "day": 0.0, "etf_rf": 0.0},
+                                    "vendas": {"acao": 0.0, "etf": 0.0, "fii": 0.0, "etf_rf": 0.0}, "operacoes": 0})
         mes["operacoes"] += 1
         if m["tipo"] == "evento":
             q[t] = max(q.get(t, 0) + m["qtd"], 0)
@@ -135,7 +142,7 @@ def apurar(movs):
         q_comum = m["qtd"] - q_dt
         if m["tipo"] == "venda" and q_dt > 0:
             pc = dia["compra"][1] / dia["compra"][0]
-            mes["lucro"]["day"] += q_dt * ((m.get("preco") or 0) - pc)
+            mes["lucro"]["etf_rf" if tp == "etf_rf" else "day"] += q_dt * ((m.get("preco") or 0) - pc)
         if q_comum <= 0:
             continue
         if m["tipo"] == "compra":
@@ -194,7 +201,8 @@ def apurar(movs):
 # ---------------------------------------------------------------- declaração anual
 
 GRUPO_BEM = {"acao": ("03", "01", "Ações (inclusive as listadas em bolsa)"), "fii": ("07", "03", "Fundos de Investimento Imobiliário (FII)"),
-             "etf": ("07", "09", "Fundos de índice (ETF) / BDR: confira o código no programa")}
+             "etf": ("07", "09", "Fundos de índice (ETF) / BDR: confira o código no programa"),
+             "etf_rf": ("07", "09", "Fundo de índice de renda fixa (ETF): o IR já foi retido na fonte")}
 
 
 def declaracao(movs, proventos, ano, rf_saldos=None):
@@ -225,7 +233,25 @@ def declaracao(movs, proventos, ano, rf_saldos=None):
             isentos["Dividendos"] += p["valor"]
     meses_ano = [m for m in ap["meses"] if m["mes"].startswith(str(ano))]
     isentos["Lucro com ações até R$ 20 mil de vendas no mês"] = sum(m["lucro_isento"] for m in meses_ano)
-    return {"ano": ano, "bens": bens, "isentos": {k: round(v, 2) for k, v in isentos.items()},
+    notas = []
+    if ano >= 2026:
+        if tributados["Juros sobre capital próprio"] > 0:
+            notas.append("Desde 2026 o IR retido no JCP é de 17,5% (era 15%). Informe o valor líquido que caiu na conta, "
+                         "como está no informe de rendimentos.")
+        grandes = {}
+        for p in do_ano:
+            if p["tipo"] == "Dividendo":
+                k = (p["ticker"][:4], p["data"][:7])
+                grandes[k] = grandes.get(k, 0.0) + p["valor"]
+        acima = sorted({e for (e, _), v in grandes.items() if v > DIVIDENDO_LIMITE_MES})
+        if acima:
+            notas.append(f"Dividendos de mais de R$ 50 mil num mês da mesma empresa ({', '.join(acima)}) têm 10% de IR retido "
+                         "na fonte desde 2026 (Lei 15.270/2025). Esse valor retido aparece no informe de rendimentos e é "
+                         "declarado à parte: confira com a corretora.")
+    if any(b["codigo"] == "09" and tipo_ativo(b["ticker"]) == "etf_rf" for b in bens):
+        notas.append("ETFs de renda fixa: o imposto da venda já foi retido pela corretora; não entram no DARF nem na "
+                     "compensação de prejuízos.")
+    return {"ano": ano, "bens": bens, "isentos": {k: round(v, 2) for k, v in isentos.items()}, "notas": notas,
             "tributacao_exclusiva": {k: round(v, 2) for k, v in tributados.items()},
             "renda_variavel": meses_ano, "prejuizo_a_compensar_31_12": ap["prejuizo_a_compensar"],
             "darf_pagos_no_ano": round(sum(m["darf"] for m in meses_ano), 2)}
@@ -257,7 +283,7 @@ def planejar(movs, precos, hoje=None):
             q = min(int(folga // p), x["qtd"])
             if q >= 1:
                 isentas.append({**item, "qtd_isenta": q, "lucro_isento": round(q * (p - x["pm"]), 2), "valor_venda": round(q * p, 2)})
-        if lat < 0:
+        if lat < 0 and tp != "etf_rf":  # ETF de renda fixa: IR na fonte, o prejuízo não abate outro lucro
             grupo = "fii" if tp == "fii" else "comum"
             economia = round(min(-lat, base.get(grupo, 0.0)) * ALIQ[grupo], 2)
             perdas.append({**item, "grupo": grupo, "imposto_que_abate_no_mes": economia})

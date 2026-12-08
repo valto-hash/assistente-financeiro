@@ -527,6 +527,7 @@ nav.tabs button[hidden] { display: none !important; }
     <div class="brand"><span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><span class="nome-app">Assistente Financeiro</span></div>
     <div class="hdr-acts">
       <button class="chip-h" id="btnPerfil" type="button" aria-label="Alterar perfil de investidor"></button>
+      <button class="icon-h" id="btnOlho" type="button" aria-pressed="false" aria-label="Esconder os valores"></button>
       <button class="icon-h" id="btnAvisos" type="button" aria-label="Avisos"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge hide" id="avisosN"></span></button>
       <button class="icon-h avatar" id="btnConta" type="button" aria-label="Minha conta, backup e sair"></button>
     </div>
@@ -745,11 +746,17 @@ function renderSync() {
 }
 
 /* ---------- formatação ---------- */
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const M = (v, m = 'BRL') => v == null || isNaN(v) ? '—' : v.toLocaleString(m === 'USD' ? 'en-US' : 'pt-BR', {style: 'currency', currency: m});
-const M0 = v => v == null || isNaN(v) ? '—' : v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
+const escRaw = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+// no modo privacidade, valores em reais dentro dos textos que vêm do servidor também somem (campos de formulário usam escRaw)
+const esc = s => escRaw(privado && typeof s === 'string' ? s.replace(/(?:US)?R?\$\s?-?\d[\d.,]*(?:\s?(?:mil|mi)\b)?/g, 'R$ •••') : s);
+// modo privacidade (olho no topo): troca todos os valores em reais por "R$ •••" (para abrir o app na frente dos outros)
+let privado = false; try { privado = localStorage.getItem('privado') === '1'; } catch (e) {}
+const OCULTO = 'R$ •••';
+const M = (v, m = 'BRL') => v == null || isNaN(v) ? '—' : privado ? (m === 'USD' ? 'US$ •••' : OCULTO) : v.toLocaleString(m === 'USD' ? 'en-US' : 'pt-BR', {style: 'currency', currency: m});
+const M0 = v => v == null || isNaN(v) ? '—' : privado ? OCULTO : v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
 const Mc = v => {
   if (v == null || isNaN(v)) return '—';
+  if (privado) return OCULTO;
   const a = Math.abs(v);
   if (a >= 1e6) return 'R$ ' + (v / 1e6).toLocaleString('pt-BR', {maximumFractionDigits: a >= 1e8 ? 0 : a >= 1e7 ? 1 : 2}) + ' mi';
   if (a >= 1e4) return 'R$ ' + (v / 1e3).toLocaleString('pt-BR', {maximumFractionDigits: 0}) + ' mil';
@@ -794,11 +801,11 @@ function ask({title, desc = '', fields = [], ok = 'Salvar', extraHtml = '', vali
   return new Promise(res => {
     const d = $('#dlg');
     d.innerHTML = `<form class="dlg" novalidate><h3 id="dlgTitle">${esc(title)}</h3>${desc ? `<p>${esc(desc)}</p>` : ''}
-      ${fields.map(f => f.type === 'radio' ? `<div class="opt-cards" role="radiogroup">${f.options.map(o => `<label><input type="radio" name="${f.name}" value="${esc(o.value)}" ${o.value === f.value ? 'checked' : ''}><div><b>${esc(o.label)}</b><span>${esc(o.desc || '')}</span></div></label>`).join('')}</div>`
-        : f.type === 'select' ? `<label class="fld"><span>${esc(f.label)}</span><div class="inp"><select name="${f.name}">${f.options.map(o => `<option value="${esc(o[0])}" ${o[0] === f.value ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></div>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`
-        : f.type === 'checks' ? `${f.label ? `<p class="b sm" style="margin:2px 0 -6px">${esc(f.label)}</p>` : ''}<div class="checks">${f.options.map(o => `<label><input type="checkbox" name="${f.name}" value="${esc(o.value)}" ${o.checked ? 'checked' : ''}><div><b>${esc(o.label)}</b><span>${esc(o.desc || '')}</span></div></label>`).join('')}</div>`
-        : f.type === 'textarea' ? `<label class="fld"><span>${esc(f.label)}</span><textarea name="${f.name}" rows="5">${esc(f.value ?? '')}</textarea>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`
-        : `<label class="fld"><span>${esc(f.label)}</span><div class="inp">${f.prefix ? `<i>${esc(f.prefix)}</i>` : ''}<input name="${f.name}" type="${f.type || 'text'}" inputmode="${f.mode || 'text'}" value="${esc(f.value ?? '')}" ${f.list ? `list="dl-${f.name}"` : ''} autocomplete="off" ${f.upper ? 'autocapitalize="characters"' : ''} placeholder="${esc(f.ph || '')}">${f.suffix ? `<i>${esc(f.suffix)}</i>` : ''}</div>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}${f.list ? `<datalist id="dl-${f.name}">${f.list.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</datalist>` : ''}</label>`).join('')}
+      ${fields.map(f => f.type === 'radio' ? `<div class="opt-cards" role="radiogroup">${f.options.map(o => `<label><input type="radio" name="${f.name}" value="${escRaw(o.value)}" ${o.value === f.value ? 'checked' : ''}><div><b>${esc(o.label)}</b><span>${esc(o.desc || '')}</span></div></label>`).join('')}</div>`
+        : f.type === 'select' ? `<label class="fld"><span>${esc(f.label)}</span><div class="inp"><select name="${f.name}">${f.options.map(o => `<option value="${escRaw(o[0])}" ${o[0] === f.value ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></div>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`
+        : f.type === 'checks' ? `${f.label ? `<p class="b sm" style="margin:2px 0 -6px">${esc(f.label)}</p>` : ''}<div class="checks">${f.options.map(o => `<label><input type="checkbox" name="${f.name}" value="${escRaw(o.value)}" ${o.checked ? 'checked' : ''}><div><b>${esc(o.label)}</b><span>${esc(o.desc || '')}</span></div></label>`).join('')}</div>`
+        : f.type === 'textarea' ? `<label class="fld"><span>${esc(f.label)}</span><textarea name="${f.name}" rows="5">${escRaw(f.value ?? '')}</textarea>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`
+        : `<label class="fld"><span>${esc(f.label)}</span><div class="inp">${f.prefix ? `<i>${esc(f.prefix)}</i>` : ''}<input name="${f.name}" type="${f.type || 'text'}" inputmode="${f.mode || 'text'}" value="${escRaw(f.value ?? '')}" ${f.list ? `list="dl-${f.name}"` : ''} autocomplete="off" ${f.upper ? 'autocapitalize="characters"' : ''} placeholder="${esc(f.ph || '')}">${f.suffix ? `<i>${esc(f.suffix)}</i>` : ''}</div>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}${f.list ? `<datalist id="dl-${f.name}">${f.list.map(o => `<option value="${escRaw(o[0])}">${esc(o[1])}</option>`).join('')}</datalist>` : ''}</label>`).join('')}
       ${extraHtml}<div id="dlgErr" role="alert"></div>
       <div class="row-btns">${cancelar ? '<button type="button" class="btn ghost" data-x>Cancelar</button>' : ''}<button type="submit" class="btn primary">${esc(ok)}</button></div></form>`;
     const f = $('form', d);
@@ -1294,15 +1301,19 @@ function gastosHtml() {
   const dia = d => { const t = new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', {weekday: 'long', day: 'numeric', month: 'long'}); return t[0].toUpperCase() + t.slice(1); };
   const lancs = Object.entries(porDia).map(([d, xs]) => `<p class="dia-l">${dia(d)}</p>${xs.map(x => `<div class="lanc"><div class="ds"><b>${esc(x.descricao)}</b><button type="button" class="cat" data-gcat="${x.id}" aria-label="Categoria: ${esc(x.categoria)}. Trocar">${esc(x.categoria)} ▾</button></div>
       <span class="vl ${x.valor > 0 ? 'rec' : ''}">${x.valor > 0 ? '+' + M(x.valor) : M(-x.valor)}</span><button type="button" class="x" data-gdel="${x.id}" aria-label="Apagar ${esc(x.descricao)}">×</button></div>`).join('')}`).join('');
-  const fora = g.investido || g.faturas ? `<p class="mut xs" style="margin:8px 0 0">${[g.investido ? `Aplicado: ${M(g.investido)}` : '', g.faturas ? `faturas de cartão pagas: ${M(g.faturas)}` : ''].filter(Boolean).join(' · ')}. Não entram em “Gastou”: aplicar é guardar dinheiro, e a fatura é a soma das compras do cartão (importe a fatura para ver em que você gastou).</p>` : '';
+  const fora = g.investido || g.faturas ? `<p class="mut xs" style="margin:8px 0 0">${[g.investido ? `Aplicado: ${M(g.investido)}` : '', g.faturas ? `faturas de cartão pagas: ${M(g.faturas)}` : ''].filter(Boolean).join(' · ')}. Não entram em “Gastou”: aplicar é guardar dinheiro, e a fatura é a soma das compras do cartão (importe a fatura para ver em que você gastou).${g.fatura_ja_nos_gastos > 0 ? ` ${M(g.fatura_ja_nos_gastos)} dessa fatura já estão nos gastos, compra a compra, no mês em que você comprou: não saem de novo da sobra.` : ''}</p>` : '';
   const obsCls = {good: 'good', warn: 'warn', bad: 'warn', info: ''};
   return `<div class="card">${cab}
     <div class="tiles"><div class="tile"><div class="l">Entrou</div><div class="v tn">${M(g.receitas)}</div></div>
       <div class="tile"><div class="l">Gastou</div><div class="v tn">${M(g.gastos)}</div>${g.media_gastos_3m ? `<div class="d">média dos meses anteriores: ${M(g.media_gastos_3m)}</div>` : ''}</div>
-      <div class="tile main"><div class="l">Sobrou na conta</div><div class="v tn ${g.saldo < 0 ? 'dn' : ''}">${M(g.saldo)}</div></div></div>
+      <div class="tile main"><div class="l">Sobrou no mês</div><div class="v tn ${g.saldo < 0 ? 'dn' : ''}">${M(g.saldo)}</div></div></div>
     ${fora}
     ${g.observacoes.map(o => `<div class="note ${obsCls[o.tipo] || ''}">${o.tipo === 'good' ? ICON.check : o.tipo === 'info' ? ICON.info : ICON.warn}<div>${esc(o.texto)}</div></div>`).join('')}
     ${btns}
+    ${g.assinaturas?.itens.length ? `<details style="margin-top:10px"><summary>Assinaturas e cobranças fixas: ${M(g.assinaturas.por_mes)} por mês (${M(g.assinaturas.por_ano)} por ano)</summary>
+      ${g.assinaturas.itens.filter(a => a.aumento_pct).map(a => `<div class="note warn">${ICON.warn}<div><b>${esc(a.nome)}</b> subiu ${N(a.aumento_pct, 0)}% nos últimos meses (${M(a.anterior)} → ${M(a.valor)}).</div></div>`).join('')}
+      <div class="tbl-wrap"><table class="tbl"><tbody>${g.assinaturas.itens.map(a => `<tr><td><b>${esc(a.nome)}</b><div class="mut xs">${esc(a.categoria || '')} · última em ${diaBR(a.ultima)}</div></td><td class="dir">${M(a.valor)}<div class="mut xs">${M(a.por_ano)} por ano</div></td></tr>`).join('')}</tbody></table></div>
+      <p class="mut xs">Achadas nos seus lançamentos: categoria Assinaturas ou a mesma cobrança, com o mesmo valor, todo mês. Vale olhar o que você não usa mais: cancelar uma de ${M(30)} economiza ${M(360)} por ano.</p></details>` : ''}
     ${g.categorias.length ? `<div class="grid2 top" style="margin-top:6px"><div><h3>Por categoria</h3>${cats}</div><div>${hist}</div></div>` : ''}
     ${g.itens.length ? `<details ${g.itens.length <= 12 ? 'open' : ''} style="margin-top:10px"><summary>Lançamentos do mês (${g.itens.length})</summary>${lancs}<p class="mut xs" style="margin:8px 0 0">Toque na categoria para corrigir: o app aprende e usa a correção nos próximos lançamentos parecidos.</p></details>`
       : `<p class="mut sm">Nenhum lançamento em ${MESES[mes]}.</p>`}
@@ -1576,6 +1587,37 @@ function go(t) {
   window.scrollTo({top: 0});
 }
 $$('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.t));
+const OLHO = {aberto: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  fechado: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7c1.8 0 3.4-.5 4.8-1.3"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>'};
+function renderOlho() {
+  const b = $('#btnOlho'); if (!b) return;
+  b.innerHTML = privado ? OLHO.fechado : OLHO.aberto;
+  b.setAttribute('aria-pressed', privado); b.setAttribute('aria-label', privado ? 'Mostrar os valores' : 'Esconder os valores');
+}
+// Número grande que não cabe no quadro (R$ 1.234.567,89 num celular) diminui até caber, em vez de passar da borda.
+// Quem cabe continua do tamanho normal. Roda depois de cada mudança na tela, troca de aba e mudança no tamanho da janela.
+const NUM_QUADRO = '.tile .v, .pos-card .pl';
+let ajusteAgendado = false;
+function ajustarNumeros() {
+  ajusteAgendado = false;
+  $$(NUM_QUADRO).forEach(v => {
+    if (!v.offsetParent) return;
+    v.style.fontSize = '';
+    let f = parseFloat(getComputedStyle(v).fontSize);
+    while (v.scrollWidth > v.clientWidth + 1 && f > 13) v.style.fontSize = (f -= 1) + 'px';
+  });
+}
+const agendarAjuste = () => { if (!ajusteAgendado) { ajusteAgendado = true; requestAnimationFrame(ajustarNumeros); } };
+new MutationObserver(agendarAjuste).observe(document.body, {childList: true, subtree: true, characterData: true,
+  attributes: true, attributeFilter: ['hidden', 'open']});  // aba que aparece, bloco que abre (o ajuste só muda style)
+addEventListener('resize', agendarAjuste);
+$('#btnOlho').onclick = () => {
+  privado = !privado; try { localStorage.setItem('privado', privado ? '1' : '0'); } catch (e) {}
+  renderOlho();
+  try { renderHero(); renderResumo(); if (!soOrg()) { renderInvestir(); renderMercado(); if (st.sim) renderSimBody(); } renderContas(); if (st.tab === 'empresa') loadEmp(); } catch (e) {}
+  toast(privado ? 'Valores escondidos' : 'Valores à mostra');
+};
+renderOlho();
 
 /* ---------- gráficos ---------- */
 function segBar(parts, label, right = '') {
@@ -2122,7 +2164,7 @@ function renderSim() {
   const ini = $('#sIni');
   if (document.activeElement !== ini) ini.value = N(simCfg.inicial ?? inicialAuto(), 2);
   updIniHint();
-  $('#sCen').innerHTML = `<option value="ponderado">Todos, pelas probabilidades</option>` + cens.map(c => `<option value="${esc(c.nome)}">${esc(c.nome)} (${c.prob}%)</option>`).join('');
+  $('#sCen').innerHTML = `<option value="ponderado">Todos, pelas probabilidades</option>` + cens.map(c => `<option value="${escRaw(c.nome)}">${esc(c.nome)} (${c.prob}%)</option>`).join('');
   $('#sCen').value = cens.some(c => c.nome === simCfg.cenario) ? simCfg.cenario : 'ponderado';
   const temAtual = !p.vazio;
   $('#sFoco').innerHTML = temAtual ? ['sugerida', 'atual'].map(k => `<button type="button" aria-pressed="${simCfg.foco === k}" data-f="${k}">${k === 'sugerida' ? 'Destacar recomendada' : 'Destacar atual'}</button>`).join('') : '';
@@ -2419,7 +2461,7 @@ function corrHtml() {
   return `<div class="card">
     <h2>E se você tivesse seguido o app numa corretora?</h2>
     <div class="chips" role="group" aria-label="Perfil" style="margin-top:8px">${Object.keys(d.perfis).map(p => `<button type="button" data-cp="${p}" aria-pressed="${p === perf}">${esc(PERFIS[p]?.[0] || p)}</button>`).join('')}</div>
-    <label class="fld" style="margin-top:10px"><span>Estratégia</span><div class="inp"><select id="corrEst">${opc.map(([k, n]) => `<option value="${esc(k)}" ${k === est ? 'selected' : ''}>${esc(n)}${k === minha ? ' (a sua)' : ''}</option>`).join('')}</select></div></label>
+    <label class="fld" style="margin-top:10px"><span>Estratégia</span><div class="inp"><select id="corrEst">${opc.map(([k, n]) => `<option value="${escRaw(k)}" ${k === est ? 'selected' : ''}>${esc(n)}${k === minha ? ' (a sua)' : ''}</option>`).join('')}</select></div></label>
     <p class="lead sm" style="margin-top:8px">Começando com ${reais(d.inicial)} em ${esc(d.desde)} e aplicando ${reais(d.mensal)} por mês até ${esc(d.ate)}. Cada decisão do fim do mês virou ordens no pregão seguinte, pelo preço real do dia, em quantidades inteiras de cotas, com os custos da B3, a custódia do Tesouro, os proventos caindo na conta e o imposto de renda pago como a Receita manda.</p>
     ${d.aproximado && d.aproximado.length ? `<div class="note warn">${ICON.warn}<div>O Banco Central não respondeu agora; ${esc(d.aproximado.join(' e '))} da época foram aproximados. O teste é refeito na próxima vez.</div></div>` : ''}
     <div class="tiles"><div class="tile main"><div class="l">Patrimônio final</div><div class="v tn">${reais(x.final)}</div><div class="d">${P(x.tir_aa, 1, false)} ao ano sobre ${reais(x.aplicado)} aplicados</div></div>
@@ -2812,7 +2854,7 @@ function telaEntrar(msg = '') {
       const criar = modoA === 'criar';
       let corpo;
       if (etapa === 'esqueci') corpo = `<form id="authForm" novalidate><p class="sm" style="margin:0">Informe o e-mail da conta. Vamos enviar um código de 6 dígitos para você criar uma nova senha.</p>
-          <label class="fld"><span>E-mail</span><div class="inp"><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" value="${esc(emailRec)}" required></div></label>
+          <label class="fld"><span>E-mail</span><div class="inp"><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" value="${escRaw(emailRec)}" required></div></label>
           <div id="authErr" class="err-box sm" role="alert"></div><button class="btn primary" type="submit">Enviar código</button>
           <button type="button" class="lnk" data-voltar>Voltar</button></form>`;
       else if (etapa === 'codigo') corpo = `<form id="authForm" novalidate><p class="sm" style="margin:0">Se existir uma conta com <b>${esc(emailRec)}</b>, enviamos um código. Ele vale por 30 minutos.</p>
@@ -3108,9 +3150,11 @@ function cartoesHtml() {
   if (!cs) return `<div class="card">${h}${busy('Somando as faturas…')}</div>`;
   if (cs.err) return `<div class="card">${h}<p class="err-box">${esc(cs.err)}</p></div>`;
   const um = c => {
-    const at = c.faturas.find(f => f.mes === c.fatura_atual), prox = c.faturas.filter(f => f.mes > c.fatura_atual);
+    const at = c.faturas.find(f => f.mes === c.fatura_atual), prox = c.faturas.filter(f => f.mes > c.fatura_atual),
+      fe = c.faturas.find(f => f.situacao === 'fechada');
     return `<div class="cartao"><div class="cartao-h"><b>${esc(c.nome)}</b><span class="mut xs">fecha dia ${c.fecha} · vence dia ${c.vence}</span>
         <button class="btn sm ghost" type="button" data-ced="${c.id}">Editar</button><button class="btn sm ghost" type="button" data-cdel="${c.id}">Apagar</button></div>
+      ${fe ? `<div class="note warn">${ICON.warn}<div><b>Fatura de ${esc(mesNome(fe.mes))} fechada: ${M(fe.total)}</b>, vence ${diaBR(fe.vencimento)}. Ela já conta no limite e na previsão do saldo. Quando pagar, lance o pagamento como “Fatura do cartão” (ou importe o extrato) e ela sai daqui.</div></div>` : ''}
       <div class="tiles"><div class="tile main"><div class="l">Fatura de ${MESES[+c.fatura_atual.slice(5) - 1]}</div><div class="v tn">${M(at?.total || 0)}</div><div class="d">vence ${at?.vencimento ? diaBR(at.vencimento) : 'dia ' + c.vence}</div></div>
         <div class="tile"><div class="l">Próximas faturas</div><div class="v tn">${M(prox.reduce((x, f) => x + f.total, 0))}</div><div class="d">parcelas já compradas</div></div>
         ${c.limite ? `<div class="tile"><div class="l">Limite livre</div><div class="v tn ${c.limite_disponivel < 0 ? 'dn' : ''}">${M(c.limite_disponivel)}</div><div class="d">de ${M(c.limite)}</div></div>` : ''}</div>
@@ -3238,6 +3282,7 @@ function irHtml() {
           `<thead><tr><th>Ativo</th><th>Grupo/código</th><th>31/12/${d.ano - 1}</th><th>31/12/${d.ano}</th></tr></thead>`) : '<p class="mut sm">Nada em 31/12.</p>'}
       <h3>Rendimentos isentos e não tributáveis</h3>${tab(Object.entries(d.isentos).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${M(v)}</td></tr>`).join(''), '')}
       <h3>Tributação exclusiva</h3>${tab(Object.entries(d.tributacao_exclusiva).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${M(v)}</td></tr>`).join(''), '')}
+      ${(d.notas || []).map(t => `<p class="sm">${esc(t)}</p>`).join('')}
       <p class="mut xs">DARF pagos no ano: ${M(d.darf_pagos_no_ano)}. Os proventos vêm da planilha da B3; sem ela, ficam zerados.</p></details>
     <details id="irPlan"><summary>Planejar as vendas deste mês</summary><div id="irPlanCorpo">${irPlanHtml()}</div></details>
     <p class="mut xs">${esc(x.aviso)}</p>
@@ -3249,7 +3294,7 @@ async function verOperacoes() {
   const v = await ask({title: 'Compras e vendas registradas no app', ok: 'Fechar', cancelar: false,
     desc: `${r.b3 ? `Mais ${r.b3} operações vindas da planilha da B3. ` : ''}Apague uma operação se ela foi anotada errado: o imposto é refeito.`,
     extraHtml: it.length ? `<div class="tbl-wrap"><table class="tbl"><tbody>${it.slice(0, 200).map(m => `<tr><td>${diaBR(m.data)}</td><td>${m.tipo === 'compra' ? 'Compra' : 'Venda'} ${esc(m.ticker)}</td><td>${N(m.qtd, 6)} × ${M(m.preco)}</td>
-        <td><label class="sm"><input type="checkbox" name="del" value="${esc(m.id)}"> apagar</label></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">Nenhuma operação registrada no app.</p>'});
+        <td><label class="sm"><input type="checkbox" name="del" value="${escRaw(m.id)}"> apagar</label></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">Nenhuma operação registrada no app.</p>'});
   const apagar = [...document.querySelectorAll('#dlg input[name=del]:checked')].map(i => i.value);
   if (v && apagar.length) {
     for (const id of apagar) await api('/api/operacoes/' + id, null, 'DELETE').catch(() => {});
@@ -3271,7 +3316,7 @@ function rfHtml() {
       ${st.rf.opcoes.map((o, i) => o.tipo === 'selic' ? '' : `<label class="fld"><span>${esc(RFT[o.tipo])}</span><div class="inp"><input name="t${i}" inputmode="decimal" value="${N(o.taxa, 2)}"><i>${un[o.tipo]}</i></div></label>`).join('')}
       <div class="btns"><button class="btn primary" type="submit">Comparar</button></div></form>
     ${r?.busy ? busy('Calculando…') : r?.err ? `<p class="err-box">${esc(r.err)}</p>` : r ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Opção</th><th>No fim, líquido</th></tr></thead><tbody>
-      ${ord.map(o => `<tr><td><b>${esc(RFT[o.tipo])}</b>${o.melhor ? ' ' + pill('good', '', 'Maior valor') : ''}<div class="mut xs">${o.tipo === 'selic' ? 'taxa Selic de hoje' : `${N(o.taxa, 2)}${un[o.tipo]}`} · imposto ${o.ir ? M(o.ir) : 'isento'}${o.custodia ? ` · custódia ${M(o.custodia)}` : ''} · igual a um CDB de ${N(o.equivale_cdb_pct_cdi, 1)}% do CDI</div></td>
+      ${ord.map(o => `<tr><td><b>${esc(RFT[o.tipo])}</b>${o.melhor ? ' ' + pill('good', '', 'Maior valor') : ''}${o.indisponivel ? ' ' + pill('warn', '', 'Prazo curto demais') : ''}<div class="mut xs">${o.tipo === 'selic' ? 'taxa Selic de hoje' : `${N(o.taxa, 2)}${un[o.tipo]}`} · imposto ${o.ir ? M(o.ir) : 'isento'}${o.iof ? ` · IOF ${M(o.iof)}` : ''}${o.custodia ? ` · custódia ${M(o.custodia)}` : ''} · igual a um CDB de ${N(o.equivale_cdb_pct_cdi, 1)}% do CDI${o.indisponivel ? `<br>${esc(o.motivo)}` : ''}</div></td>
         <td class="dir"><b>${M(o.liquido)}</b><div class="mut xs">${P(o.liquido_aa, 2, false)} ao ano</div></td></tr>`).join('')}</tbody></table></div>
       <p class="mut xs">${esc(r.aviso)} CDI de hoje: ${A(r.cdi)}; IPCA esperado: ${P(r.ipca, 2, false)} ao ano. Imposto pela tabela regressiva (${r.dias <= 180 ? '22,5%' : r.dias <= 360 ? '20%' : r.dias <= 720 ? '17,5%' : '15%'} neste prazo). CDB, LCI e LCA têm a garantia do FGC até R$ 250 mil por banco; Tesouro é garantido pelo governo.</p>` : ''}
   </div>`;
@@ -3602,7 +3647,7 @@ function renderContas() {
       <div class="vl">${M(c.valorMes)}</div>
       <div class="acoes">${c.pago ? `<button class="btn sm" type="button" data-pg="${c.id}" data-ym="${c.ym}" data-v="0">Desfazer pagamento</button>`
         : `<button class="btn sm primary" type="button" data-pg="${c.id}" data-ym="${c.ym}" data-v="1">Paguei</button>`}
-        ${c.linha ? `<button class="btn sm" type="button" data-cp="${esc(c.linha)}">Copiar código</button>` : ''}
+        ${c.linha ? `<button class="btn sm" type="button" data-cp="${escRaw(c.linha)}">Copiar código</button>` : ''}
         <button class="btn sm ghost" type="button" data-ed="${c.id}">Editar</button><button class="btn sm ghost" type="button" data-rm="${c.id}">Excluir</button></div></div>`;
   };
   el.innerHTML = `<div id="rapidoCard">${rapidoHtml()}</div><div id="prevCard">${prevHtml()}</div><div id="gastosCard">${gastosHtml()}</div><div id="cartoesCard">${cartoesHtml()}</div><div id="waCard">${waHtml()}</div>${orcamentoHtml()}<div class="card">
@@ -3619,7 +3664,9 @@ function renderContas() {
       <div class="card"><h2>Por categoria</h2><table class="tbl" style="margin-top:8px"><tbody>${Object.entries(porCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${M(v)}</td><td class="mut">${P(v / total * 100, 0, false)}</td></tr>`).join('')}</tbody></table></div></div>`
     : `<div class="card"><h2>Nenhuma conta neste mês</h2><p class="lead">Cadastre as contas que você paga todo mês (luz, água, internet, aluguel, cartão…) e o app avisa antes de cada vencimento. Quatro jeitos:</p>
         <ul class="ink2" style="padding-left:18px"><li><b>Adicionar conta:</b> digite nome, valor e vencimento.</li><li><b>Ler boleto:</b> cole a linha digitável e o app descobre valor, vencimento e banco.</li>
-        <li><b>Enviar PDF ou foto</b> do boleto ou da fatura.</li><li><b>Achar contas no extrato:</b> envie o extrato do banco (OFX ou CSV) e o app identifica o que se repete todo mês.</li></ul></div>`}`;
+        <li><b>Enviar PDF ou foto</b> do boleto ou da fatura.</li><li><b>Achar contas no extrato:</b> envie o extrato do banco (OFX ou CSV) e o app identifica o que se repete todo mês.</li></ul></div>`}
+    <div id="dividasCard">${dividasHtml()}</div><div id="calcCard">${calcHtml()}</div>`;
+  ligarDividas(); if (!st.dividas) loadDividas(); ligarCalc();
   $$('[data-mes]', el).forEach(b => b.onclick = () => mudarMes(+b.dataset.mes));
   ligarGastos(); if (!st.gastos[ymG(st.mesContas)]) loadGastos();
   ligarRapido(); ligarCartoes(); if (!st.cartoes) loadCartoes(); if (!st.wa) loadWa();
@@ -3634,6 +3681,92 @@ function renderContas() {
   $$('[data-rm]', el).forEach(b => b.onclick = () => apagarConta(b.dataset.rm));
   $$('[data-cp]', el).forEach(b => b.onclick = () => navigator.clipboard?.writeText(b.dataset.cp.replace(/\D/g, '')).then(() => toast('Código copiado: cole no app do banco'), () => toast(b.dataset.cp)));
 }
+/* ---------- dívidas: plano para quitar (avalanche x bola de neve) ---------- */
+async function loadDividas() { try { st.dividas = await api('/api/dividas'); } catch (e) { st.dividas = {err: e.message}; } renderDividas(); }
+function renderDividas() { const el = $('#dividasCard'); if (el) { el.innerHTML = dividasHtml(); ligarDividas(); } }
+const mesesTxt = n => n == null ? 'mais de 50 anos' : n < 12 ? `${n} ${n === 1 ? 'mês' : 'meses'}` : `${Math.floor(n / 12)} ${n < 24 ? 'ano' : 'anos'}${n % 12 ? ` e ${n % 12} ${n % 12 === 1 ? 'mês' : 'meses'}` : ''}`;
+function dividasHtml() {
+  const d = st.dividas, h = '<h2>Dívidas e empréstimos</h2>';
+  if (!d) return `<div class="card">${h}${busy('Carregando…')}</div>`;
+  if (d.err) return `<div class="card">${h}<p class="err-box">${esc(d.err)}</p></div>`;
+  if (!d.itens.length) return `<div class="card">${h}<p class="lead sm">Tem cartão no rotativo, cheque especial, empréstimo ou carnê? Cadastre cada dívida com o saldo, os juros e a parcela, e o app monta o plano para quitar tudo pagando menos juros: mostra em quantos meses acaba e quanto de juros você paga em cada jeito.</p>
+    <div class="btns"><button class="btn primary" type="button" id="dvNova">+ Dívida</button></div></div>`;
+  const p = d.plano, col = k => { const x = p[k], rec = p.recomendado === k;
+    return `<div class="tile ${rec ? 'main' : ''}"><div class="l">${esc(x.nome)}${rec ? ' ' + pill('good', '', 'Menos juros') : ''}</div><div class="v tn">${x.terminou ? mesesTxt(x.meses) : 'não acaba'}</div>
+      <div class="d">juros no total: ${M(x.juros)}</div><ol class="sm" style="margin:6px 0 0;padding-left:18px">${x.ordem.map(o => `<li>${esc(o.nome)}${o.mes ? ` <span class="mut xs">acaba no mês ${o.mes}</span>` : ''}</li>`).join('')}</ol></div>`; };
+  return `<div class="card">${h}
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Dívida</th><th>Falta pagar</th><th>Juros</th><th>Parcela</th><th></th></tr></thead><tbody>${d.itens.map(it => `<tr><td><b>${esc(it.nome)}</b></td><td>${M(it.saldo)}</td><td>${N(it.juros_mes, 2)}% ao mês</td><td>${M(it.parcela)}</td>
+      <td class="dir"><button class="btn sm ghost" type="button" data-dved="${it.id}">Editar</button><button class="btn sm ghost" type="button" data-dvdel="${it.id}">Apagar</button></td></tr>`).join('')}</tbody></table></div>
+    <p class="sm">Total: <b>${M(p.saldo_total)}</b>. Pagando ${M(p.avalanche.por_mes)} por mês (as parcelas${d.extra ? ` + ${M(d.extra)} a mais` : ''}):</p>
+    <div class="tiles">${col('avalanche')}${col('bola_de_neve')}</div>
+    ${p.economia_vs_minimo > 0 && d.extra ? `<div class="note good">${ICON.check}<div>Com os ${M(d.extra)} a mais por mês, você paga <b>${M(p.economia_vs_minimo)}</b> a menos de juros do que só com as parcelas de hoje (que levariam ${mesesTxt(p.so_minimo.meses)}).</div></div>` : ''}
+    ${p.avisos.map(t => `<div class="note warn">${ICON.warn}<div>${esc(t)}</div></div>`).join('')}
+    <p class="mut xs">Avalanche paga primeiro a de juros mais altos (menos juros no total); bola de neve paga primeiro a menor (acaba dívidas mais cedo, o que ajuda a não desistir). As parcelas das que acabam passam para a próxima. ${esc(p.nota)}</p>
+    <div class="btns"><button class="btn primary" type="button" id="dvNova">+ Dívida</button><button class="btn" type="button" id="dvExtra">${d.extra ? `Valor a mais: ${M(d.extra)}` : 'Quanto a mais dá para pagar?'}</button></div></div>`;
+}
+async function salvarDividas(itens, extra) {
+  try { st.dividas = await api('/api/dividas', {itens, extra}, 'PUT'); renderDividas(); return true; } catch (e) { toast(e.message); return false; }
+}
+async function editarDivida(it = {}) {
+  const v = await ask({title: it.id ? 'Editar dívida' : 'Nova dívida', ok: it.id ? 'Salvar' : 'Adicionar',
+    desc: 'Os juros e o saldo estão no app ou na fatura do banco (procure "CET" ou "juros ao mês").',
+    fields: [{name: 'nome', label: 'Nome', value: it.nome || '', ph: 'Ex.: Cartão no rotativo, Empréstimo'},
+      {name: 'saldo', label: 'Quanto falta pagar', prefix: 'R$', mode: 'decimal', value: it.saldo ? N(it.saldo, 2) : ''},
+      {name: 'juros', label: 'Juros', suffix: '% ao mês', mode: 'decimal', value: it.juros_mes != null ? N(it.juros_mes, 2) : '', hint: 'Rotativo do cartão e cheque especial costumam passar de 8% ao mês; consignado, perto de 2%.'},
+      {name: 'parcela', label: 'Parcela (ou o mínimo) por mês', prefix: 'R$', mode: 'decimal', value: it.parcela ? N(it.parcela, 2) : ''}],
+    validate: x => !x.nome.trim() ? 'Dê um nome.' : !(num(x.saldo) > 0) ? 'Informe quanto falta pagar.' : !(num(x.juros) >= 0) ? 'Informe os juros ao mês (0 se não tiver).' : !(num(x.parcela) > 0) ? 'Informe a parcela.' : ''});
+  if (!v) return;
+  const novo = {id: it.id, nome: v.nome.trim(), saldo: num(v.saldo), juros_mes: num(v.juros), parcela: num(v.parcela)};
+  const itens = it.id ? st.dividas.itens.map(x => x.id === it.id ? novo : x) : [...st.dividas.itens, novo];
+  if (await salvarDividas(itens, st.dividas.extra)) toast(it.id ? 'Dívida atualizada' : 'Dívida adicionada');
+}
+function ligarDividas() {
+  const el = $('#dividasCard'); if (!el) return;
+  $('#dvNova', el)?.addEventListener('click', () => editarDivida());
+  $$('[data-dved]', el).forEach(b => b.onclick = () => editarDivida(st.dividas.itens.find(x => x.id === b.dataset.dved)));
+  $$('[data-dvdel]', el).forEach(b => b.onclick = async () => {
+    const it = st.dividas.itens.find(x => x.id === b.dataset.dvdel);
+    if (it && await ask({title: `Apagar ${it.nome}?`, desc: 'Use quando a dívida acabar ou foi cadastrada errada.', ok: 'Apagar'}))
+      salvarDividas(st.dividas.itens.filter(x => x.id !== it.id), st.dividas.extra);
+  });
+  $('#dvExtra', el)?.addEventListener('click', async () => {
+    const v = await ask({title: 'Quanto a mais por mês?', desc: 'Além das parcelas, quanto dá para separar todo mês para acabar mais cedo com as dívidas? Pode ser zero.',
+      fields: [{name: 'x', label: 'Valor a mais por mês', prefix: 'R$', mode: 'decimal', value: N(st.dividas.extra || 0, 2)}],
+      validate: x => num(x.x) >= 0 ? '' : 'Informe um valor (pode ser zero).'});
+    if (v) salvarDividas(st.dividas.itens, num(v.x));
+  });
+}
+
+/* ---------- calculadora: à vista ou parcelado? ---------- */
+st.calc = {avista: '', parcelas: 10, parcela: '', hoje: 'nao', res: null};
+function calcHtml() {
+  const c = st.calc, r = c.res;
+  return `<div class="card"><h2>À vista ou parcelado?</h2>
+    <p class="lead sm">Desconto à vista ou parcelas "sem juros"? O app compara deixando o dinheiro rendendo até cada parcela e mostra os juros escondidos no parcelado.</p>
+    <form id="calcForm" class="rf-form" novalidate>
+      <label class="fld"><span>Preço à vista</span><div class="inp"><i>R$</i><input name="avista" inputmode="decimal" value="${escRaw(c.avista)}" placeholder="900,00"></div></label>
+      <label class="fld"><span>Parcelas</span><div class="inp"><input name="parcelas" inputmode="numeric" value="${escRaw(c.parcelas)}"><i>vezes</i></div></label>
+      <label class="fld"><span>Valor de cada parcela</span><div class="inp"><i>R$</i><input name="parcela" inputmode="decimal" value="${escRaw(c.parcela)}" placeholder="100,00"></div></label>
+      <label class="fld"><span>Primeira parcela</span><div class="inp"><select name="hoje"><option value="nao" ${c.hoje === 'nao' ? 'selected' : ''}>daqui a 1 mês</option><option value="sim" ${c.hoje === 'sim' ? 'selected' : ''}>hoje, na compra</option></select></div></label>
+      <div class="btns"><button class="btn primary" type="submit">Comparar</button></div></form>
+    ${r?.busy ? busy('Calculando…') : r?.err ? `<p class="err-box">${esc(r.err)}</p>` : r ? `<div class="note ${r.melhor === 'avista' ? 'warn' : 'good'}">${r.melhor === 'avista' ? ICON.warn : ICON.check}<div><b>${r.melhor === 'avista' ? 'Melhor à vista' : r.melhor === 'parcelado' ? 'Melhor parcelado' : 'Tanto faz'}.</b> ${esc(r.conclusao)}</div></div>
+      <p class="mut xs">Parcelado no total: ${M(r.total_parcelado)}${r.desconto_avista_pct > 0 ? ` (desconto à vista de ${N(r.desconto_avista_pct, 1)}%)` : ''}. Rendimento do dinheiro guardado: ${N(r.rendimento_liquido_mes, 2)}% ao mês, já sem IR (CDI de hoje: ${A(r.cdi)}). ${esc(r.nota)}</p>` : ''}
+  </div>`;
+}
+function ligarCalc() {
+  const f = $('#calcForm'); if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(f), c = st.calc;
+    Object.assign(c, {avista: fd.get('avista'), parcelas: fd.get('parcelas'), parcela: fd.get('parcela'), hoje: fd.get('hoje')});
+    const av = num(c.avista), n = parseInt(c.parcelas, 10), vp = num(c.parcela);
+    if (!(av > 0) || !(n >= 1 && n <= 120) || !(vp > 0)) { c.res = {err: 'Informe o preço à vista, as parcelas (1 a 120) e o valor de cada parcela.'}; $('#calcCard').innerHTML = calcHtml(); ligarCalc(); return; }
+    c.res = {busy: true}; $('#calcCard').innerHTML = calcHtml(); ligarCalc();
+    try { c.res = await api('/api/calc/avista-parcelado', {avista: av, parcelas: n, valor_parcela: vp, primeira_hoje: c.hoje === 'sim'}); } catch (er) { c.res = {err: er.message}; }
+    $('#calcCard').innerHTML = calcHtml(); ligarCalc();
+  };
+}
+
 async function editarConta(c = {}) {
   const h = hojeD();
   let venc = c.vencimento || '';

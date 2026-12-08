@@ -75,6 +75,10 @@ im = emp.impostos(x, hoje)
 ok(im["faturamento_ano"] == 8000 and im["limite"] == 81000 and im["usado_pct"] == round(8000 / 81000 * 100, 1), f"usou {im['usado_pct']}% do limite")
 x2 = {"perfil": {**x["perfil"], "abertura": "2026-07-01"}, "itens": x["itens"]}
 ok(emp.impostos(x2, hoje)["limite"] == 81000 / 12 * 6, "aberta em julho: limite proporcional (6 meses)")
+ok([emp.limite_mei(a) for a in (2025, 2026, 2027, 2028, 2030)] == [81000, 81000, 110000, 140000, 140000],
+   "limite do MEI: R$ 81 mil até 2026, R$ 110 mil em 2027 e R$ 140 mil desde 2028 (LC 238/2026)")
+ok(emp.impostos(x, date(2027, 3, 1))["limite"] == 110000, "em 2027 o app usa o limite novo")
+ok(any("110.000" in a["texto"] for a in emp.impostos(x, date(2026, 12, 1))["avisos"]), "em dezembro de 2026 avisa o limite do ano seguinte")
 x3 = {"perfil": x["perfil"], "itens": [{"tipo": "entrada", "categoria": "Vendas", "valor": 90000, "pago_em": "2026-10-01", "vencimento": "2026-10-01"}]}
 av = emp.impostos(x3, hoje)["avisos"]
 ok(any(a["tipo"] == "warn" and "ano que vem" in a["texto"] for a in av), "passou até 20%: sai do MEI no ano seguinte")

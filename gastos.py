@@ -6,8 +6,8 @@
 - O extrato do banco (OFX ou CSV) vira lançamentos; importar o mesmo extrato de novo não duplica nada.
 - Limite por categoria: o resumo mostra quanto já foi usado e o app avisa ao passar de 80% e de 100%.
 """
-import calendar, re, statistics, time, uuid
-from datetime import date
+import calendar, math, re, statistics, time, uuid
+from datetime import date, timedelta
 
 import armazem
 import contas
@@ -167,7 +167,7 @@ def definir_limites(uid, limites):
             v = round(float(v), 2)
         except (TypeError, ValueError):
             continue
-        if c in DESPESAS and c not in FORA_DOS_GASTOS and v > 0:
+        if c in DESPESAS and c not in FORA_DOS_GASTOS and math.isfinite(v) and v > 0:
             out[c] = v
     d["limites"] = out
     _gravar(uid, d)
@@ -207,6 +207,11 @@ def resumo(uid, ym=None, hoje=None):
     cat = _por_categoria(itens)
     fora = {c: v for c, v in _por_categoria(itens, True).items() if c in FORA_DOS_GASTOS}
     desp = round(sum(cat.values()), 2)
+    # a fatura paga neste mês e as compras no cartão já lançadas no app que venceram nela são o mesmo dinheiro: só a
+    # parte da fatura que não está lançada compra a compra sai da sobra (senão as compras saíam duas vezes)
+    no_cartao = round(sum(-x["valor"] for x in d["itens"] if x.get("cartao") and x["valor"] < 0
+                          and (x.get("vencimento") or "")[:7] == ym), 2)
+    fatura_sem_compras = round(max(fora.get("Fatura do cartão", 0) - no_cartao, 0), 2)
     ant = _por_categoria(por_mes.get(_mes_anterior(ym), []))
     tres = [_por_categoria(por_mes[m]) for m in (_mes_anterior(ym, k) for k in (1, 2, 3)) if m in por_mes]
     media3 = {c: statistics.mean(m.get(c, 0) for m in tres) for c in DESPESAS} if tres else {}
@@ -236,7 +241,7 @@ def resumo(uid, ym=None, hoje=None):
             obs.append({"tipo": "info", "texto": f"{l['categoria']}: {contas_brl(l['valor'])}, {((l['valor'] / m3) - 1) * 100:.0f}% "
                                                  f"acima da média dos 3 meses anteriores ({contas_brl(m3)})."})
     if rec and not corrente:
-        sobra = rec - desp - fora.get("Fatura do cartão", 0)
+        sobra = rec - desp - fatura_sem_compras
         obs.append({"tipo": "good" if sobra > 0 else "warn",
                     "texto": ((f"Sobrou {contas_brl(sobra)} ({sobra / rec * 100:.0f}% do que entrou) depois dos gastos"
                                + (f"; você já aplicou {contas_brl(fora['Investimentos'])}." if fora.get("Investimentos") else ": dá para investir."))
@@ -247,12 +252,52 @@ def resumo(uid, ym=None, hoje=None):
     passados = [m for m in meses if m <= ym]  # parcelas futuras do cartão não viram "meses anteriores"
     historico = [{"mes": m, "receitas": round(sum(x["valor"] for x in por_mes[m] if x["valor"] > 0), 2),
                   "gastos": round(sum(_por_categoria(por_mes[m]).values()), 2)} for m in passados[-6:]]
-    return {"mes": ym, "receitas": rec, "gastos": desp, "saldo": round(rec - desp - sum(fora.values()), 2), "categorias": linhas,
+    return {"mes": ym, "receitas": rec, "gastos": desp, "saldo": round(rec - desp - fora.get("Investimentos", 0) - fatura_sem_compras, 2),
+            "categorias": linhas, "fatura_ja_nos_gastos": round(fora.get("Fatura do cartão", 0) - fatura_sem_compras, 2),
             "investido": round(fora.get("Investimentos", 0), 2), "faturas": round(fora.get("Fatura do cartão", 0), 2),
             "itens": sorted(itens, key=lambda x: (x["data"], x.get("criado", 0)), reverse=True),
             "limites": d["limites"], "observacoes": obs[:5], "maiores": maiores, "historico": historico,
             "meses": meses, "tem_dados": bool(d["itens"]), "despesas": DESPESAS, "receitas_cat": RECEITAS,
+            "assinaturas": assinaturas(d["itens"], hoje) if corrente else None,
             "media_gastos_3m": round(statistics.mean(h["gastos"] for h in historico[-4:-1]), 2) if len(historico) >= 2 else None}
+
+
+def assinaturas(itens, hoje):
+    """Assinaturas e cobranças fixas: categoria Assinaturas ou o mesmo nome cobrado uma vez por mês, com valor estável, em
+    pelo menos 2 dos últimos 4 meses e ainda ativo (cobrado nos últimos 40 dias). Avisa quando o preço subiu."""
+    ini = _mes_anterior(hoje.strftime("%Y-%m"), 3)
+    grupos = {}
+    for x in itens:
+        if (x["valor"] >= 0 or x.get("parcela") or x.get("categoria") in FORA_DOS_GASTOS or _ym(x["data"]) < ini
+                or x["data"] > hoje.isoformat()):
+            continue
+        k = contas._chave(x["descricao"])
+        if k:
+            grupos.setdefault(k, []).append(x)
+    out = []
+    for k, xs in grupos.items():
+        xs.sort(key=lambda x: x["data"])
+        por_mes = {}
+        for x in xs:
+            por_mes.setdefault(_ym(x["data"]), []).append(-x["valor"])
+        assin = any(x.get("categoria") == "Assinaturas" for x in xs)
+        valores = [v for m in sorted(por_mes) for v in por_mes[m]]
+        if (date.fromisoformat(xs[-1]["data"]) - hoje).days < -40:
+            continue
+        if not assin:
+            if len(por_mes) < 2 or any(len(v) > 1 for v in por_mes.values()):
+                continue
+            media = statistics.mean(valores)
+            if not media or statistics.pstdev(valores) / media > 0.1:
+                continue
+        ult, ant = valores[-1], (valores[0] if len(valores) > 1 else None)  # preço de 4 meses atrás x o de hoje
+        out.append({"nome": xs[-1]["descricao"], "categoria": xs[-1].get("categoria"), "valor": round(ult, 2),
+                    "anterior": round(ant, 2) if ant else None, "ultima": xs[-1]["data"], "meses": len(por_mes),
+                    "aumento_pct": round((ult / ant - 1) * 100, 1) if ant and ult > ant * 1.05 else None,
+                    "por_ano": round(ult * 12, 2)})
+    out.sort(key=lambda a: -a["valor"])
+    total = round(sum(a["valor"] for a in out), 2)
+    return {"itens": out, "por_mes": total, "por_ano": round(total * 12, 2)}
 
 
 def contas_brl(v):
@@ -302,7 +347,8 @@ def interpretar(texto, hoje=None, cartoes=None):
     bruto = " ".join(str(texto or "").split())[:300]
     t = contas.sem_acento(bruto).lower()
     sem_datas = re.sub(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", " ", t)
-    m = re.search(r"r\$\s*" + _NUM, sem_datas) or re.search(_NUM + r"\s*(mil|reais|real|contos?)?\b", sem_datas)
+    sem_parc = re.sub(r"\b\d{1,2}\s*(?:x|vezes)\b", " ", sem_datas)  # "3 vezes" não é o valor
+    m = re.search(r"r\$\s*" + _NUM, sem_parc) or re.search(_NUM + r"\s*(mil|reais|real|contos?)?\b", sem_parc)
     if not m:
         raise ValueError("Não achei o valor. Escreva, por exemplo: gastei 50 no mercado.")
     v = float(m.group(1).replace(".", "").replace(",", ".")) if "," in m.group(1) or re.search(r"\.\d{3}", m.group(1)) \
@@ -326,6 +372,9 @@ def interpretar(texto, hoje=None, cartoes=None):
             pass
     mp = re.search(r"\b(?:em\s*)?(\d{1,2})\s*(?:x|vezes)\b", t)
     parcelas = int(mp.group(1)) if mp and 1 < int(mp.group(1)) <= 48 else 1
+    # "10x de 240": 240 é o valor de cada parcela; o total da compra é 10 x 240
+    if parcelas > 1 and re.search(r"\b\d{1,2}\s*(?:x|vezes)\s*(?:de\s*)?(?:r\$\s*)?" + re.escape(m.group(1)) + r"\b", sem_datas):
+        v = round(v * parcelas, 2)
     cartao = None
     if cartoes and re.search(r"\bcartao\b|\bcredito\b|\d\s*x\b|vezes", t):
         cartao = next((c["id"] for c in cartoes if contas.sem_acento(c["nome"]).lower() in t), cartoes[0]["id"])
@@ -387,13 +436,20 @@ def apagar_cartao(uid, cid):
     _gravar(uid, d)
 
 
-def fatura_de(cartao, dt):
-    """Mês (AAAA-MM) e dia de vencimento da fatura em que cai uma compra feita em dt."""
-    fecha = min(cartao["fecha"], calendar.monthrange(dt.year, dt.month)[1])
-    fechamento = dt if dt.day < fecha else _mais_meses(dt, 1)
-    fechamento = date(fechamento.year, fechamento.month, min(cartao["fecha"], calendar.monthrange(fechamento.year, fechamento.month)[1]))
-    venc = fechamento if cartao["vence"] > cartao["fecha"] else _mais_meses(fechamento, 1)
-    venc = date(venc.year, venc.month, min(cartao["vence"], calendar.monthrange(venc.year, venc.month)[1]))
+def _dia(cartao_dia, ano, mes):
+    return date(ano, mes, min(cartao_dia, calendar.monthrange(ano, mes)[1]))
+
+
+def fatura_de(cartao, dt, k=0):
+    """Mês (AAAA-MM) e dia de vencimento da fatura em que cai uma compra feita em dt (k=0) ou a k-ésima parcela dela.
+    Compras no dia do fechamento ou depois vão para a fatura seguinte. A parcela k cai k faturas depois da primeira
+    (contar a partir da data da compra com o dia ajustado ao fim do mês pulava faturas: 29/01 com fechamento dia 30)."""
+    fecha = _dia(cartao["fecha"], dt.year, dt.month)
+    base = dt if dt.day < fecha.day else _mais_meses(date(dt.year, dt.month, 1), 1)
+    m = _mais_meses(date(base.year, base.month, 1), k)
+    fechamento = _dia(cartao["fecha"], m.year, m.month)
+    v = fechamento if cartao["vence"] > cartao["fecha"] else _mais_meses(date(fechamento.year, fechamento.month, 1), 1)
+    venc = _dia(cartao["vence"], v.year, v.month)
     return venc.strftime("%Y-%m"), venc
 
 
@@ -414,7 +470,7 @@ def adicionar_compra(uid, x):
     for k in range(n):
         v = base if k < n - 1 else round(total - base * (n - 1), 2)
         dk = _mais_meses(dt, k)
-        fat, venc = fatura_de(c, _mais_meses(dt, k))
+        fat, venc = fatura_de(c, dt, k)
         novos.append({"data": dk.isoformat(), "descricao": desc + (f" ({k + 1}/{n})" if n > 1 else ""), "valor": -v,
                       "categoria": x.get("categoria"), "_extra": {"cartao": c["id"], "fatura": fat, "vencimento": venc.isoformat(),
                                                                   "parcela": f"{k + 1}/{n}", "grupo": grupo}})
@@ -429,11 +485,18 @@ def adicionar_compra(uid, x):
 
 
 def faturas(uid, hoje=None):
-    """Por cartão: fatura atual e as próximas (com as parcelas futuras), total, vencimento e limite usado."""
+    """Por cartão: a fatura fechada que ainda vai vencer (se ainda não foi paga), a atual e as próximas (com as parcelas
+    futuras), total, vencimento e limite usado. A fechada conta no limite e na previsão do saldo até o vencimento:
+    antes ela sumia entre o fechamento e o vencimento, justo quando falta pagá-la. Se um pagamento de fatura (categoria
+    "Fatura do cartão", fora do cartão) de pelo menos 90% do valor já foi lançado depois do fechamento, ela conta como paga."""
     hoje = hoje or date.today()
+    h = hoje.isoformat()
     d = ler(uid)
+    cards = d.get("cartoes", [])
+    pagos = [x for x in d["itens"] if x.get("categoria") == "Fatura do cartão" and not x.get("cartao") and x["valor"] < 0
+             and x["data"] <= h]
     out = []
-    for c in d.get("cartoes", []):
+    for c in cards:
         atual, _ = fatura_de(c, hoje)
         grupos = {}
         for x in d["itens"]:
@@ -441,8 +504,21 @@ def faturas(uid, hoje=None):
                 g = grupos.setdefault(x["fatura"], {"mes": x["fatura"], "vencimento": x.get("vencimento"), "total": 0.0, "itens": []})
                 g["total"] = round(g["total"] - x["valor"], 2)
                 g["itens"].append({k: x[k] for k in ("data", "descricao", "valor", "parcela") if k in x})
-        abertas = [g for m, g in sorted(grupos.items()) if m >= atual]
+        abertas, fechada = [], None
+        nome = contas.sem_acento(c["nome"]).lower()
+        for m, g in sorted(grupos.items()):
+            if m >= atual:
+                g["situacao"] = "aberta" if m == atual else "futura"
+                abertas.append(g)
+            elif (g.get("vencimento") or "") >= h and g["total"] > 0:
+                ini = (date.fromisoformat(g["vencimento"]) - timedelta(days=40)).isoformat()
+                paga = any(ini <= x["data"] and -x["valor"] >= 0.9 * g["total"]
+                           and (len(cards) == 1 or nome in contas.sem_acento(x.get("descricao", "")).lower()) for x in pagos)
+                if not paga:
+                    g["situacao"] = "fechada"
+                    abertas.append(g)
+                    fechada = m
         usado = round(sum(g["total"] for g in abertas), 2)
-        out.append({**c, "fatura_atual": atual, "faturas": abertas[:12], "limite_usado": usado,
+        out.append({**c, "fatura_atual": atual, "fatura_fechada": fechada, "faturas": abertas[:13], "limite_usado": usado,
                     "limite_disponivel": round(c["limite"] - usado, 2) if c["limite"] else None})
     return out

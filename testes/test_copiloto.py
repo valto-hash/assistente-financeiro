@@ -43,6 +43,10 @@ esperado = round(min(2900 / 1, 1400 / 11, 1400 / 14), 2)
 ok(p["pode_gastar_por_dia"] == esperado, f"pode gastar por dia até o salário sem ficar no vermelho: {p['pode_gastar_por_dia']} (esperado {esperado})")
 p2 = copiloto.previsao(uid, {"renda_mensal": 0, "dia_renda": 0}, contas_ + [{"nome": "IPVA", "valor": 4000, "vencimento": "2026-12-15"}], hoje)
 ok(p2["fica_negativo"] and p2["fica_negativo"]["data"] <= "2026-12-15", f"sem salário e com IPVA, avisa quando fica negativo: {p2['fica_negativo']}")
+p3 = copiloto.previsao(uid, orc, contas_ + [{"nome": "Fatura Nubank (PDF)", "valor": 650, "vencimento": "2026-12-10", "categoria": "Cartão de crédito"}], hoje)
+ev10 = {x["data"]: x for x in p3["serie"]}["2026-12-10"]["eventos"]
+ok(sum(e["valor"] for e in ev10) == -650 and len(ev10) == 1,
+   f"fatura nas contas do mês e no cartão cadastrado: sai do saldo uma vez só, pelo maior valor ({ev10})")
 r = c.get("/api/previsao", headers=H).json()
 ok("saldo_atual" in r and len(r["serie"]) == copiloto.DIAS_PREVISAO, "rota /api/previsao")
 

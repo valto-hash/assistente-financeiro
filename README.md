@@ -177,6 +177,53 @@ são muito diferentes; o cartão de cada ativo mostra o rendimento sobre o que f
 IA recebe o informado e o estimado, e toda sugestão de venda ou redução diz quanto de renda por mês a pessoa deixaria de
 receber.
 
+## Falhas corrigidas na parte financeira e o que veio dos concorrentes (08/12/2026)
+
+Contas conferidas com as regras de 2026 e com casos difíceis (fechamento no dia 30, virada do ano, parcelas, imposto).
+
+**Falhas corrigidas**
+
+- **Renda fixa:** o comparador não descontava o **IOF** dos resgates antes de 30 dias (tabela regressiva de 96% a 0%
+  do rendimento). Agora desconta, e o IR é calculado sobre o que sobra. LCI e LCA têm **prazo mínimo de 6 meses**
+  (regra do CMN desde 2025): abaixo disso aparecem como "Prazo curto demais" e não são escolhidas como a melhor. A
+  custódia de 0,2% ao ano do Tesouro agora incide sobre o saldo de cada mês (o Tesouro Selic é isento até R$ 10 mil).
+- **Imposto de renda:** ETFs de renda fixa (IMAB11, B5P211, FIXA11...) têm o IR **retido na fonte**: não entram mais no
+  DARF nem nas perdas a compensar (antes eram tratados como ações, com 15%). A declaração anual avisa sobre o **JCP com
+  17,5%** retido a partir de 2026 e sobre **dividendos acima de R$ 50 mil por mês da mesma empresa** (10% retidos sobre
+  o total, lei de 2025).
+- **MEI:** o limite sobe para R$ 110 mil em 2027 e R$ 140 mil a partir de 2028 (lei complementar de 2026). O app usa o
+  limite de cada ano e avisa a partir de outubro quando o do ano seguinte é maior.
+- **Cartão de crédito:** compra parcelada feita no dia do fechamento pulava uma fatura (29/01 com fechamento dia 30 dava
+  parcelas em fev, abr, abr). A fatura fechada **sumia** entre o fechamento e o vencimento, justamente quando ainda falta
+  pagar: agora continua contando no limite e na previsão do saldo até o pagamento ("Fatura do cartão") ou o vencimento.
+- **Lançamento por frase:** "3 vezes de 1.000,00" virava R$ 3,00; "10x de 240" virava R$ 240 em vez de R$ 2.400.
+- **Contagem dupla:** quem lançava as compras do cartão e também o pagamento da fatura via a fatura contada duas vezes
+  na sobra do mês e na previsão do saldo (a fatura nas contas do mês e no cartão). Agora conta uma vez só.
+- **Número inválido:** a API aceitava "NaN" e "Infinity" como valor. Um lançamento assim era gravado (no armazenamento em
+  arquivo) e depois a lista de gastos inteira daquela pessoa dava erro. Agora toda entrada recusa esses valores.
+- **Valores grandes no celular:** R$ 1.234.567,89 passava da borda dos quadros. Agora o número diminui até caber; quem
+  cabe continua do tamanho normal.
+
+**O que faltava em relação aos concorrentes (Mobills, Organizze, Olivia, Kinvo, Gorila)**
+
+- **Modo privado:** o olho no topo esconde todos os valores (útil em lugar público). Fica lembrado no aparelho.
+- **Dívidas e empréstimos:** a pessoa anota cada dívida (saldo, juros, parcela) e o app mostra em quantos meses quita e
+  quanto paga de juros pelos métodos avalanche (juros mais altos primeiro, menos juros) e bola de neve (menor saldo
+  primeiro), quanto economiza com um valor a mais por mês e avisos de parcela que nem cobre os juros ou de juros de
+  rotativo (`dividas.py`, aba Contas).
+- **À vista ou parcelado:** compara o desconto à vista com as parcelas "sem juros", deixando o dinheiro rendendo como
+  um CDB de 100% do CDI (já sem IR) até cada parcela, e mostra os juros escondidos no parcelado.
+- **Assinaturas:** o app encontra as cobranças que se repetem todo mês (streaming, academia, aplicativos), soma quanto
+  custam por mês e por ano e avisa quando o preço subiu.
+
+**O que ficou de fora, e por quê**
+
+- **Conexão automática com o banco (Open Finance):** exige contrato com um agregador autorizado (Pluggy, Belvo) e custa
+  por conta conectada. Enquanto isso, a importação de extrato (OFX, CSV) e o lançamento por frase cobrem o caso.
+- **Conta compartilhada (casal, família):** muda o modelo de dados e de permissões; fica para uma rodada própria.
+- **Senha de abertura só no aparelho:** trava só na tela é fácil de contornar; a proteção real é a senha da conta com o
+  app autenticador, que já existe.
+
 ## Para quem não pretende investir, e mais segurança nas contas (08/12/2026)
 
 - **"Você pretende investir?"**: o app pergunta na primeira entrada. Quem responde "não" usa uma versão só de organização

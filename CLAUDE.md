@@ -32,8 +32,9 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `prova.py` | Prova rigorosa das sugestões: fora da amostra, janelas, bootstrap, Sharpe deflacionado, custos, permutação dos sinais |
 | `checagem.py` | Confere se cada número citado pela IA existe nos dados que ela recebeu |
 | `investimentos.py` | Rentabilidade (Dietz modificado), proventos, agenda de proventos e leitura das planilhas da B3 |
-| `ir.py` | Imposto de renda: operações registradas, apuração mensal com DARF e declaração anual |
-| `rendafixa.py` | Comparador de renda fixa líquido (IR, custódia) e vencimentos |
+| `ir.py` | Imposto de renda: operações registradas, apuração mensal com DARF e declaração anual (ETF de renda fixa = `etf_rf`, IR na fonte, fora do DARF) |
+| `rendafixa.py` | Comparador de renda fixa líquido (IOF antes de 30 dias, IR, custódia sobre o saldo, prazo mínimo de LCI/LCA) e vencimentos |
+| `dividas.py` | Dívidas e empréstimos: plano de quitação (avalanche x bola de neve) e a conta à vista x parcelado |
 | `fundamentos.py` | Indicadores de balanço e ranking (Yahoo, com conferências) |
 | `gastos.py`, `contas.py` | Gastos por categoria, lançamento por frase (também pelo WhatsApp), cartões e faturas, contas do mês, boletos, extratos |
 | `planos.py`, `usuarios.py`, `armazem.py` | Assinatura, contas de usuário, armazenamento (arquivo ou PostgreSQL) |
@@ -111,5 +112,12 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 - Branch de trabalho, commit com mensagem em português explicando o porquê, pull request para a `main`.
 - Juntar na `main` publica no ar (Render). Antes disso, confira os testes e, para mudanças visíveis, a interface.
 - Não colocar segredos (chaves, `CODIGO_MESTRE`, `DATABASE_URL`, `WHATSAPP_*`) em arquivos do repositório.
-- Regras de imposto em `ir.py` (isenção de R$ 20 mil, alíquotas, DARF) e em `empresa.py` (limite do MEI, tabelas do Simples):
-  mudou a lei, mude o código e os testes (`testes/test_novidades.py`, `testes/test_empresa.py`).
+- Regras de imposto em `ir.py` (isenção de R$ 20 mil, alíquotas, DARF, JCP 17,5% e dividendos acima de R$ 50 mil por
+  mês a partir de 2026), `rendafixa.py` (`IOF`, `CARENCIA_LCI`) e em `empresa.py` (limite do MEI por ano em
+  `LIMITES_MEI`/`limite_mei`, tabelas do Simples): mudou a lei, mude o código e os testes (`testes/test_novidades.py`,
+  `testes/test_empresa.py`).
+- Cartão (`gastos.fatura_de`): compra no dia do fechamento vai para a fatura seguinte; a parcela k cai k faturas depois da
+  primeira; a fatura fechada continua contando até o vencimento ou até um lançamento "Fatura do cartão" de pelo menos 90%.
+  A fatura nas contas do mês e no cartão conta uma vez só (`resumo`, `copiloto.previsao`).
+- `corretora.py` ainda trata ETF de renda fixa com 15% no DARF (aproximação mantida para não mudar os resultados já
+  comparados nas regras 5 e 9).

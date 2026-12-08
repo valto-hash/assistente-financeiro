@@ -16,6 +16,13 @@ import armazem
 # ---------------------------------------------------------------- regras (valores da lei)
 
 LIMITE_MEI = 81000.0            # faturamento por ano-calendário (LC 123/2006, art. 18-A); proporcional no ano de abertura
+# LC 238/2026 (21/10/2026): R$ 110 mil em 2027 (transição) e R$ 140 mil a partir de 2028
+LIMITES_MEI = {2027: 110000.0, 2028: 140000.0}
+
+
+def limite_mei(ano):
+    """Limite de faturamento do MEI no ano (até 2026, R$ 81 mil)."""
+    return next((v for a, v in sorted(LIMITES_MEI.items(), reverse=True) if ano >= a), LIMITE_MEI)
 LIMITE_SIMPLES = 4800000.0
 EXCESSO_MEI_TOLERADO = 0.20     # até 20% acima: desenquadra a partir do ano seguinte; acima disso, retroage a janeiro
 # Simples Nacional (LC 155/2016): faixas de receita bruta dos últimos 12 meses (RBT12), alíquota nominal e parcela a deduzir
@@ -279,10 +286,10 @@ def impostos(x, hoje):
     fat_ano = receita_periodo(x, ano_ini, hoje.isoformat())
     out = {"regime": p["regime"], "faturamento_ano": fat_ano}
     if p["regime"] == "mei":
-        limite = LIMITE_MEI
+        limite = limite_mei(hoje.year)
         if p.get("abertura", "")[:4] == str(hoje.year):  # aberta neste ano: limite proporcional aos meses
             meses = 12 - int(p["abertura"][5:7]) + 1
-            limite = round(LIMITE_MEI / 12 * meses, 2)
+            limite = round(limite_mei(hoje.year) / 12 * meses, 2)
         meses_passados = hoje.month
         ritmo = fat_ano / meses_passados * 12 if meses_passados else 0
         usado = fat_ano / limite * 100 if limite else 0
@@ -300,6 +307,9 @@ def impostos(x, hoje):
                                f"Faltam {_brl(limite - fat_ano)} até o limite."))
         elif usado >= 80:
             av.append(("warn", f"Já usou {usado:.0f}% do limite do MEI no ano."))
+        prox = limite_mei(hoje.year + 1)
+        if prox > limite_mei(hoje.year) and hoje.month >= 10:
+            av.append(("info", f"Em {hoje.year + 1} o limite do MEI sobe para {_brl(prox)} por ano (Lei Complementar 238/2026)."))
         if not p.get("das_mei"):
             av.append(("info", "Informe o valor do seu DAS mensal (aparece no Portal do Empreendedor) para ele entrar nas contas a pagar e na previsão."))
         out["avisos"] = [{"tipo": t, "texto": s} for t, s in av]

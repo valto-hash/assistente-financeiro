@@ -11,7 +11,13 @@ from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from email.message import EmailMessage
 
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel as _BaseModel, ConfigDict
+
+
+class BaseModel(_BaseModel):
+    """Toda entrada da API recusa NaN e infinito: um valor "NaN" aceito como número era gravado e depois quebrava a tela
+    da pessoa (a resposta em JSON não aceita NaN)."""
+    model_config = ConfigDict(allow_inf_nan=False)
 
 import acertos
 import armazem
@@ -28,6 +34,7 @@ import gastos as gmod
 import investimentos as inv
 import ir as irmod
 import rendafixa
+import dividas
 import memoria
 import referencias
 import simulador
@@ -2730,8 +2737,58 @@ def rf_comparar(r: RFReq):
     except ValueError as e:
         raise HTTPException(400, str(e))
     out["aviso"] = ("Taxas de hoje do Banco Central (CDI e Selic) e IPCA esperado pelo Focus. IPCA e CDI mudam no caminho: "
-                    "é uma comparação, não uma promessa. IOF de resgates antes de 30 dias não entra.")
+                    "é uma comparação, não uma promessa. Resgates antes de 30 dias pagam IOF sobre o rendimento, já descontado aqui.")
     return out
+
+
+class DividaItem(BaseModel):
+    id: str | None = None
+    nome: str = ""
+    saldo: float = 0
+    juros_mes: float = 0
+    parcela: float = 0
+
+
+class DividasReq(BaseModel):
+    itens: list[DividaItem] = []
+    extra: float = 0
+
+
+@app.get("/api/dividas")
+def dividas_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    x = dividas.ler(uid)
+    return {**x, "plano": dividas.plano(x["itens"], x["extra"])}
+
+
+@app.put("/api/dividas")
+def dividas_salvar(r: DividasReq, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        x = dividas.salvar(uid, [i.model_dump() for i in r.itens], r.extra)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {**x, "plano": dividas.plano(x["itens"], x["extra"])}
+
+
+class AvistaReq(BaseModel):
+    avista: float
+    parcelas: int
+    valor_parcela: float
+    entrada: float = 0
+    primeira_hoje: bool = False
+
+
+@app.post("/api/calc/avista-parcelado")
+def calc_avista(r: AvistaReq):
+    tx = rates()
+    cdi = tx.get("cdi") or tx.get("selic") or 10.0
+    try:
+        out = dividas.avista_parcelado(r.avista, r.parcelas, r.valor_parcela, cdi, r.entrada, r.primeira_hoje,
+                                       tx.get("ipca_esperado") or 4.0)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {**out, "cdi": cdi}
 
 
 @app.get("/api/rendafixa/vencimentos")
