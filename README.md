@@ -223,6 +223,24 @@ Contas conferidas com as regras de 2026 e com casos difíceis (fechamento no dia
 
 A conta compartilhada e a senha do app (PIN) vieram logo depois: veja a seção seguinte.
 
+## Leitura das notícias e carteira mais rápidas (08/12/2026)
+
+No Render grátis o servidor desliga depois de 15 minutos sem uso, e cada visita refazia tudo do zero. Nos registros,
+a carteira levou cerca de 3,5 minutos para ficar pronta depois de o servidor ligar: 2 minutos só na etapa "Lendo as
+notícias do mercado", que esperava o download do histórico de mais de 400 ativos para usar 5 deles.
+- A leitura das notícias baixa só os 5 índices que mostra (IBOV, IFIX, S&P 500 em reais, dólar e ouro) e busca manchetes,
+  taxas e índices ao mesmo tempo: no teste local, de 48 s para 5 s (mais o tempo da IA, para quem é Premium).
+- O panorama e as métricas dos ativos ficam guardados no banco (`server.guardado`, coleção `cache_servidor`) e valem
+  depois que o servidor reinicia: no teste local, a carteira com o servidor recém-ligado caiu de 57 s para 13 s. Até 12 horas,
+  a última leitura aparece na hora (com o horário dela e um aviso) enquanto a nova é feita em segundo plano.
+- Só se guarda o que volta do banco exatamente igual, e os históricos baixados em lotes dão as mesmas métricas que
+  baixados de uma vez (`testes/test_rapidez.py`): nenhum número da recomendação muda.
+- Ao ligar, o servidor já busca as taxas e traz do banco o que estiver guardado; o cálculo pesado só começa quando alguém
+  abre a carteira ou o mercado (quem usa só gastos não fica com o servidor ocupado), e a leitura pela IA só quando alguém
+  do Premium pede (sem custo de IA à toa). Os planos de referência são calculados junto com o resto. `AQUECER=nao` desliga.
+- Na tela, a mensagem de carregamento troca também na aba Investir (antes ficava parada em "Lendo as notícias do
+  mercado…"), e o horário do panorama sai na hora do Brasil (antes saía 3 horas adiantado).
+
 ## Imposto de renda do salário, senha do app (PIN) e casa compartilhada (08/12/2026)
 
 - **Imposto de renda do salário** (`irpf.py`, aba Contas): com o salário bruto, o app mostra o INSS, o IR retido e o

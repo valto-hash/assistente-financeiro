@@ -1763,7 +1763,9 @@ function decisaoHtml(d) {
     </details></div>`;
 }
 function portMsg() {
-  const msgs = ['Lendo as notícias do mercado…', 'Calculando métricas de dezenas de ativos…', 'Comparando sua carteira com o seu perfil…', `${st.modelos ? modeloNome(st.modelos.decisoes) : 'A IA'} está pensando com calma na carteira recomendada…`];
+  const ia = st.iaAtiva && premium();  // sem IA, a última etapa é das regras testadas, não da IA
+  const msgs = ['Lendo as notícias do mercado…', 'Calculando métricas de dezenas de ativos…', 'Comparando sua carteira com o seu perfil…',
+    ia ? `${st.modelos ? modeloNome(st.modelos.decisoes) : 'A IA'} está pensando com calma na carteira recomendada…` : 'Montando a carteira recomendada com as regras testadas…'];
   return msgs[Math.min(Math.floor((Date.now() - (st.portT0 || Date.now())) / 9000), msgs.length - 1)];
 }
 
@@ -2374,7 +2376,7 @@ function renderMercado() {
       <p class="lead">${esc(p.resumo || 'Sem análise disponível.')}</p>
       ${p.fatores.length ? `<h3>O que mais pesa agora</h3><ul class="ink2" style="padding-left:18px;margin:0">${p.fatores.map(x => `<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
       ${checagemHtml(p.checagem)}
-      <p class="mut xs" style="margin-top:12px">Atualizado em ${esc(new Date(p.atualizado).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}))}. Manchetes do Google Notícias dos últimos 7 dias.</p>
+      <p class="mut xs" style="margin-top:12px">Atualizado em ${esc(new Date(p.atualizado).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}))}. Manchetes do Google Notícias dos últimos 7 dias.${Date.now() - new Date(p.atualizado) > 2 * 36e5 ? ' Esta é a última leitura guardada, para você não esperar: uma nova já está sendo feita e aparece quando você abrir esta aba de novo.' : ''}</p>
     </div>
     <div class="card"><h2>Desempenho de referência</h2>
       <div class="scroll-x"><table class="tbl" style="margin-top:6px"><thead><tr><th>Índice</th><th>1 mês</th><th>12 meses</th><th>Tendência</th></tr></thead><tbody>
@@ -2781,7 +2783,8 @@ async function loadPort(force) {
   const my = st.portReq = Symbol();
   if (!st.port) { renderHero(); renderResumo(); renderInvestir(); renderSim(); }
   else { renderInvestir(); $$('#t-resumo>*, #t-investir>*').forEach(x => x.classList.add('stale')); $('#t-investir .obj-card')?.classList.remove('stale'); }
-  const tick = setInterval(() => { if (!st.port) { const m = $('.loading-msg span:last-child', $('#t-resumo')); if (m) m.textContent = portMsg(); } }, 3000);
+  // a mensagem troca em todas as abas que esperam a carteira (antes, na aba Investir ela ficava parada na primeira)
+  const tick = setInterval(() => { if (!st.port) $$('#t-resumo .loading-msg span:last-child, #t-investir .loading-msg span:last-child').forEach(m => { m.textContent = portMsg(); }); }, 3000);
   try {
     const p = await api('/api/portfolio', {pos, perfil, objetivo, estrategia});
     if (my !== st.portReq) return;

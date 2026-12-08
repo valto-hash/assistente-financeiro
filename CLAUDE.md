@@ -130,5 +130,8 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
   conta). `testes/test_conta.py` confere.
 - PIN do app: `auth()` responde 423 quando a sessão está travada; rota que precisa funcionar travada (sair, travar,
   destravar) confere a sessão com `usuarios.sessao_info`, sem `auth()`.
+- Cálculo pesado e igual para todos (universo, panorama): use `guardado(chave, ttl, fn, ok, velho=...)`, que guarda no banco
+  (o Render grátis desliga e perde a memória) e só guarda o que volta exatamente igual. O panorama não pode depender do
+  universo (usa `mercado_ref`, só os 5 índices). Ao mudar algo assim, rode `testes/test_rapidez.py`.
 - `corretora.py` ainda trata ETF de renda fixa com 15% no DARF (aproximação mantida para não mudar os resultados já
   comparados nas regras 5 e 9).

@@ -132,6 +132,10 @@ ESCOLHE_ATIVOS = {"conservador": False, "moderado": False, "arrojado": False}
 # sugerindo e explicando (por que cada ativo, prós e contras, o que fazer com o que você tem), com cada número conferido,
 # mas os pesos que ela propõe não entram: nunca foram testados com o passado. Mude só com uma prova que mostre vantagem.
 IA_DECIDE_PESOS = False
+# índices que o panorama de mercado mostra (e que a IA recebe): só esses 5 históricos, sem esperar o universo inteiro
+REF_PANORAMA = {"IBOV": "IBOV", "IFIX (FIIs grandes)": "HGLG11", "S&P 500 em reais": "IVVB11", "Dólar": "DOLAR",
+                "Ouro em reais": "GOLD11"}
+BAIXAR_LOTE = 60  # históricos por download no universo
 TEMAS = {"juros": ("Copom Selic juros", "renda_fixa"), "inflacao": ("inflação IPCA", "renda_fixa"),
          "bolsa": ("Ibovespa bolsa de valores", "acao"), "fii": ("fundos imobiliários IFIX", "fii"),
          "exterior": ("Wall Street S&P 500 Fed", "exterior"), "cambio": ("dólar real câmbio", "cambio")}
@@ -249,6 +253,81 @@ def cached(key, ttl, fn, ok=lambda v: True, ttl_falha=180):
         v = fn()
         cache[key] = (time.time() if ok(v) else time.time() - max(ttl - ttl_falha, 0), v)
         return v
+
+
+_carregados, _refazendo, _tentou = set(), set(), {}
+
+
+def guardado(chave, ttl, fn, ok=lambda v: True, ttl_falha=180, velho=0):
+    """Como cached(), mas o resultado bom também fica no banco (coleção "cache_servidor") e continua valendo depois que o
+    servidor reinicia: no plano grátis do Render ele desliga depois de 15 minutos sem uso e perde a memória, e cada visita
+    refazia tudo do zero. Com velho > ttl, um resultado com até `velho` segundos é entregue na hora e refeito em segundo
+    plano: quem pediu não espera, e a próxima consulta já pega o novo. O banco é lido uma vez por chave (quem apaga a
+    chave da memória, como os testes, força o recálculo)."""
+    carregar_guardado(chave)
+
+    def calc():
+        v = fn()
+        if ok(v):
+            try:  # texto JSON (com NaN, se houver) dentro do documento; só guarda o que volta exatamente igual
+                j = json.dumps(v, ensure_ascii=False)
+                if mesmo_valor(v, json.loads(j)): armazem.gravar("cache_servidor", chave, {"t": time.time(), "j": j})
+                else: print("cache não guardado (não volta igual do banco):", chave, flush=True)
+            except Exception as e:
+                print("cache não guardado:", chave, repr(e)[:120], flush=True)
+        return v
+    c = cache.get(chave)
+    if c and ttl <= time.time() - c[0] < velho and ok(c[1]):
+        _refazer_fundo(chave, ttl, calc, ok, ttl_falha)
+        return c[1]
+    return cached(chave, ttl, calc, ok, ttl_falha)
+
+
+def carregar_guardado(chave):
+    """Traz do banco para a memória o resultado guardado (uma vez por chave). Com a trava da chave: quem chega enquanto
+    o banco é lido espera a leitura em vez de refazer o cálculo pesado."""
+    if chave in _carregados: return
+    with _guard: lk = _locks.setdefault(chave, threading.Lock())
+    with lk:
+        if chave in _carregados: return
+        try:
+            d = (armazem.ler("cache_servidor", chave) or {}).get("dados") or {}
+            if d.get("j") and chave not in cache: cache[chave] = (float(d["t"]), json.loads(d["j"]))
+        except Exception as e:
+            print("cache guardado ilegível:", chave, repr(e)[:120], flush=True)
+        finally:
+            _carregados.add(chave)
+
+
+def mesmo_valor(a, b):
+    """Igualdade exata, inclusive de tipos (NaN conta como igual a NaN; chave número x texto conta como diferente)."""
+    if type(a) is not type(b): return False
+    if isinstance(a, float): return a == b or (a != a and b != b)
+    if isinstance(a, dict): return a.keys() == b.keys() and all(mesmo_valor(a[k], b[k]) for k in a)
+    if isinstance(a, list): return len(a) == len(b) and all(mesmo_valor(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _refazer_fundo(chave, ttl, calc, ok, ttl_falha):
+    """Refaz uma chave em segundo plano, uma vez por vez; se der errado, o valor anterior continua e só tenta de novo
+    depois de ttl_falha segundos."""
+    with _guard:
+        if chave in _refazendo or time.time() - _tentou.get(chave, 0) < ttl_falha: return
+        _refazendo.add(chave); _tentou[chave] = time.time()
+        lk = _locks.setdefault(chave, threading.Lock())
+
+    def rodar():
+        try:
+            with lk:
+                c = cache.get(chave)
+                if c and time.time() - c[0] < ttl: return  # outro pedido já refez
+                v = calc()
+                if ok(v): cache[chave] = (time.time(), v)
+        except Exception as e:
+            print("falha ao atualizar em segundo plano:", chave, repr(e)[:200], flush=True)
+        finally:
+            with _guard: _refazendo.discard(chave)
+    threading.Thread(target=rodar, daemon=True).start()
 
 
 # ---------------------------------------------------------------- IA (Claude)
@@ -430,10 +509,18 @@ def news(q, n=6):
 
 
 def universo():
-    """Métricas (a partir do histórico) de todos os ativos que podem ser recomendados."""
+    """Métricas (a partir do histórico) de todos os ativos que podem ser recomendados. São centenas de históricos (quase
+    um minuto para baixar, mais no servidor grátis): o resultado fica guardado no banco por 6 horas e, até 12 horas,
+    é usado na hora enquanto se refaz em segundo plano."""
     def calc():
         mercado = [a for a in UNIVERSO if a not in RF]
-        sim.baixar(mercado + sim.BASE)
+        refs = list(REF_PANORAMA.values())
+        sim.baixar(refs)  # primeiro os índices do panorama: a leitura das notícias não espera o resto
+        resto = [c for c in dict.fromkeys(mercado + sim.BASE) if c not in refs]
+        for i in range(0, len(resto), BAIXAR_LOTE):
+            # em lotes: quem precisa de poucos históricos (a carteira de alguém) espera um lote, não as centenas
+            sim.baixar(resto[i:i + BAIXAR_LOTE])
+            time.sleep(0.05)
         out = {}
         for a in mercado:
             try:
@@ -442,7 +529,7 @@ def universo():
             except Exception:
                 pass
         return out
-    return cached("universo", 6 * 3600, calc, ok=bool)
+    return guardado("universo", 6 * 3600, calc, ok=bool, velho=12 * 3600)
 
 
 # ---------------------------------------------------------------- análise por ativo
@@ -608,21 +695,29 @@ CENARIOS_PADRAO = [
 ]
 
 
+def mercado_ref():
+    """Desempenho recente dos índices de referência do panorama (mesmas métricas do universo, só desses 5)."""
+    sim.baixar(list(REF_PANORAMA.values()))
+    mercado = {}
+    for rot, cod in REF_PANORAMA.items():
+        try: m = sim.metricas_hist(cod)
+        except Exception: m = None
+        if m: mercado[rot] = {k: m[k] for k in ("ret_1m", "ret_12m", "vol_aa", "tendencia")}
+    return mercado
+
+
 def panorama(ia=True):
+    """Leitura do mercado: manchetes, taxas e índices em paralelo (segundos), depois a IA. Antes esperava as métricas de
+    todos os ativos (quase um minuto, ou mais com o servidor recém-ligado) só para usar 5 delas. Fica guardado no banco
+    por 2 horas; até 12 horas, a última leitura aparece na hora (com o horário dela) enquanto a nova é feita."""
     ia = ia and IA_ATIVA
 
     def calc():
         with ThreadPoolExecutor(8) as ex:
             fut = {k: ex.submit(news, q, 5) for k, (q, _) in TEMAS.items()}
-            f_univ = ex.submit(universo)
+            f_tx, f_merc = ex.submit(rates), ex.submit(mercado_ref)
             noticias = {k: f.result() for k, f in fut.items()}
-            univ = f_univ.result()
-        taxas = rates()
-        ref = {"IBOV": "IBOV", "IFIX (FIIs grandes)": "HGLG11", "S&P 500 em reais": "IVVB11", "Dólar": "DOLAR", "Ouro em reais": "GOLD11"}
-        mercado = {}
-        for rot, cod in ref.items():
-            m = univ.get(cod) or (sim.metricas_hist(cod) if cod == "IBOV" else None)
-            if m: mercado[rot] = {k: m[k] for k in ("ret_1m", "ret_12m", "vol_aa", "tendencia")}
+            taxas, mercado = f_tx.result(), f_merc.result()
         dados = {"hoje": date.today().isoformat(), "taxas": taxas, "mercado": mercado,
                  "manchetes": {k: [n["titulo"] for n in v] for k, v in noticias.items()}}
         ia_r = ask_json(PROMPT_PANORAMA, dados, SCH_PANORAMA) if ia else {}
@@ -655,10 +750,10 @@ def panorama(ia=True):
         fatores = [str(f)[:240] for f in ia_r.get("fatores", [])][:5]
         fatores = [f for f in fatores if ok(f, "fatores")] or reg["fatores"]
         return {"resumo": str(ia_r.get("resumo", ""))[:700], "classes": classes, "cenarios": cen,
-                "fatores": fatores, "taxas": taxas, "mercado": mercado,
+                "fatores": fatores, "taxas": json.loads(json.dumps(taxas)), "mercado": mercado,  # anos do Focus como texto, igual à tela
                 "ia": fonte == "ia", "fonte": fonte, "checagem": conf.resumo() if conf else None,
-                "atualizado": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    return cached("panorama" if ia else "panorama:r", 7200, calc, ok=lambda v: v["fonte"] == "ia" or not ia)
+                "atualizado": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}  # com fuso (Z): a tela mostra na hora local
+    return guardado("panorama" if ia else "panorama:r", 7200, calc, ok=lambda v: v["fonte"] == "ia" or not ia, velho=12 * 3600)
 
 
 # ---------------------------------------------------------------- carteira recomendada
@@ -1100,8 +1195,13 @@ def _crises_sem_cambio(carteiras):
     return sim.estresse_sem_cambio(carteiras, specs)
 
 
+def planos_ref():
+    """Planos consagrados testados com os dados do Brasil (alguns segundos para calcular; 12 horas em memória)."""
+    return cached("ref:planos", 12 * 3600, referencias.planos_ref, ok=lambda v: bool(v["planos"]), ttl_falha=600)
+
+
 def estrategias_perfil(perfil):
-    ref = cached("ref:planos", 12 * 3600, referencias.planos_ref, ok=lambda v: bool(v["planos"]), ttl_falha=600)
+    ref = planos_ref()
     return cached(f"estr:{perfil}", 12 * 3600, lambda: estrategias.lista(perfil, PERFIS[perfil], PIOR_CRISE[perfil], _crises, ref,
                                                                          NUCLEOS[perfil], ESCOLHE_ATIVOS[perfil], _quedas_dia(perfil),
                                                                          teste_perfil.DEFINICOES[perfil]["rf_min"], _crises_sem_cambio),
@@ -1442,6 +1542,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
     def calc():
         with ThreadPoolExecutor(8) as ex:
             f_pan, f_univ = ex.submit(panorama, usar_ia), ex.submit(universo)
+            ex.submit(planos_ref)  # adianta o cálculo que vem depois (mesmo resultado, em paralelo com o resto)
             def seguro(tp):
                 try: return analyze(*tp, usar_ia)
                 except Exception: return None
@@ -1515,7 +1616,7 @@ def portfolio(req: Request, r: PortReq, authorization: str = Header("")):
             mem_cons["mudancas"] = mem_cons["mudancas"] + [rev[1]]
             mem_ctx["o_que_mudou_desde_entao"] = [m for m in mem_ctx["o_que_mudou_desde_entao"] if not m.startswith("nada no")] + [rev[1]]
         try:
-            ref = cached("ref:planos", 12 * 3600, referencias.planos_ref, ok=lambda v: bool(v["planos"]), ttl_falha=600)
+            ref = planos_ref()
         except Exception as e:
             print("planos de referência indisponíveis:", repr(e)[:200], flush=True)
             ref = None
@@ -3407,6 +3508,21 @@ def _ciclo():
     while True:
         time.sleep(intervalo)
         verificar_todos()
+
+
+@app.on_event("startup")
+def aquecer():
+    """Ao ligar (no Render grátis, quase toda visita, porque ele desliga depois de 15 minutos parado), já busca as taxas e
+    traz do banco o que estiver guardado (métricas dos ativos e panorama). O cálculo pesado não começa aqui: só quando
+    alguém abre a carteira ou o mercado, para não ocupar o servidor de quem usa só gastos ou a empresa, e a leitura das
+    notícias pela IA só é feita quando alguém do Premium pede."""
+    if os.getenv("AQUECER", "sim").lower() in ("nao", "não", "0", "false"): return
+
+    def rodar(f):
+        try: f()
+        except Exception as e: print("aquecimento:", repr(e)[:150], flush=True)
+    for f in (rates, *(lambda k=k: carregar_guardado(k) for k in ("universo", "panorama", "panorama:r"))):
+        threading.Thread(target=rodar, args=(f,), daemon=True).start()
 
 
 @app.on_event("startup")
