@@ -342,6 +342,7 @@ code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 
 .kpis{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:10px;font-size:12.5px;color:var(--mut)}
 .kpis b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.tags .pill{white-space:normal;max-width:100%;border-radius:12px;line-height:1.35}  /* texto longo quebra a linha em vez de sair do quadro */
 
 /* simulação */
 .ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
@@ -1521,7 +1522,7 @@ function fundHtml(f) {
   const prov = f.proventos || {}, anos = prov.anos || [], max = Math.max(...anos.map(a => a.valor || 0), 1e-4);
   const setor = f.comparado_com?.startsWith('setor');
   return `${f.prejuizo ? `<div class="note warn">${ICON.warn}<div>A empresa teve prejuízo nos últimos 12 meses, por isso não há P/L.</div></div>` : ''}
-    ${f.pl_inconsistente ? `<p class="mut xs" style="margin:6px 0 0">P/L escondido: o lucro e o preço da fonte não batem entre si para este ativo, e um número errado seria pior que nenhum.</p>` : ''}
+    ${f.pl_inconsistente ? `<p class="mut xs" style="margin:6px 0 0">Alguns indicadores ficaram escondidos (P/L, P/VP ou valor de mercado): a quantidade de ações da fonte não foi confirmada por uma segunda conta independente, e um número errado seria pior que nenhum.</p>` : ''}
     <div class="fund-grid">${f.indicadores.map(x => `<div class="fi" title="${esc(x.ajuda)}"><div class="l">${esc(x.rotulo)}</div><div class="v">${FMT(x.valor, x.formato)}</div>${x.referencia != null ? `<div class="r">${setor ? 'setor' : 'mediana'}: ${FMT(x.referencia, x.formato)}</div>` : ''}</div>`).join('')}</div>
     ${f.comparado_com ? `<p class="mut xs" style="margin:6px 0 0">Comparado com a mediana ${setor ? 'do' : 'das'} ${esc(f.comparado_com)}.</p>` : ''}
     ${anos.length && !prov.anos_pagou && !anos.some(a => a.valor) ? `<p class="mut sm" style="margin-top:12px">Sem proventos registrados na fonte nos últimos ${N(anos.length)} anos.</p>` : ''}
@@ -1746,7 +1747,7 @@ function avisosTopo() {
     const dias = Math.max(Math.ceil((p.ate * 1000 - Date.now()) / 864e5), 0);
     h += `<div class="note">${ICON.spark}<div>Você está no teste grátis do Premium: ${dias === 0 ? 'termina hoje' : `faltam ${dias} ${dias === 1 ? 'dia' : 'dias'}`}. <a href="#" onclick="abrirPlanos();return false">Ver planos</a></div></div>`;
   }
-  if (!soOrg() && !raw(U('teste_feito')) && perfil === 'não informado') h += `<div class="note">${ICON.target}<div><b>Faça o teste de perfil (2 minutos)</b> para receber uma carteira sob medida para você. <a href="#" onclick="abrirTestePerfil(false);return false">Começar</a></div></div>`;
+  if (!soOrg() && !raw(U('teste_feito')) && perfil === 'não informado') h += `<div class="note convite-teste">${ICON.target}<div><b>Faça o teste de perfil (2 minutos)</b> para receber uma carteira sob medida para você. <a href="#" onclick="abrirTestePerfil(false);return false">Começar</a></div></div>`;
   return h;
 }
 function suspensasHtml(p) {  // um ativo ficou fora das contas: o app não calcula quanto comprar ou vender
@@ -2791,7 +2792,7 @@ async function loadPort(force) {
   st.portBusy = true; st.portErr = null; st.portT0 = Date.now();
   const my = st.portReq = Symbol();
   if (!st.port) { renderHero(); renderResumo(); renderInvestir(); renderSim(); }
-  else { renderInvestir(); $$('#t-resumo>*, #t-investir>*').forEach(x => x.classList.add('stale')); $('#t-investir .obj-card')?.classList.remove('stale'); }
+  else { renderInvestir(); $$('#t-resumo>*, #t-investir>*').forEach(x => x.classList.add('stale')); $('#t-investir .obj-card')?.classList.remove('stale'); avisoAtualizando(); }
   // a mensagem troca em todas as abas que esperam a carteira (antes, na aba Investir ela ficava parada na primeira)
   const tick = setInterval(() => { if (!st.port) $$('#t-resumo .loading-msg span:last-child, #t-investir .loading-msg span:last-child').forEach(m => { m.textContent = portMsg(); }); }, 3000);
   try {
@@ -2813,6 +2814,19 @@ async function loadPort(force) {
   renderHero(); renderResumo(); renderInvestir();
   st.sim = null; renderSim();
   if (st.port) { runSim(); agendarTestePessoal(); }
+}
+// enquanto a carteira nova não chega, a anterior fica apagada na tela: o topo diz que ela é de antes da mudança (depois
+// do teste de perfil, a tela ainda mostrava "Perfil não informado: usei o perfil moderado" e o convite para o teste)
+function avisoAtualizando() {
+  const ant = st.port, pef = PERFIS[perfil] ? perfil : 'moderado', norm = t => (t || '').split(/\s+/).join(' ').trim();
+  const mudou = ant && (ant.perfil !== pef || norm(ant.objetivo) !== norm(objetivo));
+  const txt = mudou ? `Montando a carteira para o perfil ${PERFIS[pef][0]}${objetivo ? ' e o seu objetivo' : ''}…` : 'Atualizando a carteira…';
+  if (raw(U('teste_feito')) || perfil !== 'não informado') $$('.convite-teste').forEach(x => x.remove());
+  ['#t-resumo', '#t-investir'].forEach(sel => {
+    const sec = $(sel); if (!sec) return;
+    $$('.atualizando', sec).forEach(x => x.remove());
+    sec.insertAdjacentHTML('afterbegin', `<div class="note atualizando" role="status"><span class="spin" aria-hidden="true"></span><div><b>${esc(txt)}</b> Até terminar, os números abaixo são da carteira anterior.</div></div>`);
+  });
 }
 async function loadPan() {
   st.panErr = null; renderMercado();

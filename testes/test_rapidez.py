@@ -123,5 +123,28 @@ for t_ in ths: t_.join()
 armazem.ler = lento_db
 ok(not contas, "quem chega enquanto o banco é lido espera a leitura, não refaz o cálculo")
 
+print("== quanto o app acerta (aba Mercado): guardado no banco")
+from fastapi.testclient import TestClient  # noqa: E402
+cli = TestClient(server.app)
+S = cli.post("/api/conta/cadastrar", json={"nome": "Rapidez", "email": "rapidez@ex.com", "senha": "senhateste1"}).json()
+H = {"Authorization": "Bearer " + S["token"]}
+reiniciar()
+a1 = cli.get("/api/acertos", headers=H).json()
+reiniciar()
+calc = []
+bt, esc = server.acertos.backtest, server.acertos.teste_escolha
+server.acertos.backtest = lambda *a, **k: (calc.append("teste"), bt(*a, **k))[1]
+server.acertos.teste_escolha = lambda *a, **k: (calc.append("escolha"), esc(*a, **k))[1]
+a2 = cli.get("/api/acertos", headers=H).json()
+ok(not calc, f"depois de reiniciar, o teste das regras e o da escolha vêm do banco, sem refazer ({calc or 'nada refeito'})")
+ok(server.mesmo_valor(a1["teste"], a2["teste"]) and server.mesmo_valor(a1["escolha"], a2["escolha"]), "e a tela recebe exatamente o mesmo")
+reiniciar(); server.aquecer()
+for _ in range(100):
+    if server.chave_bt(server.base_teste()) in server.cache: break
+    time.sleep(0.2)
+ok(server.chave_bt(server.base_teste()) in server.cache and server.chave_escolha() in server.cache, "ao ligar, já vêm do banco para a memória")
+ok(server.chave_bt(server.base_teste()) != server.chave_bt(server.base_teste()[1:]), "outra lista de ativos usa outra chave (o guardado não vale para ela)")
+server.acertos.backtest, server.acertos.teste_escolha = bt, esc
+
 print("\nTUDO OK" if not falhas else f"\n{len(falhas)} FALHA(S)")
 sys.exit(1 if falhas else 0)
