@@ -139,8 +139,8 @@ a2 = cli.get("/api/acertos", headers=H).json()
 ok(not calc, f"depois de reiniciar, o teste das regras e o da escolha vêm do banco, sem refazer ({calc or 'nada refeito'})")
 ok(server.mesmo_valor(a1["teste"], a2["teste"]) and server.mesmo_valor(a1["escolha"], a2["escolha"]), "e a tela recebe exatamente o mesmo")
 reiniciar(); server.aquecer()
-for _ in range(100):
-    if server.chave_bt(server.base_teste()) in server.cache: break
+for _ in range(100):  # as duas chaves são lidas uma depois da outra: espera as duas (com a máquina ocupada, a 2ª demora)
+    if server.chave_bt(server.base_teste()) in server.cache and server.chave_escolha() in server.cache: break
     time.sleep(0.2)
 ok(server.chave_bt(server.base_teste()) in server.cache and server.chave_escolha() in server.cache, "ao ligar, já vêm do banco para a memória")
 ok(server.chave_bt(server.base_teste()) != server.chave_bt(server.base_teste()[1:]), "outra lista de ativos usa outra chave (o guardado não vale para ela)")
