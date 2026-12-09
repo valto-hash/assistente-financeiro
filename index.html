@@ -1521,7 +1521,7 @@ function fundHtml(f) {
   const prov = f.proventos || {}, anos = prov.anos || [], max = Math.max(...anos.map(a => a.valor || 0), 1e-4);
   const setor = f.comparado_com?.startsWith('setor');
   return `${f.prejuizo ? `<div class="note warn">${ICON.warn}<div>A empresa teve prejuízo nos últimos 12 meses, por isso não há P/L.</div></div>` : ''}
-    ${f.pl_inconsistente ? `<p class="mut xs" style="margin:6px 0 0">P/L escondido: o lucro e o preço da fonte não batem entre si para este ativo, e um número errado seria pior que nenhum.</p>` : ''}
+    ${f.pl_inconsistente ? `<p class="mut xs" style="margin:6px 0 0">Alguns indicadores ficaram escondidos (P/L, P/VP ou valor de mercado): a quantidade de ações da fonte não foi confirmada por uma segunda conta independente, e um número errado seria pior que nenhum.</p>` : ''}
     <div class="fund-grid">${f.indicadores.map(x => `<div class="fi" title="${esc(x.ajuda)}"><div class="l">${esc(x.rotulo)}</div><div class="v">${FMT(x.valor, x.formato)}</div>${x.referencia != null ? `<div class="r">${setor ? 'setor' : 'mediana'}: ${FMT(x.referencia, x.formato)}</div>` : ''}</div>`).join('')}</div>
     ${f.comparado_com ? `<p class="mut xs" style="margin:6px 0 0">Comparado com a mediana ${setor ? 'do' : 'das'} ${esc(f.comparado_com)}.</p>` : ''}
     ${anos.length && !prov.anos_pagou && !anos.some(a => a.valor) ? `<p class="mut sm" style="margin-top:12px">Sem proventos registrados na fonte nos últimos ${N(anos.length)} anos.</p>` : ''}

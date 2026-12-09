@@ -3491,7 +3491,9 @@ def fundamentos_ep(t: str, req: Request, authorization: str = Header("")):
     except Exception:
         rank = None
     try:
-        return cached(f"fund:{t}", 6 * 3600, lambda: fundamentos.ficha(t, c, SETOR.get(t), rank), ok=lambda v: bool(v["preco"]))
+        f = cached(f"fund:{t}", 6 * 3600, lambda: fundamentos.ficha(t, c, SETOR.get(t), rank), ok=lambda v: bool(v["preco"]))
+        # o nome vinha do resumo do Yahoo, que o Render não consegue ler: sem ele, o nome da lista de ativos
+        return {**f, "nome": f.get("nome") or nome(t)}
     except Exception as e:
         raise HTTPException(502, str(e))
 
@@ -4411,9 +4413,22 @@ async def admin_importar(req: Request, arquivo: UploadFile = File(...), sobrescr
 # ---------------------------------------------------------------- saúde, app Android (TWA) e páginas públicas
 
 @app.get("/api/saude")
-def saude():
+def saude(fontes: bool = False):
+    """Situação do servidor. Com ?fontes=1, testa também as fontes de balanço (Yahoo e CVM) com um ativo conhecido: as
+    respostas ficam guardadas por 24 horas, então isso não pesa. Serve para conferir, no ar, se o Yahoo ou a CVM
+    recusam o servidor (foi assim que se viu o 401 do resumo do Yahoo no Render)."""
     d = armazem.diagnostico()
-    return {"ok": True, "versao": VERSAO, "armazenamento": d["modo"], "persistente": d["persistente"], "ia": IA_ATIVA}
+    out = {"ok": True, "versao": VERSAO, "armazenamento": d["modo"], "persistente": d["persistente"], "ia": IA_ATIVA}
+    if fontes:
+        try:
+            b = fundamentos.balanco("ITUB4")
+            out["balanco_itub4"] = bool(b.get("trailingNetIncome"))
+            out["fiis_cvm"] = len(fundamentos.vps_fii())
+        except Exception as e:
+            out["erro_fontes"] = repr(e)[:160]
+        out["fontes"] = {k: {**v, "quando": time.strftime("%d/%m %H:%M", time.gmtime(v["quando"] - 3 * 3600))}  # hora de Brasília
+                         for k, v in fundamentos.FONTE.items()}
+    return out
 
 
 @app.get("/.well-known/assetlinks.json")

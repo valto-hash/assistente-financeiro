@@ -53,9 +53,46 @@ class FakeTicker:
 yf.Ticker = FakeTicker
 
 class R:
-    def __init__(self, j=None, content=b""): self._j, self.content = j, content
+    def __init__(self, j=None, content=b"", status_code=200): self._j, self.content, self.status_code = j, content, status_code
     def json(self): return self._j
-    def raise_for_status(self): pass
+    def raise_for_status(self):
+        if self.status_code >= 400: raise requests.HTTPError(f"{self.status_code}")
+
+FIIS_CVM = ("HGLG", "KNRI", "XPML", "MXRF", "KNCR", "BTLG", "VISC", "HGRU", "BRCR")
+def fake_balanco(sym):
+    """Série de demonstrativos sintética do Yahoo (a fonte de balanço das ações), coerente com o preço da série: lucro,
+    patrimônio e ações por ativo, estáveis. Sem P/VP do Yahoo, então a ação comum aparece sem a conferência dela."""
+    seed = zlib.crc32(sym.encode())
+    x = serie(sym, IDX).dropna()
+    if not len(x) or sym.endswith("11.SA") and sym[:4] in FIIS_CVM: return {"timeseries": {"result": []}}
+    acoes = 1e9 + seed % 7 * 1e8
+    vm = float(x.iloc[-1]) * acoes
+    dt = (pd.Timestamp.today() - pd.Timedelta(days=70)).strftime("%Y-%m-%d")
+    ponto = lambda v, d=dt: {"asOfDate": d, "currencyCode": "BRL", "reportedValue": {"raw": v}}
+    val = {"trailingNetIncome": vm / (6 + seed % 10), "trailingOperatingRevenue": vm / (1 + seed % 4) * 0.8,
+           "trailingNormalizedEBITDA": vm / (5 + seed % 5), "trailingCashDividendsPaid": -vm / (12 + seed % 10),
+           "quarterlyStockholdersEquity": vm / (1 + seed % 3 * 0.4), "quarterlyTotalDebt": vm / 3, "quarterlyCashAndCashEquivalents": vm / 10,
+           "quarterlyOrdinarySharesNumber": acoes}
+    res = [{"meta": {"type": [k]}, k: [ponto(v)]} for k, v in val.items()]
+    ano = (pd.Timestamp(dt) - pd.Timedelta(days=365)).strftime("%Y-%m-%d")
+    res.append({"meta": {"type": ["quarterlyOperatingRevenue"]}, "quarterlyOperatingRevenue": [ponto(1e9, ano), ponto(1.1e9)]})
+    return {"timeseries": {"result": res}}
+
+def fake_cvm_fii():
+    """Informe mensal dos FIIs à CVM (zip com o cadastro e o complemento), para os FIIs sintéticos."""
+    import io as _io, zipfile as _zip
+    hoje = pd.Timestamp.today()
+    d = (hoje - pd.offsets.MonthBegin(2)).strftime("%Y-%m-01")
+    geral = "Tipo_Fundo_Classe;CNPJ_Fundo_Classe;Data_Referencia;Versao;Codigo_ISIN\n" + "".join(
+        f"FII;{i:02d}.000.000/0001-00;{d};1;BR{f}CTF00{i % 10}\n" for i, f in enumerate(FIIS_CVM))
+    comp = "CNPJ_Fundo_Classe;Data_Referencia;Versao;Valor_Patrimonial_Cotas\n" + "".join(
+        f"{i:02d}.000.000/0001-00;{d};1;{float(serie(f + '11.SA', IDX).dropna().iloc[-1]) * (0.9 + i % 3 * 0.1):.4f}\n"
+        for i, f in enumerate(FIIS_CVM) if len(serie(f + "11.SA", IDX).dropna()))
+    b = _io.BytesIO()
+    with _zip.ZipFile(b, "w") as z:
+        z.writestr(f"inf_mensal_fii_geral_{hoje.year}.csv", geral.encode("latin-1"))
+        z.writestr(f"inf_mensal_fii_complemento_{hoje.year}.csv", comp.encode("latin-1"))
+    return b.getvalue()
 RSS = b"""<rss><channel><item><title>Copom mantem Selic e sinaliza cautela</title><link>https://ex.com/a</link><source>Valor</source><pubDate>Thu, 19 Nov 2026 10:00:00 GMT</pubDate></item>
 <item><title>Ibovespa sobe com exterior positivo</title><link>https://ex.com/b</link><source>InfoMoney</source></item></channel></rss>"""
 def fake_get(url, params=None, timeout=None, **kw):
@@ -91,7 +128,16 @@ def fake_get(url, params=None, timeout=None, **kw):
         f = BRAPI_DESVIO.get(t, 1.0)
         return R({"results": [{"symbol": t, "regularMarketPrice": float(x.iloc[-1]) * f, "regularMarketPreviousClose": float(x.iloc[-2]) * f,
                                "regularMarketDayLow": float(x.iloc[-1]) * f * 0.99, "regularMarketDayHigh": float(x.iloc[-1]) * f * 1.01}]})
+    if "fundamentals-timeseries" in url:
+        if BALANCO_FORA: raise RuntimeError("série de balanços fora do ar (teste)")
+        return R(fake_balanco(params["symbol"]))
+    if "dados.cvm.gov.br/dados/FII/" in url:
+        if CVM_FORA: raise RuntimeError("CVM fora do ar (teste)")
+        return R(content=fake_cvm_fii()) if url.endswith(f"_{pd.Timestamp.today().year}.zip") else R(status_code=404)
+    if "dados.cvm.gov.br/dados/FIAGRO/" in url: return R(status_code=404)
     raise RuntimeError("rede bloqueada no teste: " + url)
+BALANCO_FORA = False  # os testes ligam para simular o Yahoo recusando a série de balanços
+CVM_FORA = False
 BRAPI_DESVIO = {}  # ticker -> fator: simula a segunda fonte mostrando outro preço
 requests.get = fake_get
 
