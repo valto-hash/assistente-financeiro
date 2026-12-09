@@ -1583,9 +1583,26 @@ CRITERIO_ACERTO = ("Um sinal de compra acerta quando o ativo rende mais que o CD
                    "sem sinal nenhum: os sinais só ajudam se acertam mais que ela.")
 
 
-def teste_passado(codigos, cdi):
-    return cached("bt:" + ",".join(codigos), 86400, lambda: acertos.backtest(codigos, cdi),
-                  ok=lambda v: v["ativos"] > 0, ttl_falha=600)
+def teste_passado(codigos, cdi, guardar=False):
+    """Com guardar=True (o teste da lista inteira, igual para todos), o resultado fica no banco e vale depois que o servidor
+    reinicia: antes, a aba Mercado refazia o teste de 20 anos a cada vez que o Render ligava o servidor."""
+    calc, ok = (lambda: acertos.backtest(codigos, cdi)), (lambda v: v["ativos"] > 0)
+    if guardar:
+        return guardado(chave_bt(codigos), 86400, calc, ok=ok, ttl_falha=600, velho=7 * 86400)
+    return cached("bt:" + ",".join(codigos), 86400, calc, ok=ok, ttl_falha=600)
+
+
+def base_teste():
+    """Os ativos do teste das regras na aba Mercado (a lista que o app pode sugerir, sem a renda fixa)."""
+    return sorted({t for t in list(UNIVERSO) + WATCHLIST if t not in RF and classe(t) != "renda_fixa"})
+
+
+def chave_bt(codigos):  # a chave muda junto com a lista: um resultado guardado nunca vale para outra lista
+    return "bt:base:" + hashlib.sha256(",".join(codigos).encode()).hexdigest()[:16]
+
+
+def chave_escolha():
+    return "bt:escolha:" + hashlib.sha256(",".join(sorted(UNIVERSO)).encode()).hexdigest()[:16]
 
 
 @app.get("/api/acertos")
@@ -1593,11 +1610,11 @@ def acertos_ep(req: Request, authorization: str = Header("")):
     """Teste das regras com os últimos 20 anos + histórico real dos sinais do app (IA, regras e os dois juntos)."""
     uid = auth(req, authorization)
     cdi = rates().get("cdi") or 10.0
-    base = sorted({t for t in list(UNIVERSO) + WATCHLIST if t not in RF and classe(t) != "renda_fixa"})
+    base = base_teste()
     pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
     extra = sorted({norm(t) for t, p in pos.items() if (p.get("qtd") or 0) > 0 and norm(t) not in RF} - set(base))
     try:
-        teste = teste_passado(base, cdi)
+        teste = teste_passado(base, cdi, guardar=True)
         por_ativo = dict(teste["por_ativo"])
         for t in extra:
             por_ativo.update(teste_passado([t], cdi)["por_ativo"])
@@ -1605,8 +1622,8 @@ def acertos_ep(req: Request, authorization: str = Header("")):
     except Exception as e:
         raise HTTPException(502, str(e))
     try:  # a regra que escolhe as ações e os FIIs da carteira, testada contra comprar a lista toda
-        escolha = cached("bt:escolha", 86400, lambda: acertos.teste_escolha(UNIVERSO, SETOR, ETF_ACAO | ETF_EXT | ETF_RF, cdi),
-                         ok=lambda v: bool(v["classes"]), ttl_falha=600)
+        escolha = guardado(chave_escolha(), 86400, lambda: acertos.teste_escolha(UNIVERSO, SETOR, ETF_ACAO | ETF_EXT | ETF_RF, cdi),
+                           ok=lambda v: bool(v["classes"]), ttl_falha=600, velho=7 * 86400)
     except Exception as e:
         print("falha no teste da escolha:", repr(e)[:200], flush=True)
         escolha = None
@@ -3692,7 +3709,8 @@ def aquecer():
     def rodar(f):
         try: f()
         except Exception as e: print("aquecimento:", repr(e)[:150], flush=True)
-    for f in (rates, *(lambda k=k: carregar_guardado(k) for k in ("universo", "panorama", "panorama:r"))):
+    guardados = ("universo", "panorama", "panorama:r", chave_bt(base_teste()), chave_escolha())
+    for f in (rates, *(lambda k=k: carregar_guardado(k) for k in guardados)):
         threading.Thread(target=rodar, args=(f,), daemon=True).start()
 
 

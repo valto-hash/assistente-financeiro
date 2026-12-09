@@ -88,7 +88,8 @@ def _vazio():
 def _resumo(g):
     """acerto: % dos sinais que acertaram. vantagem_media: quanto o sinal ganhou do CDI, em média, em pontos percentuais
     (compra: rendimento do ativo menos o CDI; venda: CDI menos o rendimento do ativo, ou seja, o que se evitou perder)."""
-    return {"n": g["n"], "acerto": round(g["acertos"] / g["n"] * 100, 1) if g["n"] else None,
+    # float(): o mesmo número, em float do Python (o do numpy não volta igual do banco e o resultado não ficava guardado)
+    return {"n": g["n"], "acerto": float(round(g["acertos"] / g["n"] * 100, 1)) if g["n"] else None,
             "vantagem_media": round(float(np.mean(g["vantagem"])) * 100, 1) if g["vantagem"] else None}
 
 

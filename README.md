@@ -223,6 +223,41 @@ Contas conferidas com as regras de 2026 e com casos difíceis (fechamento no dia
 
 A conta compartilhada e a senha do app (PIN) vieram logo depois: veja a seção seguinte.
 
+## Fundamentos funcionando no ar (09/12/2026)
+
+No servidor do Render, o Yahoo recusa o pedido de resumo da empresa (`.info`, erro 401): o ranking de ações e a ficha
+de fundamentos ficavam sem P/L, P/VP, ROE e margens. Agora:
+- **Ações:** os indicadores saem da série de demonstrativos do Yahoo (`fundamentos.balanco`), que não exige a chave do
+  resumo. O app calcula P/L, P/VP, ROE, margens, payout, dívida líquida/EBITDA e crescimento da receita com os últimos
+  12 meses de balanço. Conferido com dados reais: onde o resumo do Yahoo estava certo, a diferença ficou perto de 0,1%; e
+  corrige casos em que ele errava.
+- **Balanço em dólar:** Petrobras e Vale publicam em dólar. O valor é convertido pelo dólar do dia (o resumo antigo
+  mostrava P/L 70 para a Vale). Sem a cotação do dólar, o indicador não aparece.
+- **Lucro de todos os sócios:** o "lucro dos ordinaristas" do Yahoo desconta a parte das preferenciais, enquanto a
+  quantidade de ações conta as duas; o P/L do Bradesco saía quase o dobro do certo.
+- **Quantidade de ações conferida:** o P/VP calculado pelo app tem de bater (até 30%) com o P/VP do próprio Yahoo, levado
+  ao preço de hoje. Nas units (TAEE11, KLBN11...), quando essa conta não existe, os proventos por unit das cotações têm de
+  bater com os proventos pagos no balanço. Sem confirmação, P/L, P/VP e valor de mercado ficam escondidos e a tela diz
+  por quê. Balanço com mais de 15 meses não vira indicador.
+- **FIIs e Fiagros:** o P/VP vem do informe mensal que cada fundo entrega à CVM (dados abertos, fonte oficial), não do
+  Yahoo. A tela mostra o mês do informe. Fundos novos com código que não dá para ligar ao ISIN ficam sem P/VP.
+- **Se uma fonte cair:** o resumo do Yahoo continua como reserva (depois de 5 recusas seguidas, o app para de insistir
+  por 1 hora); a CVM fora do ar espera 10 minutos antes de nova tentativa. `/api/saude?fontes=1` mostra se cada fonte
+  respondeu e quando. Testes em `testes/test_fundamentos.py`.
+
+**Usando o app como uma pessoa nova** (cadastro pela tela, teste de perfil e todas as abas, no celular):
+- Depois do teste de perfil (ou de trocar o perfil ou o objetivo), a carteira anterior ficava apagada na tela sem
+  explicação. Para quem terminava o teste depois de a carteira aparecer, a tela ainda mostrava "Perfil não informado:
+  usei o perfil moderado" e o convite "Faça o teste de perfil", às vezes por minutos no Render. Agora o topo do Resumo e
+  do Investir diz "Montando a carteira para o perfil Conservador…" (e que os números abaixo ainda são os anteriores), e o
+  convite some na hora.
+- O teste "quanto o app acerta" e o teste da escolha de ações (aba Mercado) eram refeitos a cada vez que o Render ligava
+  o servidor (minutos de espera). Agora ficam guardados no banco como o panorama e voltam iguais depois de reiniciar
+  (`testes/test_rapidez.py`). O simulador, a corretora simulada e a prova estatística já ficavam guardados por 7 dias.
+- No celular, a etiqueta "Vai precisar do dinheiro logo: prioridade para segurança e liquidez" saía do quadro; agora
+  quebra a linha. "Em relação à recomendação de hoje" (parecia falar da atual) virou "Em relação à recomendação anterior,
+  feita hoje".
+
 ## Leitura das notícias e carteira mais rápidas (08/12/2026)
 
 No Render grátis o servidor desliga depois de 15 minutos sem uso, e cada visita refazia tudo do zero. Nos registros,
@@ -543,8 +578,9 @@ fundos de investimento e criptomoedas. (A conta compartilhada da família veio d
 - **Fundamentos e ranking** (Ativos e Mercado): P/L, P/VP, dividend yield, ROE, margens, dívida líquida/EBITDA, payout,
   crescimento da receita, valor de mercado e liquidez, cada um com a mediana do setor e uma explicação; proventos por
   ano (10 anos), dividend yield médio de 5 anos e crescimento dos proventos. Ranking das ações e dos FIIs da lista,
-  ordenável e filtrável por setor. Os balanços vêm do Yahoo Finance, que tem falhas para empresas brasileiras: preço,
-  dividend yield e liquidez são calculados pelo app, e o P/L só aparece quando duas contas independentes batem.
+  ordenável e filtrável por setor. Os balanços das ações vêm da série de demonstrativos do Yahoo Finance e o valor
+  patrimonial dos FIIs, do informe mensal à CVM: preço, dividend yield, liquidez e os indicadores são calculados pelo app,
+  e P/L, P/VP e valor de mercado só aparecem quando duas contas independentes batem.
 
 ## Regras de gestão de risco
 

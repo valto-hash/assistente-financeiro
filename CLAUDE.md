@@ -37,7 +37,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `dividas.py` | Dívidas e empréstimos: plano de quitação (avalanche x bola de neve) e a conta à vista x parcelado |
 | `irpf.py` | Imposto de renda do salário (INSS, IR retido, redução da Lei 15.270 para até R$ 5 mil, carnê-leão) e declaração anual (completa x simplificada) |
 | `casa.py` | Casa compartilhada: convite por código e `casa.dono(uid)`, de quem são os gastos, cartões, contas do mês, orçamento, dívidas e saldo conferido |
-| `fundamentos.py` | Indicadores de balanço e ranking (Yahoo, com conferências) |
+| `fundamentos.py` | Indicadores de balanço e ranking (série de balanços do Yahoo e informe mensal dos FIIs na CVM, com conferências) |
 | `gastos.py`, `contas.py` | Gastos por categoria, lançamento por frase (também pelo WhatsApp), cartões e faturas, contas do mês, boletos, extratos |
 | `planos.py`, `usuarios.py`, `armazem.py` | Assinatura, contas de usuário, armazenamento (arquivo ou PostgreSQL) |
 | `ativos.py`, `catalogo_b3.json` | Ativos que o app pode sugerir (UNIVERSO) e o catálogo completo da B3 (CATALOGO; `ferramentas/atualizar_catalogo.py`) |
@@ -110,6 +110,11 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
   (IMA-B 5+ do Banco Central, série 12468, emendada com o ETF IB5M11).
 - Units (TAEE11, KLBN11...): lucro por ação e valor de mercado do Yahoo misturam ação e unit. O P/L só aparece
   quando duas contas independentes batem (`fundamentos.indicadores`).
+- No Render, o resumo do Yahoo (`.info`) responde 401: os balanços das ações vêm da série de demonstrativos
+  (`fundamentos.balanco`, sem chave) e o P/VP dos FIIs do informe mensal à CVM (`fundamentos.vps_fii`). Petrobras e Vale
+  publicam em dólar (`_ultimo` converte pelo dólar do dia; sem dólar, nada). Use `trailingNetIncome`: o lucro "dos
+  ordinaristas" desconta as PN, mas a quantidade de ações conta ON e PN. O P/VP do Yahoo (`quarterlyPbRatio`) confere a
+  quantidade de ações; o P/L do Yahoo não serve (usa o lucro sem as PN). `/api/saude?fontes=1` mostra cada fonte.
 - Proventos de FIIs com anos faltando no Yahoo: ano zerado entre anos com pagamento é "sem dado".
 - O IPCA do Banco Central (série 433) e o CDI (série 4391) têm limite de 10 anos por consulta.
 - Preço ajustado do Yahoo embute os dividendos pagos depois: para dividend yield de uma data antiga, use o preço de

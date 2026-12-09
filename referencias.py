@@ -312,7 +312,7 @@ def comparar(carteira, ref_p, perfil):
 
 def quando(dias, de=False):
     if dias == 0:
-        return "de hoje" if de else "hoje"
+        return "anterior, feita hoje" if de else "hoje"  # "em relação à recomendação de hoje" parecia falar da atual
     return (f"de {dias} {'dia' if dias == 1 else 'dias'} atrás" if de else f"em {dias} {'dia' if dias == 1 else 'dias'}")
 
 
