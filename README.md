@@ -223,6 +223,32 @@ Contas conferidas com as regras de 2026 e com casos difíceis (fechamento no dia
 
 A conta compartilhada e a senha do app (PIN) vieram logo depois: veja a seção seguinte.
 
+## Usando o dia a dia como uma pessoa usaria (09/12/2026, segunda rodada)
+
+Roteiro no celular (390 e 360 px, claro e escuro) e no computador: anotar PETR4 e Tesouro Selic, lançar gastos por
+frase, informar o saldo, adicionar uma conta do mês, fazer perguntas e abrir o Mercado. O que atrapalhava e mudou:
+- **Compra parcelada sem cartão cadastrado:** "comprei TV 2400 em 10x no cartão" entrava inteira no mês. Os gastos de
+  dezembro mostravam R$ 2.663,65 em vez de R$ 503,65. O ritmo de gastos do dia a dia subia para R$ 190 por dia, e a
+  previsão dizia que a conta ficaria negativa em duas semanas. Agora cada parcela fica no mês dela
+  (`gastos.adicionar_parcelado`, com "(1/10)" no nome) e a tela sugere cadastrar o cartão para as parcelas irem para a
+  fatura certa. Parcelas e lançamentos com data futura ficam fora da média do dia a dia e entram na previsão do saldo
+  no dia de cada um. O WhatsApp avisa "uma parcela por mês".
+- **"paguei a conta de luz 187,35 dia 5":** o "dia 5" era ignorado (ia para hoje), luz caía em Outros e o nome saía
+  "Conta luz". Agora vai para o dia 5, em Contas da casa (luz, gás, botijão e esgoto também), com o nome "Conta de luz".
+  "dia 5" nunca é confundido com o valor, mesmo no começo da frase. Se o verbo está no passado e o dia ainda não chegou,
+  é o mês passado. "Gastei 25 no Dia" continua sendo o supermercado.
+- **Previsão desatualizada:** depois de adicionar, excluir ou pagar uma conta do mês, o quadro "Previsão do saldo"
+  continuava com o número anterior (R$ 86,21 por dia), enquanto a resposta da pergunta já dizia R$ 82,76. Agora o
+  quadro se refaz.
+- **Perguntas sem resposta:** "quanto rende meu Tesouro Selic?" e "quanto rendem minhas aplicações?" agora respondem
+  com o saldo, a taxa e quanto rende por mês, com a mesma conta de Meus ativos (e a soma, conferível). "Vale a pena
+  vender PETR4?" explica que quem decide é a carteira recomendada e testada (aba Investir) e mostra o que a pessoa
+  registrou. A resposta não diz para comprar nem vender um papel sozinho. A nota "Números conferidos" só aparece quando
+  a resposta tem números.
+- **Tela pequena:** no quadro, "-R$ 6.061,70" quebrava a linha depois do sinal de menos. Agora o número fica inteiro e
+  diminui até caber. As sugestões de pergunta longas passavam da borda do cartão em 360 px; agora quebram a linha.
+- Testes em `testes/test_copiloto.py`.
+
 ## Fundamentos funcionando no ar (09/12/2026)
 
 No servidor do Render, o Yahoo recusa o pedido de resumo da empresa (`.info`, erro 401): o ranking de ações e a ficha

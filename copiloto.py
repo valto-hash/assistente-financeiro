@@ -58,10 +58,11 @@ def saldo_atual(uid, hoje=None):
 
 
 def gasto_diario(itens, hoje):
-    """Média por dia dos gastos do dia a dia (débito, Pix, dinheiro) nos últimos 90 dias, sem contas fixas e sem cartão."""
+    """Média por dia dos gastos do dia a dia (débito, Pix, dinheiro) nos últimos 90 dias, sem contas fixas, sem cartão e
+    sem parcelas (essas entram na previsão no dia de cada uma)."""
     ini = hoje - timedelta(days=90)
-    xs = [x for x in itens if x["valor"] < 0 and not x.get("cartao") and x.get("categoria") not in FORA_DO_DIA_A_DIA
-          and ini.isoformat() < x["data"] <= hoje.isoformat()]
+    xs = [x for x in itens if x["valor"] < 0 and not x.get("cartao") and not x.get("parcela")
+          and x.get("categoria") not in FORA_DO_DIA_A_DIA and ini.isoformat() < x["data"] <= hoje.isoformat()]
     if not xs:
         return 0.0, 0
     primeiro = min(date.fromisoformat(x["data"]) for x in xs)
@@ -115,6 +116,9 @@ def previsao(uid, orc, contas_itens, hoje=None, dias=DIAS_PREVISAO):
                 contas_cartao.setdefault(ym, []).append((d, it.get("nome") or "Fatura do cartão", -float(it.get("valor") or 0)))
             else:
                 ev(d, it.get("nome") or "Conta", -float(it.get("valor") or 0), "conta")
+    for x in g["itens"]:  # lançados com data futura fora do cartão (parcelas de carnê, "vou pagar dia 20"): saem no dia deles
+        if not x.get("cartao") and x["data"] > hoje.isoformat():
+            ev(date.fromisoformat(x["data"]), x["descricao"], x["valor"], "parcela" if x.get("parcela") else "lancamento")
     fat_mes = {}
     for c in gmod.faturas(uid, hoje):
         for f in c["faturas"]:
@@ -149,7 +153,8 @@ def previsao(uid, orc, contas_itens, hoje=None, dias=DIAS_PREVISAO):
             "proximo_salario": prox_salario.isoformat() if prox_salario else None, "pode_gastar_por_dia": livre,
             "menor": menor if atual is not None else None, "fica_negativo": negativo, "serie": serie, "proximos": prox,
             "tem_renda": bool(renda and dia_renda),
-            "aviso": "Previsão com o que está no app: renda informada, contas do mês, faturas dos cartões e a média dos seus "
+            "aviso": "Previsão com o que está no app: renda informada, contas do mês, faturas dos cartões, parcelas e lançamentos "
+                     "com data futura e a média dos seus "
                      "gastos do dia a dia nos últimos 90 dias. Contas vencidas há mais de 5 dias sem \"Paguei\" contam como pagas. "
                      "Gastos fora do comum mudam a conta."}
 
@@ -198,12 +203,48 @@ def _mes_nome(ym):
             "novembro", "dezembro"][int(ym[5:7]) - 1]
 
 
+_TIPOS_RF = {"selic": "Tesouro Selic", "ipca": "Tesouro IPCA+", "prefixado": "Tesouro Prefixado", "cdb": "CDB", "lci": "LCI",
+             "lca": "LCA", "poupanca": "poupança", "porquinho": "Porquinho do Inter"}
+
+
 def responder_regras(pergunta, ctx):
     """Respostas pelas regras, sempre a partir dos números do contexto. Devolve (texto, assunto) ou (None, None)."""
     p = cmod.sem_acento(pergunta).lower()
     g, prev, orc, ir, fat, cont = (ctx.get(k) or {} for k in ("gastos", "previsao", "orcamento", "imposto", "cartoes", "contas"))
     cats = {cmod.sem_acento(c["categoria"]).lower(): c for c in g.get("categorias", [])}
     alvo_cat = next((c for k, c in cats.items() if k.split()[0] in p), None)
+    if re.search(r"\brend(e|em|er|endo|imento|imentos)\b", p):
+        rfs = ctx.get("renda_fixa") or []
+        if not rfs:
+            return ("Registre seus títulos de renda fixa em Meus ativos (saldo e taxa) para o app calcular quanto rendem. "
+                    "Para ações e FIIs, a rentabilidade está na aba Resumo."), "rendimento"
+        tipos = [w for w in _TIPOS_RF if re.search(r"\b" + w, p)]  # perguntou de um tipo de título?
+        xs = [x for x in rfs if any(re.search(r"\b" + w, cmod.sem_acento(x["nome"]).lower()) for w in tipos)] if tipos else rfs
+        if not xs:
+            return (f"Não há {_TIPOS_RF[tipos[0]]} em Meus ativos. Registre o saldo e a taxa lá para o app calcular quanto rende."), "rendimento"
+        xs = [x for x in xs if x.get("rend_mes")]
+        if not xs:
+            return "Informe a taxa dos seus títulos em Meus ativos para o app calcular quanto rendem.", "rendimento"
+        partes = [f"{re.sub(r'\s*\(.*?\)', '', x['nome'])}: {_brl(x['saldo'])} a {str(x['taxa']).replace('.', ',')}% ao ano rendem cerca de "
+                  f"{_brl(x['rend_mes'])} por mês" + (" (sem IR)" if x.get("isento") else "") for x in xs[:6]]
+        t = "; ".join(partes) + "."
+        if len(xs) > 1:  # com todos os títulos, a soma é a renda_fixa_por_mes do contexto (a IA pode citá-la)
+            t += f" Somando, cerca de {_brl(round(sum(x['rend_mes'] for x in xs), 2))} por mês."
+        if not all(x.get("isento") for x in xs):
+            t += " Valores antes do IR (e do IOF, se resgatar em menos de 30 dias)."
+        return t, "rendimento"
+    papel = re.search(r"\b([a-z]{4}\d{1,2})\b", p)
+    if re.search(r"\bvend|\bcompr|vale a pena|devo\b|segur|manter|\bmant", p) and (papel or re.search(r"\bacao\b|\bacoes\b|\bfii", p)):
+        cod = papel.group(1).upper() if papel else None
+        t = ("O app não decide comprar ou vender um papel olhando só para ele: quem decide é a carteira recomendada para o seu perfil, "
+             "testada com dados reais desde 2013. Na aba Investir ela mostra, ativo por ativo, o que manter, comprar ou vender, "
+             "já com o imposto da venda.")
+        tem = next((x for x in ctx.get("posicoes") or [] if cod and x["ticker"] == cod), None)
+        if tem and tem.get("qtd"):
+            q = float(tem["qtd"])
+            q = f"{q:,.0f}".replace(",", ".") if q == int(q) else f"{q:.4f}".rstrip("0").replace(".", ",")
+            t += f" Pelo que você registrou, você tem {q} cotas de {cod}" + (f", com preço médio de {_brl(tem['pm'])}." if tem.get("pm") else ".")
+        return t, "carteira"
     if re.search(r"posso gastar|da pra gastar|da para gastar|sobra|vai faltar|vermelho|negativ|saldo", p):
         if prev.get("saldo_atual") is None:
             return ("Para prever o saldo, informe quanto tem hoje na conta (aba Contas, Previsão do saldo). "
@@ -305,5 +346,5 @@ def responder(pergunta, ctx, ask_json=None):
                         "nota": "A IA citou um número que não está nos seus dados; por isso vale a resposta feita pelas regras."}
     if regra:
         return {"resposta": regra, "fonte": "regras", "conferida": True, "assunto": assunto}
-    return {"resposta": "Ainda não sei responder isso. Pergunte sobre saldo, gastos, cartão, contas, imposto, reserva ou carteira.",
+    return {"resposta": "Ainda não sei responder isso. Pergunte sobre saldo, gastos, cartão, contas, imposto, reserva, rendimento da renda fixa ou carteira.",
             "fonte": "regras", "conferida": True, "assunto": None, "sugestoes": SUGESTOES}
