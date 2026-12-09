@@ -32,7 +32,8 @@ PALAVRAS = [
                    r"sem parar|conectcar|veloe|\bmetro\b|onibus|bilhete unico|cptm|detran|ipva|licenciamento|oficina|auto pecas"),
     ("Moradia", r"aluguel|condominio|iptu|imobiliaria|quintoandar|quinto andar"),
     ("Contas da casa", r"enel|\blight\b|cemig|copel|celesc|cpfl|energisa|neoenergia|coelba|equatorial|sabesp|cedae|copasa|sanepar|embasa|"
-                       r"comgas|naturgy|\bvivo\b|\bclaro\b|\btim\b|\boi\b|\bnet\b|internet|telefon|energia|\bagua\b"),
+                       r"comgas|naturgy|\bvivo\b|\bclaro\b|\btim\b|\boi\b|\bnet\b|internet|telefon|energia|\bagua\b|\bluz\b|"
+                       r"\bgas\b|botijao|esgoto"),
     ("Saúde", r"farmac|drogaria|droga raia|drogasil|pague menos|panvel|hospital|clinica|laborat|medic|dentist|odonto|unimed|amil|"
               r"sulamerica|hapvida|notredame|psicolog|fisioter|academia|smart ?fit|gympass|wellhub|bluefit"),
     ("Educação", r"escola|colegio|faculdade|universidade|\bcurso|udemy|alura|coursera|livraria|material escolar|mensalidade"),
@@ -332,9 +333,10 @@ def do_extrato(transacoes):
 # ---------------------------------------------------------------- lançamento rápido por texto ou voz (e pelo WhatsApp)
 
 _NUM = r"(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+_DIA = r"\bdia\s+(0?[1-9]|[12]\d|3[01])\b(?![.,]\d)(?!\s*(?:x|vezes|reais|real|contos?)\b)"
 _RECEITA = r"\b(recebi|ganhei|entrou|caiu|recebido|salario|reembolso|vendi)\b"
 _RUIDO = (r"\b(gastei|paguei|comprei|recebi|ganhei|entrou|caiu|foi|de|do|da|no|na|em|com|pra|para|um|uma|o|a|os|as|reais|real|"
-          r"conto|contos|hoje|ontem|anteontem|r\$|mil|vezes|parcelado|parcelada|cartao|credito|x)\b")
+          r"conto|contos|hoje|ontem|anteontem|r\$|mil|vezes|parcelado|parcelada|cartao|credito|x|vou|pagar|gastar|comprar|receber)\b")
 
 
 def _mais_meses(d, n):
@@ -348,7 +350,7 @@ def interpretar(texto, hoje=None, cartoes=None):
     hoje = hoje or date.today()
     bruto = " ".join(str(texto or "").split())[:300]
     t = contas.sem_acento(bruto).lower()
-    sem_datas = re.sub(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", " ", t)
+    sem_datas = re.sub(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|" + _DIA, " ", t)  # "dia 5" é data, não valor
     sem_parc = re.sub(r"\b\d{1,2}\s*(?:x|vezes)\b", " ", sem_datas)  # "3 vezes" não é o valor
     m = re.search(r"r\$\s*" + _NUM, sem_parc) or re.search(_NUM + r"\s*(mil|reais|real|contos?)?\b", sem_parc)
     if not m:
@@ -372,6 +374,14 @@ def interpretar(texto, hoje=None, cartoes=None):
             dt = date(a, int(md.group(2)), int(md.group(1)))
         except ValueError:
             pass
+    else:
+        mdia = re.search(_DIA, t)
+        if mdia:
+            # "paguei a luz dia 5": dia do mês atual; com verbo no passado e dia que ainda não chegou, é o mês passado
+            ref = hoje
+            if int(mdia.group(1)) > hoje.day and re.search(r"\b(gastei|paguei|comprei|recebi|ganhei|entrou|caiu|foi)\b", t):
+                ref = _mais_meses(date(hoje.year, hoje.month, 1), -1)
+            dt = date(ref.year, ref.month, min(int(mdia.group(1)), calendar.monthrange(ref.year, ref.month)[1]))
     mp = re.search(r"\b(?:em\s*)?(\d{1,2})\s*(?:x|vezes)\b", t)
     parcelas = int(mp.group(1)) if mp and 1 < int(mp.group(1)) <= 48 else 1
     # "10x de 240": 240 é o valor de cada parcela; o total da compra é 10 x 240
@@ -383,14 +393,21 @@ def interpretar(texto, hoje=None, cartoes=None):
     receita = bool(re.search(_RECEITA, t)) and not cartao
     # descrição: as palavras que sobram, com os acentos originais
     nomes_cartao = {contas.sem_acento(w).lower() for c in (cartoes or []) for w in c["nome"].split()}
-    palavras = []
-    for w in bruto.split():
+    palavras = []  # (palavra, fica?): "de/do/da" entre duas palavras que ficam continua ("conta de luz")
+    ws = bruto.split()
+    for i, w in enumerate(ws):
         n = re.sub(r"[^\w$/]", "", contas.sem_acento(w).lower())
-        if (not n or len(n) < 2 or re.search(r"\d", n) or re.fullmatch(_RUIDO, n) or n in nomes_cartao
-                or n in ("dia", "dias", "cartao", "x", "r$", "r")):
-            continue
-        palavras.append(re.sub(r"[^\w\-]", "", w, flags=re.UNICODE))
-    desc = " ".join(p for p in palavras if p)
+        limpa = re.sub(r"[^\w\-]", "", w, flags=re.UNICODE)
+        data_dia = n in ("dia", "dias") and i + 1 < len(ws) and re.match(r"\d", ws[i + 1])  # "dia 5" é data; "no Dia" é o mercado
+        if n in ("de", "do", "da", "dos", "das"):
+            palavras.append((limpa, None))
+        elif (not n or len(n) < 2 or re.search(r"\d", n) or re.fullmatch(_RUIDO, n) or n in nomes_cartao or data_dia
+                or n in ("cartao", "x", "r$", "r")):
+            palavras.append((limpa, False))
+        else:
+            palavras.append((limpa, True))
+    desc = " ".join(p for k, (p, fica) in enumerate(palavras) if p and (
+        fica or (fica is None and 0 < k < len(palavras) - 1 and palavras[k - 1][1] and palavras[k + 1][1])))
     desc = (desc[:1].upper() + desc[1:])[:80] if desc else ("Recebimento" if receita else "Gasto")
     return {"data": dt.isoformat(), "descricao": desc, "valor": round(v if receita else -v, 2), "parcelas": parcelas,
             "cartao": cartao}
@@ -482,6 +499,29 @@ def adicionar_compra(uid, x):
     for it, nv in zip(criados, novos):
         por_id[it["id"]].update(nv["_extra"])
         it.update(nv["_extra"])
+    _gravar(uid, d)
+    return criados
+
+
+def adicionar_parcelado(uid, x):
+    """Compra parcelada sem cartão cadastrado (carnê, boleto ou um cartão que a pessoa ainda não cadastrou): cada parcela
+    vira um lançamento no mês dela, para o mês da compra não receber o valor inteiro."""
+    dt, desc, valor = _valida(x)
+    n = int(x.get("parcelas") or 1)
+    if not 2 <= n <= 48:
+        raise ValueError("Parcelas entre 2 e 48.")
+    sinal, total = (1 if valor > 0 else -1), abs(valor)
+    base = round(total / n, 2)
+    novos = [{"data": _mais_meses(dt, k).isoformat(), "descricao": f"{desc} ({k + 1}/{n})", "categoria": x.get("categoria"),
+              "valor": sinal * (base if k < n - 1 else round(total - base * (n - 1), 2))} for k in range(n)]
+    criados, _ = adicionar(uid, novos, origem=x.get("origem") or "manual", por=x.get("por"))
+    grupo = uuid.uuid4().hex[:10]
+    d = ler(uid)
+    por_id = {i["id"]: i for i in d["itens"]}
+    for k, it in enumerate(criados):
+        extra = {"parcela": f"{k + 1}/{n}", "grupo": grupo}
+        por_id[it["id"]].update(extra)
+        it.update(extra)
     _gravar(uid, d)
     return criados
 

@@ -266,7 +266,7 @@ code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 
 .prev-ev .mut{white-space:nowrap}.saldo-form{display:flex;gap:8px;flex-wrap:wrap}.saldo-form .inp{flex:1 1 180px}
 .perg-form{display:flex;gap:8px;flex-wrap:wrap}.perg-form .inp{flex:1 1 240px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .chip{white-space:normal;text-align:left;max-width:100%;border:1px solid var(--line2);background:transparent;color:inherit;border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer}
-.chip:hover{border-color:var(--acc)}.resp{margin-top:10px;padding:12px;border-radius:10px;background:var(--line2)}.rf-form .inp i{white-space:nowrap;font-size:12px}.tbl td.dir{text-align:right}
+.chips .chip{white-space:normal;flex:0 1 auto;font-weight:500}.chip:hover{border-color:var(--acc)}.resp{margin-top:10px;padding:12px;border-radius:10px;background:var(--line2)}.rf-form .inp i{white-space:nowrap;font-size:12px}.tbl td.dir{text-align:right}
 .renda-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line2)}
 .renda-nm{min-width:0}.renda-nm small{display:block;color:var(--mut);font-size:12px}
 .renda-inp{flex:0 0 140px;max-width:140px;display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;background:var(--sf);padding:0 10px;min-height:42px}
@@ -372,7 +372,7 @@ code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:14px}
 .tile{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--sf2)}
 .tile .l{font-size:12.5px;color:var(--mut)}
-.tile .v{font-size:22px;font-weight:700;letter-spacing:-.01em;margin:2px 0}
+.tile .v{font-size:22px;font-weight:700;letter-spacing:-.01em;margin:2px 0;white-space:nowrap}
 .tile .d{font-size:12px;color:var(--mut)}
 .tile.goal{grid-column:span 2}
 .tile.main{background:color-mix(in srgb,var(--acc) 8%,var(--sf));border-color:color-mix(in srgb,var(--acc) 30%,transparent)}
@@ -3099,7 +3099,8 @@ async function salvarFin(mud) {
     separar_contas: !!f.separar_contas, renda_origem: f.renda_origem || 'manual'}, 'PUT');
   renderContas(); renderResumoContas();
 }
-async function aposMudarContas() {  // contas mensais mudam a sobra e o tamanho da reserva: atualiza e refaz a recomendação
+async function aposMudarContas() {  // contas mensais mudam a sobra, a reserva e a previsão do saldo: atualiza e refaz a recomendação
+  st.prev = null;
   try { st.fin = await api('/api/financas'); } catch {}
   renderContas(); renderResumoContas(); posChanged();
 }
@@ -3179,7 +3180,10 @@ function ligarRapido() {
     info.textContent = 'Lançando…';
     try {
       const r = await api('/api/gastos/rapido', {texto: t}), x = r.entendido, c0 = r.criados[0] || {};
-      st.rapMsg = `Anotado: ${x.valor > 0 ? 'receita' : 'gasto'} de ${M(Math.abs(x.valor))}${x.parcelas > 1 ? ` em ${x.parcelas}x de ${M(Math.abs(x.valor) / x.parcelas)}` : ''}, ${x.descricao} (${c0.categoria || 'sem categoria'}), ${diaBR(x.data)}. Para corrigir, toque no lançamento abaixo.`;
+      const semCartao = x.parcelas > 1 && !x.cartao;
+      st.rapMsg = `Anotado: ${x.valor > 0 ? 'receita' : 'gasto'} de ${M(Math.abs(x.valor))}${x.parcelas > 1 ? ` em ${x.parcelas}x de ${M(Math.abs(x.valor) / x.parcelas)}` : ''}, ${x.descricao} (${c0.categoria || 'sem categoria'}), ${diaBR(x.data)}.`
+        + (semCartao ? ` Cada parcela ficou no mês dela, de ${mesNome(x.data.slice(0, 7))} em diante. Para as parcelas entrarem na fatura certa, cadastre o cartão em Cartões de crédito.` : '')
+        + ' Para corrigir, toque no lançamento abaixo.';
       st.mesContas = {ano: +x.data.slice(0, 4), mes: +x.data.slice(5, 7) - 1}; st.gastos = {}; st.cartoes = null; st.prev = null; renderContas();
     } catch (er) { info.textContent = er.message; }
   };
@@ -3590,7 +3594,7 @@ function pergHtml() {
   return `<div class="card"><h2>Pergunte ao app</h2>
     <form id="pergForm" class="perg-form" novalidate><div class="inp"><input id="pergTxt" maxlength="400" autocomplete="off" placeholder="Ex.: quanto posso gastar por dia?" aria-label="Sua pergunta sobre o seu dinheiro"></div><button class="btn primary" type="submit">Perguntar</button></form>
     ${st.perg.busy ? busy('Olhando os seus números…') : r ? `<div class="resp" aria-live="polite"><p style="margin:0">${esc(r.resposta)}</p>
-      <p class="mut xs" style="margin:6px 0 0">${ICON.check} Números conferidos nos seus dados${r.fonte === 'ia' ? ' (texto da IA)' : ''}.${r.nota ? ' ' + esc(r.nota) : ''}</p></div>` : ''}
+      ${/\d/.test(r.resposta) ? `<p class="mut xs" style="margin:6px 0 0">${ICON.check} Números conferidos nos seus dados${r.fonte === 'ia' ? ' (texto da IA)' : ''}.${r.nota ? ' ' + esc(r.nota) : ''}</p>` : ''}</div>` : ''}
     <div class="chips">${(r?.sugestoes || SUG_PERG).slice(0, 5).map(q => `<button class="chip" type="button" data-perg="${esc(q)}">${esc(q)}</button>`).join('')}</div>
     <p class="mut xs" style="margin:8px 0 0">Respostas só com os números que você registrou no app. Se a IA citar um número que não está nos seus dados, vale a resposta das regras.</p></div>`;
 }
@@ -4066,7 +4070,7 @@ async function pagarConta(id, ym, pago) {
     if (!v) return;
     valor = num(v.v);
   }
-  try { st.contas.itens = (await api(`/api/contas/${id}/pagar`, {mes: ym, pago, valor})).itens; renderContas(); renderResumoContas(); }
+  try { st.contas.itens = (await api(`/api/contas/${id}/pagar`, {mes: ym, pago, valor})).itens; st.prev = null; renderContas(); renderResumoContas(); }
   catch (e) { toast(e.message); }
 }
 async function apagarConta(id) {

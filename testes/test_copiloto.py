@@ -106,4 +106,59 @@ server.wa_mensagem("5511977776666", f"vincular {cod}")
 ok("por dia" in server.wa_mensagem("5511977776666", "quanto posso gastar por dia?"), "pergunta pelo WhatsApp é respondida, não vira gasto")
 ok("Anotado" in server.wa_mensagem("5511977776666", "gastei 12 no café"), "gasto pelo WhatsApp continua sendo lançado")
 
+print("== uso do dia a dia: frases, parcelas sem cartão e perguntas novas (09/12)")
+h9 = date(2026, 12, 9)
+for frase, data_, desc, valor, cat in [
+        ("paguei a conta de luz 187,35 dia 5", "2026-12-05", "Conta de luz", -187.35, "Contas da casa"),
+        ("paguei dia 5 a conta de luz 187,35", "2026-12-05", "Conta de luz", -187.35, "Contas da casa"),
+        ("paguei 80 de gás dia 20", "2026-11-20", "Gás", -80.0, "Contas da casa"),  # verbo no passado, dia que não chegou: mês passado
+        ("vou pagar 300 de aluguel dia 20", "2026-12-20", "Aluguel", -300.0, "Moradia"),
+        ("gastei 25 reais no dia", "2026-12-09", "Dia", -25.0, "Mercado"),  # "no Dia" é o supermercado, não uma data
+        ("gastei 30 dia 0", "2026-12-09", "Gasto", -30.0, None),
+        ("pão de queijo 12", "2026-12-09", "Pão de queijo", -12.0, None)]:
+    x = gastos.interpretar(frase, h9)
+    ok(x["data"] == data_ and x["descricao"] == desc and x["valor"] == valor
+       and (cat is None or gastos.categoria_auto(x["descricao"], x["valor"], []) == cat), f"\"{frase}\" -> {x['descricao']}, {x['valor']}, {x['data']}")
+ok(gastos.interpretar("paguei 10 dia 31", date(2026, 12, 1))["data"] == "2026-11-30", "dia 31 num mês de 30 dias vira o último dia do mês")
+
+S2 = c.post("/api/conta/cadastrar", json={"nome": "Parc", "email": "parc@ex.com", "senha": "senhateste1"}).json()
+H2, uid2 = {"Authorization": "Bearer " + S2["token"]}, S2["usuario"]["id"]
+hj = date.today()
+r = c.post("/api/gastos/rapido", headers=H2, json={"texto": "comprei TV 2400 em 10x no cartão"}).json()
+its = sorted([x for x in gastos.ler(uid2)["itens"] if x["descricao"].startswith("TV")], key=lambda x: x["data"])
+ok(len(its) == 10 and all(x["valor"] == -240 for x in its) and its[0]["data"] == hj.isoformat() and its[0]["descricao"] == "TV (1/10)"
+   and its[-1]["parcela"] == "10/10" and len({x["grupo"] for x in its}) == 1 and len({x["data"][:7] for x in its}) == 10,
+   f"parcelado sem cartão cadastrado: 10 parcelas de R$ 240, uma em cada mês ({[x['data'] for x in its][:3]}...)")
+ok(len(r["criados"]) == 10 and r["entendido"]["parcelas"] == 10 and not r["entendido"]["cartao"], "a rota devolve as 10 parcelas")
+ok(gastos.resumo(uid2)["gastos"] == 240, f"o mês da compra recebe só a 1ª parcela, não R$ 2.400 ({gastos.resumo(uid2)['gastos']})")
+ok(copiloto.gasto_diario(gastos.ler(uid2)["itens"], hj)[0] == 0, "parcelas não entram no ritmo de gastos do dia a dia")
+armazem.gravar("saldo_conta", uid2, {"valor": 1000.0, "data": hj.isoformat()})
+pv = copiloto.previsao(uid2, {}, [], hj)
+ev2 = [e for p_ in pv["serie"] for e in p_["eventos"] if e["descricao"] == "TV (2/10)"]
+ok(len(ev2) == 1 and ev2[0]["valor"] == -240 and ev2[0]["tipo"] == "parcela", f"a 2ª parcela sai da previsão do saldo no dia dela ({ev2})")
+pt = gastos.adicionar_parcelado(uid2, {"data": "2026-01-31", "descricao": "Curso", "valor": -1000, "parcelas": 3})
+ok([x["valor"] for x in pt] == [-333.33, -333.33, -333.34] and [x["data"] for x in pt] == ["2026-01-31", "2026-02-28", "2026-03-31"],
+   "3 parcelas somam o total exato e caem no último dia dos meses curtos")
+ok(all(x["valor"] > 0 for x in gastos.adicionar_parcelado(uid2, {"data": "2026-01-10", "descricao": "Venda", "valor": 600, "parcelas": 2})),
+   "receita parcelada continua receita")
+cod2 = c.post("/api/whatsapp/codigo", headers=H2).json()["codigo"]
+server.wa_mensagem("5511955554444", f"vincular {cod2}")
+ok("uma parcela por mês" in server.wa_mensagem("5511955554444", "comprei sofá 1800 em 6x"), "WhatsApp avisa que cada parcela ficou no mês dela")
+
+armazem.gravar("carteira", uid2, {"pos": {"TESOURO_SELIC": {"saldo": 5000, "pct": 100}, "LCI_LCA": {"saldo": 10000, "pct": 90},
+                                         "PETR4": {"qtd": 100, "pm": 30}}})
+ctx2 = server.contexto_pessoa(uid2)
+chk = __import__("checagem")
+ok(len(ctx2.get("renda_fixa", [])) == 2 and all(x["rend_mes"] > 0 for x in ctx2["renda_fixa"]), "contexto das perguntas tem quanto rende cada título")
+for perg, tem, nao in [("quanto rende meu tesouro selic?", ["Tesouro Selic", "por mês"], ["LCI"]),
+                       ("quanto rendem minhas aplicações?", ["Somando", "sem IR"], []),
+                       ("rendimento da poupança", ["Não há poupança"], ["R$"]),
+                       ("vale a pena vender PETR4?", ["Investir", "100 cotas de PETR4", "R$ 30,00"], []),
+                       ("devo comprar mais ações?", ["carteira recomendada"], [])]:
+    x = copiloto.responder(perg, ctx2)
+    ok(all(t in x["resposta"] for t in tem) and not any(t in x["resposta"] for t in nao) and x["fonte"] == "regras", f"{perg} -> {x['resposta'][:120]}")
+    ok(not chk.suspeitos(x["resposta"], chk.conhecidos(ctx2)), "  números da resposta estão nos dados")
+ok("ação" not in copiloto.responder("quanto paguei de juros no cartão?", ctx2)["resposta"].lower()[:40], "juros do cartão não vira resposta de investimento")
+ok(copiloto.responder("quanto posso vender sem imposto?", ctx2)["assunto"] == "imposto", "vender sem imposto continua sendo pergunta de imposto")
+
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

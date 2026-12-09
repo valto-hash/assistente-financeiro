@@ -134,7 +134,12 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
   `testes/test_empresa.py`).
 - Cartão (`gastos.fatura_de`): compra no dia do fechamento vai para a fatura seguinte; a parcela k cai k faturas depois da
   primeira; a fatura fechada continua contando até o vencimento ou até um lançamento "Fatura do cartão" de pelo menos 90%.
-  A fatura nas contas do mês e no cartão conta uma vez só (`resumo`, `copiloto.previsao`).
+  A fatura nas contas do mês e no cartão conta uma vez só (`resumo`, `copiloto.previsao`). Parcelado sem cartão cadastrado
+  (`gastos.adicionar_parcelado`): uma parcela por mês, nunca o valor inteiro no mês da compra. Parcelas e lançamentos com
+  data futura ficam fora de `copiloto.gasto_diario` e entram na previsão no dia deles.
+- Perguntas (`copiloto.responder_regras`): todo número da resposta tem de estar em `server.contexto_pessoa` (o
+  `test_copiloto.py` confere com `checagem`). Pergunta sobre comprar ou vender um papel aponta para a carteira
+  recomendada: nunca decide sozinha.
 - Imposto de renda do salário (`irpf.py`): tabelas do ano em constantes no topo (INSS, mensal, anual, `REDUCAO_MES`,
   `REDUCAO_ANO`, simplificado). A redução da Lei 15.270 usa o rendimento tributável bruto. Mudou a tabela, mude as
   constantes e `testes/test_irpf.py`.

@@ -2514,8 +2514,12 @@ def lancar_texto(uid, texto, confirmar=True):
         raise ValueError("Não encontrei o valor. Exemplo: \"gastei 52,90 no mercado ontem\".")
     if not confirmar:
         return {"entendido": x, "criados": []}
-    criados = (gmod.adicionar_compra(uid, {**x, "origem": "rapido", "por": por}) if x.get("cartao")
-               else gmod.adicionar(uid, [x], origem="rapido", por=por)[0])
+    if x.get("cartao"):
+        criados = gmod.adicionar_compra(uid, {**x, "origem": "rapido", "por": por})
+    elif x.get("parcelas", 1) > 1:  # parcelado sem cartão cadastrado: uma parcela em cada mês, não o valor inteiro hoje
+        criados = gmod.adicionar_parcelado(uid, {**x, "origem": "rapido", "por": por})
+    else:
+        criados = gmod.adicionar(uid, [x], origem="rapido", por=por)[0]
     return {"entendido": x, "criados": criados}
 
 
@@ -2732,7 +2736,16 @@ def contexto_pessoa(uid):
            "previsao": {k: v for k, v in prev.items() if k != "serie"}, "cartoes": fat,
            "contas": [{"nome": e["descricao"], "valor": -e["valor"], "data": e["data"]} for e in prev["proximos"] if e["tipo"] == "conta" and e["data"] <= em7],
            "carteira_custo": round(sum((p.get("qtd") or 0) * (p.get("pm") or 0) + (p.get("saldo") or 0) for p in pos.values()), 2),
-           "liquidez": round(sum((p.get("saldo") or 0) for t, p in pos.items() if t in LIQUIDOS), 2)}
+           "liquidez": round(sum((p.get("saldo") or 0) for t, p in pos.items() if t in LIQUIDOS), 2),
+           "posicoes": [{"ticker": t, "qtd": p.get("qtd"), "pm": p.get("pm")} for t, p in pos.items()
+                        if t not in RF and (p.get("qtd") or 0) > 0][:60]}
+    try:  # quanto rende cada título de renda fixa (mesma conta de Meus ativos)
+        ctx["renda_fixa"] = [{k: a[k] for k in ("nome", "saldo", "taxa", "rend_mes", "isento")}
+                             for t, p in pos.items() if t in RF and (p.get("saldo") or 0) > 0
+                             for a in [rf(t, Pos(saldo=p.get("saldo") or 0, pct=p.get("pct") or 100))]][:30]
+        ctx["renda_fixa_por_mes"] = round(sum(x["rend_mes"] or 0 for x in ctx["renda_fixa"]), 2)
+    except Exception:
+        pass
     try:
         x = imposto(uid)
         ctx["imposto"] = {"a_pagar": x["a_pagar"], "prejuizo_a_compensar": x["prejuizo_a_compensar"]}
@@ -4186,7 +4199,7 @@ def wa_mensagem(numero, texto):
     x = r["entendido"]
     cat = (r["criados"][0].get("categoria") if r["criados"] else None) or "sem categoria"
     val = regras.br(abs(x["valor"]), 2)
-    parc = f" em {x['parcelas']}x" if x.get("parcelas", 1) > 1 else ""
+    parc = (f" em {x['parcelas']}x" + ("" if x.get("cartao") else " (uma parcela por mês)")) if x.get("parcelas", 1) > 1 else ""
     return (f"Anotado: {'receita' if x['valor'] > 0 else 'gasto'} de R$ {val}{parc}, {x['descricao']} "
             f"({cat}), dia {x['data'][8:10]}/{x['data'][5:7]}. Para desfazer, apague no app.")
 
