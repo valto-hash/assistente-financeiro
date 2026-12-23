@@ -15,6 +15,9 @@ Anual (declaração de 2027, sobre o ano de 2026):
 - Imposto pela tabela anual (a mensal vezes 12) menos a redução anual (art. 11-A): até R$ 2.694,15 para até R$ 60 mil
   e R$ 8.429,73 − 0,095575 × rendimento entre R$ 60.000,01 e R$ 88.200. O app mostra os dois modelos e o melhor.
 
+As constantes abaixo são as de 2026 e servem de reserva. No ar, `tabelas.py` lê as páginas do INSS e da Receita todo dia e, se
+passarem na conferência, `usar` põe as do ano novo no lugar delas (as contas leem sempre `vigente`).
+
 É estimativa: o valor que vale é o do programa da Receita. 13º salário e férias têm cálculo próprio e o 13º não entra
 na declaração anual (é tributado só na fonte).
 """
@@ -28,8 +31,8 @@ ANO = 2026
 INSS = [(1621.00, 0.075), (2902.84, 0.09), (4354.27, 0.12), (8475.55, 0.14)]
 TABELA_MENSAL = [(2428.80, 0.0, 0.0), (2826.65, 0.075, 182.16), (3751.05, 0.15, 394.16), (4664.68, 0.225, 675.49),
                  (math.inf, 0.275, 908.73)]
-TABELA_ANUAL = [(29145.60, 0.0, 0.0), (33919.80, 0.075, 2185.92), (45012.60, 0.15, 4729.92), (55976.16, 0.225, 8105.88),
-                (math.inf, 0.275, 10904.76)]
+TABELA_ANUAL = [(29145.60, 0.0, 0.0), (33919.80, 0.075, 2185.92), (45012.60, 0.15, 4729.91), (55976.16, 0.225, 8105.85),
+                (math.inf, 0.275, 10904.66)]
 SIMPLIFICADO_MES = 607.20
 DEPENDENTE_MES = 189.59
 DEPENDENTE_ANO = 2275.08
@@ -39,12 +42,29 @@ PGBL_LIMITE = 0.12
 REDUCAO_MES = (5000.00, 312.89, 7350.00, 978.62, 0.133145)
 REDUCAO_ANO = (60000.00, 2694.15, 88200.00, 8429.73, 0.095575)
 LIMITE_IRPFM = 600000.00
+PADRAO = {
+    "minimo": INSS[0][0], "minimo_ano": ANO, "inss": INSS, "inss_ano": ANO,
+    "mes": {"ano": ANO, "faixas": TABELA_MENSAL, "dependente": DEPENDENTE_MES, "simplificado": SIMPLIFICADO_MES, "reducao": REDUCAO_MES},
+    "ano": {"ano": ANO, "faixas": TABELA_ANUAL, "dependente": DEPENDENTE_ANO, "educacao": EDUCACAO_LIMITE,
+            "simplificado": SIMPLIFICADO_ANO_LIMITE, "reducao": REDUCAO_ANO}}
+_vigente = PADRAO
 TIPOS = {"clt": "Salário (CLT)", "autonomo": "Autônomo ou aluguel"}  # autônomo: carnê-leão, sem desconto na fonte
 MAX = 1e8
 
 # saúde e educação que costumam deduzir (o resto da categoria, como farmácia e cursos livres, não deduz)
 NAO_DEDUZ_SAUDE = re.compile(r"farmac|drogaria|droga raia|drogasil|pague menos|panvel|academia|smart ?fit|suplement", re.I)
 DEDUZ_EDUCACAO = re.compile(r"escola|colegio|col[eé]gio|faculdade|universidade|mensalidade|creche|\bp[oó]s\b|t[eé]cnico|ensino", re.I)
+
+
+def vigente():
+    """As tabelas que valem agora: as oficiais lidas por `tabelas.py` ou, sem elas, as constantes daqui."""
+    return _vigente
+
+
+def usar(novas=None):
+    """Troca as tabelas de uma vez só (uma conta em andamento nunca mistura metade de cada). Sem argumento, volta às daqui."""
+    global _vigente
+    _vigente = {**PADRAO, **(novas or {})}
 
 
 def _num(v, nome, minimo=0.0, maximo=MAX):
@@ -70,7 +90,7 @@ def _dep(v):
 def inss_clt(bruto):
     """Contribuição do empregado: cada alíquota vale só sobre a parte do salário dentro da faixa, até o teto."""
     total, anterior = 0.0, 0.0
-    for limite, aliq in INSS:
+    for limite, aliq in vigente()["inss"]:
         if bruto <= anterior:
             break
         total += (min(bruto, limite) - anterior) * aliq
@@ -92,11 +112,11 @@ def _reducao(rend, imposto, regra):
 
 
 def reducao_mensal(rend, imposto):
-    return _reducao(rend, imposto, REDUCAO_MES)
+    return _reducao(rend, imposto, vigente()["mes"]["reducao"])
 
 
 def reducao_anual(rend, imposto):
-    return _reducao(rend, imposto, REDUCAO_ANO)
+    return _reducao(rend, imposto, vigente()["ano"]["reducao"])
 
 
 def _pct(x):
@@ -110,7 +130,9 @@ def _brl(x):
 
 # ---------------------------------------------------------------- mensal
 
-def mensal(bruto, tipo="clt", dependentes=0, pensao=0, previdencia=0, inss_pago=0, livro_caixa=0):
+def mensal(bruto, tipo="clt", dependentes=0, pensao=0, previdencia=0, inss_pago=0, livro_caixa=0, hoje=None):
+    v = vigente()
+    t, ano = v["mes"], (hoje or date.today()).year
     if tipo not in TIPOS:
         raise ValueError("Tipo de renda inválido.")
     bruto = _num(bruto, "Rendimento do mês")
@@ -122,23 +144,27 @@ def mensal(bruto, tipo="clt", dependentes=0, pensao=0, previdencia=0, inss_pago=
     if tipo == "clt":
         livro_caixa = 0.0
     prev_ded = round(min(previdencia, bruto * PGBL_LIMITE), 2)
-    legais = round(inss + dependentes * DEPENDENTE_MES + pensao + prev_ded + livro_caixa, 2)
-    simplificado = SIMPLIFICADO_MES > legais
-    deducao = max(legais, SIMPLIFICADO_MES)
+    legais = round(inss + dependentes * t["dependente"] + pensao + prev_ded + livro_caixa, 2)
+    simplificado = t["simplificado"] > legais
+    deducao = max(legais, t["simplificado"])
     base = round(max(bruto - deducao, 0.0), 2)
-    imposto_tabela, aliq = tabela(base, TABELA_MENSAL)
+    imposto_tabela, aliq = tabela(base, t["faixas"])
     red = reducao_mensal(bruto, imposto_tabela)
     ir = round(imposto_tabela - red, 2)
     descontos = round(inss + ir + (pensao + previdencia if tipo == "clt" else 0.0), 2)
     liquido = round(bruto - descontos, 2) if tipo == "clt" else round(bruto - inss - ir, 2)
     if ir == 0 and imposto_tabela > 0:
-        resumo = f"Sem imposto: a redução de 2026 zera os {_brl(imposto_tabela)} que a tabela daria."
+        resumo = f"Sem imposto: a redução da lei zera os {_brl(imposto_tabela)} que a tabela daria."
     elif ir == 0:
         resumo = "Sem imposto: a base fica dentro da faixa isenta."
     else:
         resumo = (f"Imposto de {_brl(ir)} por mês ({_pct(ir / bruto)} do bruto)."
-                  + (f" A redução de 2026 tirou {_brl(red)}." if red > 0 else ""))
+                  + (f" A redução da lei tirou {_brl(red)}." if red > 0 else ""))
     notas = []
+    velhas = [n for n, a in (("do imposto de renda", t["ano"]), ("do INSS", v["inss_ano"])) if a < ano and (tipo == "clt" or n != "do INSS")]
+    if velhas:
+        notas.append(f"A tabela {' e a '.join(velhas)} de {ano} ainda não chegou ao app: usei a de {min(t['ano'], v['inss_ano'])}. "
+                     "O app confere a página oficial todo dia e troca sozinho.")
     if tipo == "autonomo" and ir > 0:
         notas.append("Carnê-leão: gere o DARF (código 0190) no e-CAC ou no app da Receita e pague até o último dia útil "
                      "do mês seguinte. Livro-caixa só vale para quem trabalha por conta própria, com comprovantes.")
@@ -157,7 +183,7 @@ def mensal(bruto, tipo="clt", dependentes=0, pensao=0, previdencia=0, inss_pago=
 
 def _modelo(rend, deducao):
     base = round(max(rend - deducao, 0.0), 2)
-    imp, aliq = tabela(base, TABELA_ANUAL)
+    imp, aliq = tabela(base, vigente()["ano"]["faixas"])
     red = reducao_anual(rend, imp)
     return {"deducao": round(deducao, 2), "base": base, "imposto_tabela": imp, "reducao_2026": red,
             "devido": round(imp - red, 2), "aliquota_faixa": aliq}
@@ -176,13 +202,14 @@ def anual(rendimentos, ir_retido=0, inss=0, dependentes=0, saude=0, educacao=0, 
         pessoas = max(1, min(int(pessoas_educacao or 1), 21))
     except (TypeError, ValueError):
         pessoas = 1
-    edu = round(min(educacao, EDUCACAO_LIMITE * pessoas), 2)
+    t = vigente()["ano"]
+    edu = round(min(educacao, t["educacao"] * pessoas), 2)
     pg = round(min(pgbl, rend * PGBL_LIMITE), 2)
-    itens = {"INSS": inss, "Dependentes": round(dependentes * DEPENDENTE_ANO, 2), "Saúde": saude, "Educação": edu,
+    itens = {"INSS": inss, "Dependentes": round(dependentes * t["dependente"], 2), "Saúde": saude, "Educação": edu,
              "Pensão alimentícia": pensao, "PGBL": pg, "Livro-caixa": livro_caixa}
     completa = _modelo(rend, sum(itens.values()))
     completa["itens"] = {k: v for k, v in itens.items() if v > 0}
-    simplificada = _modelo(rend, min(rend * SIMPLIFICADO_ANO_PCT, SIMPLIFICADO_ANO_LIMITE))
+    simplificada = _modelo(rend, min(rend * SIMPLIFICADO_ANO_PCT, t["simplificado"]))
     melhor = "completa" if completa["devido"] < simplificada["devido"] else "simplificada"
     devido = (completa if melhor == "completa" else simplificada)["devido"]
     saldo = round(devido - ir_retido, 2)
@@ -197,16 +224,16 @@ def anual(rendimentos, ir_retido=0, inss=0, dependentes=0, saude=0, educacao=0, 
                + (f", {_brl(dif)} a menos de imposto." if dif >= 0.01 else " (os dois dão o mesmo valor)."))
     notas = ["Saúde deduz sem limite com recibo ou nota: plano de saúde, médicos, dentistas, psicólogos, fisioterapeutas, "
              "exames e hospitais. Remédios de farmácia não deduzem.",
-             f"Educação deduz até {_brl(EDUCACAO_LIMITE)} por pessoa, só ensino formal (escola, faculdade, pós, técnico). "
+             f"Educação deduz até {_brl(t['educacao'])} por pessoa, só ensino formal (escola, faculdade, pós, técnico). "
              "Cursos livres, idiomas e material não deduzem.",
              "PGBL só deduz para quem contribui para o INSS ou regime próprio, até 12% da renda tributável."]
     if educacao > edu:
         notas.insert(0, f"Educação passou do limite: valeram {_brl(edu)} de {_brl(educacao)} informados.")
     if rend > LIMITE_IRPFM:
-        notas.append("Renda total acima de R$ 600 mil no ano: a partir da declaração de 2027 pode haver imposto mínimo extra "
+        notas.append("Renda total acima de R$ 600 mil no ano: pode haver imposto mínimo extra "
                      "(até 10%), que considera também dividendos e outros rendimentos isentos.")
-    notas.append(f"Valores do ano de {ANO} (declaração de {ANO + 1}). É uma estimativa: o que vale é o programa da Receita.")
-    return {"ano": ANO, "rendimentos": rend, "ir_retido": ir_retido, "completa": completa, "simplificada": simplificada,
+    notas.append(f"Valores do ano de {t['ano']} (declaração de {t['ano'] + 1}). É uma estimativa: o que vale é o programa da Receita.")
+    return {"ano": t["ano"], "rendimentos": rend, "ir_retido": ir_retido, "completa": completa, "simplificada": simplificada,
             "melhor": melhor, "devido": devido, "saldo": saldo, "resumo": resumo, "notas": notas}
 
 

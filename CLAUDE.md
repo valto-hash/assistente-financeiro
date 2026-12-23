@@ -37,6 +37,8 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `dividas.py` | Dívidas e empréstimos: plano de quitação (avalanche x bola de neve) e a conta à vista x parcelado |
 | `irpf.py` | Imposto de renda do salário (INSS, IR retido, redução da Lei 15.270 para até R$ 5 mil, carnê-leão) e declaração anual (completa x simplificada) |
 | `impostos.py` | Todos os impostos da pessoa (aba Contas > Impostos): painel do ano, vencimentos, IPVA, IPTU, venda de bens, ITBI, ITCMD, compras no exterior, IOF, INSS por conta própria e o imposto embutido nas compras |
+| `tabelas.py` | Atualização automática do salário mínimo, INSS e imposto de renda (Banco Central, INSS, Receita), com conferência; põe em vigor em `irpf.usar` |
+| `locais.py`, `municipios.json` | Impostos por estado e município: ITBI de cada cidade, ICMS, arrecadação (Siconfi) e a procura por IA em páginas oficiais; lista do IBGE (`ferramentas/atualizar_municipios.py`) |
 | `casa.py` | Casa compartilhada: convite por código e `casa.dono(uid)`, de quem são os gastos, cartões, contas do mês, orçamento, dívidas e saldo conferido |
 | `fundamentos.py` | Indicadores de balanço e ranking (série de balanços do Yahoo e informe mensal dos FIIs na CVM, com conferências) |
 | `gastos.py`, `contas.py` | Gastos por categoria, lançamento por frase (também pelo WhatsApp), cartões e faturas, contas do mês, boletos, extratos |
@@ -150,6 +152,13 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
   cadastrado vale no lugar do lançado nos gastos, e imposto pago direto (`DIRETOS`) não entra no embutido. Cadastro é da
   pessoa (`uid`); gastos e contas do mês são da casa. Em janeiro, revise: INSS por conta própria (salário mínimo), IPVA,
   UFESP e as regras de encomenda com a CBS. Mudou a tabela, mude `testes/test_impostos.py`.
+- Tabelas federais (`tabelas.py`): leia sempre `irpf.vigente()`, nunca as constantes direto (elas são só a reserva). Página lida só entra
+  se passar em `conferir_*`: não afrouxe a conferência para "fazer passar"; se o governo mudou o formato, mude o leitor e guarde o trecho
+  novo em `testes/paginas`. Cada tabela vale só a partir do ano dela; a anual segue o ano que se declara.
+- Onde a pessoa mora (`locais.py`): `lei=True` só para alíquota lida na lei ou na página da prefeitura. Cidade sem alíquota conhecida
+  sai como faixa. O que a procura acha só vale com trecho citado de endereço oficial daquele lugar (`conferir_resposta`) e, se diverge da
+  tabela, vira faixa: nunca troca o valor em silêncio. A procura é paga: só Premium, com teto (`BUSCAS_IMPOSTO_DIA`), e manda só o nome
+  da cidade. Média de arrecadação nunca entra na soma da pessoa. Mudou algo aqui, rode `testes/test_locais.py`.
 - Casa compartilhada (`casa.py`): rota nova que lê ou grava gastos, cartões, contas do mês, finanças, dívidas ou saldo
   conferido usa `casa.dono(uid)`; carteira, IR, empresa, plano e PIN usam o `uid` da pessoa. Coleção nova da casa entra em
   `casa.COMPARTILHADO`. Coleção nova por pessoa entra em `usuarios.COLECOES_DO_USUARIO` (senão fica para trás ao apagar a

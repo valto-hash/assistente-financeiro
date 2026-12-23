@@ -40,7 +40,7 @@ for ruim in (0, -1, "abc"):
 print("== declaração anual (ano de 2026)")
 ok(irpf.anual(60000)["devido"] == 0, "R$ 60 mil no ano: a redução anual zera o imposto (bate com R$ 5.000 por mês)")
 x = irpf.anual(80000)
-ok(x["simplificada"]["reducao_2026"] == 783.73 and x["devido"] == 5911.51, f"R$ 80 mil: redução de 8.429,73 − 0,095575 × 80.000 = 783,73 ({x['devido']})")
+ok(x["simplificada"]["reducao_2026"] == 783.73 and x["devido"] == 5911.61, f"R$ 80 mil: redução de 8.429,73 − 0,095575 × 80.000 = 783,73 ({x['devido']})")
 ok(irpf.anual(200000)["simplificada"]["deducao"] == 17640, "desconto simplificado limitado a R$ 17.640")
 x = irpf.anual(120000, ir_retido=20000, inss=11857, dependentes=1, saude=8000, educacao=9000)
 ok(x["melhor"] == "completa" and x["completa"]["itens"]["Educação"] == 3561.50 and x["saldo"] < 0,
@@ -62,9 +62,9 @@ S = c.post("/api/conta/cadastrar", json={"nome": "Imposto", "email": "irpf@ex.co
 H = {"Authorization": "Bearer " + S["token"]}
 ok(c.get("/api/irpf").status_code == 401, "precisa estar logado")
 ok(c.post("/api/irpf/mensal", headers=H, json={"bruto": 6000}).json()["ir"] == 385.10, "calcula o mês")
-ok(c.post("/api/irpf/anual", headers=H, json={"rendimentos": 80000}).json()["devido"] == 5911.51, "calcula a declaração")
+ok(c.post("/api/irpf/anual", headers=H, json={"rendimentos": 80000}).json()["devido"] == 5911.61, "calcula a declaração")
 v = c.get("/api/irpf", headers=H).json()
-ok(v["mensal"]["bruto"] == 6000 and v["calc_mensal"]["ir"] == 385.10 and v["calc_anual"]["devido"] == 5911.51, "guarda o que a pessoa informou")
+ok(v["mensal"]["bruto"] == 6000 and v["calc_mensal"]["ir"] == 385.10 and v["calc_anual"]["devido"] == 5911.61, "guarda o que a pessoa informou")
 ok(c.post("/api/irpf/mensal", headers=H, json={"bruto": "NaN"}).status_code == 422
    and c.post("/api/irpf/mensal", headers=H, json={"bruto": 1000, "tipo": "x"}).status_code == 400, "recusa valores inválidos")
 

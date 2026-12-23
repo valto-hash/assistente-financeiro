@@ -259,7 +259,7 @@ code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 
 .modo-sw button[aria-pressed=true]{background:#fff;color:#0f172a;border-color:#fff}
 .emp-abas{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}.emp-abas button{flex:0 0 auto;border:1px solid var(--line);background:var(--sf);color:var(--ink2);border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
 .emp-abas button[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:#fff}
-.abas-contas{margin:14px 0 0}.imp-lin{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:7px 0 0}.imp-lin>span:first-child{min-width:0;overflow-wrap:anywhere}.imp-lin b{white-space:nowrap;font-variant-numeric:tabular-nums}.imp-g{margin:16px 0}.imp-g .pill{font-size:11px;padding:1px 7px}
+.abas-contas{margin:14px 0 0}.imp-lin{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:7px 0 0}.imp-lin>span:first-child{min-width:0;overflow-wrap:anywhere}.imp-lin b{white-space:nowrap;font-variant-numeric:tabular-nums}.imp-g{margin:16px 0}.imp-g .pill{font-size:11px;padding:1px 7px}.imp-loc{padding:10px 0;border-top:1px solid var(--line)}.imp-loc:first-of-type{border-top:0}.imp-loc .imp-lin{padding:0}.imp-loc .imp-lin b{white-space:normal;text-align:right}.imp-loc p{margin:3px 0 0}
 .emp-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line2)}.emp-item .ds{flex:1;min-width:0}.emp-item .ds b{display:block;overflow:hidden;text-overflow:ellipsis}
 .emp-item .vl{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}.emp-item .acoes{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 @media (max-width:520px){.emp-item{flex-wrap:wrap}.emp-item .acoes{width:100%;justify-content:flex-start}}
@@ -3951,7 +3951,7 @@ function ligarCalc() {
   };
 }
 
-/* ---------- imposto de renda do salário e da declaração (regras de 2026) ---------- */
+/* ---------- imposto de renda do salário e da declaração ---------- */
 st.irpf = null; st.irpfAba = 'mes'; st.irpfRes = {};
 async function loadIrpf() {
   try { st.irpf = await api('/api/irpf'); st.irpfRes = {mes: st.irpf.calc_mensal, ano: st.irpf.calc_anual}; } catch (e) { st.irpf = {err: e.message}; }
@@ -3971,7 +3971,7 @@ function irpfHtml() {
   const invest = soOrg() ? '' : '<p class="mut xs" style="margin:10px 0 0">O imposto das ações, FIIs e ETFs (DARF e declaração dos bens) fica na aba Ativos.</p>';
   if (aba === 'mes') {
     const m = d.mensal || {}, tipo = m.tipo || 'clt';
-    return `<div class="card">${h}<p class="lead sm">Quanto sai de INSS e de imposto do seu salário, já com a isenção de 2026 (quem ganha até 5 mil reais por mês não paga).</p>${chips}
+    return `<div class="card">${h}<p class="lead sm">Quanto sai de INSS e de imposto do seu salário, já com a isenção de ${d.ano_mes} (quem ganha até ${N(d.sem_imposto_ate, 0)} reais por mês não paga).</p>${chips}
       <form id="irpfForm" class="rf-form" novalidate>
         <label class="fld"><span>Tipo de renda</span><div class="inp"><select name="tipo">${Object.entries(d.tipos).map(([k, t]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>
         ${irCampo('bruto', 'Rendimento bruto do mês', m.bruto, '6.000,00', 'antes dos descontos')}
@@ -3981,7 +3981,7 @@ function irpfHtml() {
         ${tipo === 'autonomo' ? irCampo('inss_pago', 'INSS pago no mês', m.inss_pago) + irCampo('livro_caixa', 'Despesas do livro-caixa', m.livro_caixa, '0,00', 'com comprovante') : ''}
         <div class="btns"><button class="btn primary" type="submit">Calcular</button></div></form>
       ${r?.busy ? busy('Calculando…') : r?.err ? `<p class="err-box">${esc(r.err)}</p>` : r ? `
-        <div class="tiles"><div class="tile"><div class="l">INSS</div><div class="v tn">${M(r.inss)}</div><div class="d">${r.tipo === 'clt' ? 'tabela de 2026' : 'informado'}</div></div>
+        <div class="tiles"><div class="tile"><div class="l">INSS</div><div class="v tn">${M(r.inss)}</div><div class="d">${r.tipo === 'clt' ? `tabela de ${d.ano_inss}` : 'informado'}</div></div>
           <div class="tile"><div class="l">Imposto de renda</div><div class="v tn">${M(r.ir)}</div><div class="d">${P(r.aliquota_efetiva * 100, 1, false)} do bruto</div></div>
           <div class="tile main"><div class="l">${r.tipo === 'clt' ? 'Salário líquido' : 'Sobra depois do INSS e do IR'}</div><div class="v tn">${M(r.liquido)}</div><div class="d">de ${M(r.bruto)} bruto</div></div></div>
         <div class="note ${r.ir > 0 ? '' : 'good'}">${r.ir > 0 ? ICON.info : ICON.check}<div>${esc(r.resumo)}</div></div>
@@ -3990,7 +3990,7 @@ function irpfHtml() {
           <tr><td>${r.usa_simplificado ? 'Desconto simplificado (vale mais que as deduções)' : 'Deduções (INSS, dependentes, pensão, PGBL)'}</td><td>−${M(r.deducao_usada)}</td></tr>
           <tr><td>Base do imposto</td><td>${M(r.base)}</td></tr>
           <tr><td>Imposto pela tabela (faixa de ${P(r.aliquota_faixa * 100, 1, false)})</td><td>${M(r.imposto_tabela)}</td></tr>
-          <tr><td>Redução de 2026 (Lei 15.270)</td><td>−${M(r.reducao_2026)}</td></tr>
+          <tr><td>Redução da Lei 15.270</td><td>−${M(r.reducao_2026)}</td></tr>
           <tr><td><b>Imposto do mês</b></td><td><b>${M(r.ir)}</b></td></tr></tbody></table></details>
         ${r.notas.map(n => `<p class="mut xs" style="margin:6px 0 0">${esc(n)}</p>`).join('')}` : ''}
       ${invest}</div>`;
@@ -4054,19 +4054,21 @@ let impVez = 0;  // só vale a resposta mais nova: uma leitura antiga não pode 
 async function loadImpostos() {
   const vez = ++impVez;
   let r; try { r = {...await api('/api/impostos'), err: null}; } catch (e) { r = {err: e.message}; }
-  if (vez === impVez) { st.imp = {...(st.imp || {}), ...r}; renderImpostos(); }
+  if (vez === impVez) { st.imp = {...(st.imp || {}), ...r}; renderImpostos(); if (r.local && st.impCid?.ibge !== r.local.ibge) loadImpCidade(); }
 }
 async function mudarImpostos(...a) { const r = await api(...a); impVez++; Object.assign(st.imp, r); renderImpostos(); }
 function renderImpostos() {  // troca só os cartões daqui: o que a pessoa está digitando no salário e na calculadora não se perde
   const a = $('#impPainel'), b = $('#impBens'); if (!a || !b) return;
   a.innerHTML = impPainelHtml(); b.innerHTML = impBensHtml(); ligarImpPainel();
-  const c = $('#impCalc'), m = $('#impMud');
+  const c = $('#impCalc'), m = $('#impMud'), l = $('#impLocal'), t = $('#impTab');
   if (c && !$('#impForm')) { c.innerHTML = impCalcHtml(); ligarImpCalc(); }
+  if (l) { l.innerHTML = impLocalHtml(); ligarImpLocal(); }
+  if (t) t.innerHTML = impTabHtml();
   if (m && !m.innerHTML) m.innerHTML = impMudHtml();
 }
-const impostosHtml = () => `<div id="impPainel">${impPainelHtml()}</div><div id="impBens">${impBensHtml()}</div>
-  <div id="irpfCard">${irpfHtml()}</div><div id="impCalc">${impCalcHtml()}</div><div id="impMud">${impMudHtml()}</div>`;
-function ligarImpostos() { ligarImpPainel(); ligarIrpf(); if (!st.irpf) loadIrpf(); ligarImpCalc(); }
+const impostosHtml = () => `<div id="impPainel">${impPainelHtml()}</div><div id="impLocal">${impLocalHtml()}</div><div id="impBens">${impBensHtml()}</div>
+  <div id="irpfCard">${irpfHtml()}</div><div id="impCalc">${impCalcHtml()}</div><div id="impTab">${impTabHtml()}</div><div id="impMud">${impMudHtml()}</div>`;
+function ligarImpostos() { ligarImpPainel(); ligarImpLocal(); ligarIrpf(); if (!st.irpf) loadIrpf(); ligarImpCalc(); }
 const IMP_SELO = {calculado: '', informado: pill('', '', 'informado'), estimado: pill('warn', '', 'estimativa'), pago: pill('', '', 'dos seus gastos')};
 const impData = d => new Date(d + 'T12:00').toLocaleDateString('pt-BR');
 
@@ -4090,8 +4092,69 @@ function impPainelHtml() {
     ${falta}${p.grupos.map(grupo).join('')}
     ${p.empresa ? `<div class="note">${ICON.info}<div><b>${esc(p.empresa.nome)}${p.empresa.valor != null ? ': ' + M(p.empresa.valor) + ' por ano' : ''}.</b> ${esc(p.empresa.como)} Fica fora da soma porque sai do caixa da empresa.</div></div>` : ''}
     ${p.casa ? `<p class="mut xs" style="margin:8px 0 0">Os gastos são de toda a casa; o salário, os bens e os investimentos são só seus. Por isso o app não divide o total pela sua renda.</p>` : ''}
-    <p class="mut xs" style="margin:10px 0 0">Regras conferidas em ${impData(d.regras_de)}. O app faz a conta, mas não substitui um contador: confira o boleto ou o site do governo antes de pagar.</p>
+    <p class="mut xs" style="margin:10px 0 0">O app faz a conta, mas não substitui um contador: confira o boleto ou o site do governo antes de pagar.</p>
     ${p.linhas.length ? '<div class="btns"><button class="btn" type="button" data-exp="impostos">Baixar planilha</button></div>' : ''}</div>`;
+}
+
+/* onde a pessoa mora: o que o estado e a cidade cobram */
+const IMP_CONF = {lei: pill('good', '', 'conferida na fonte'), fontes: pill('', '', 'fontes concordam'), achada: pill('', '', 'achada em página oficial'), confirme: pill('warn', '', 'confirme na prefeitura'), faixa: pill('warn', '', 'faixa')};
+function impLocalHtml() {
+  const d = st.imp; if (!d?.painel) return '';
+  const l = d.local, n = st.impCid?.ibge === l?.ibge ? st.impCid : null;
+  if (!l) return `<div class="card"><h2>Onde você mora?</h2><p class="lead sm">IPVA, herança, compra de imóvel e outros impostos mudam conforme o estado e a cidade. Escolha a sua e o app usa as alíquotas dela.</p>
+    <div class="btns"><button class="btn primary" type="button" id="impMora">Escolher minha cidade</button></div></div>`;
+  const rot = {veiculos: 'Cadastrar o carro', imoveis: 'Cadastrar o imóvel'};
+  const lin = x => `<div class="imp-loc"><div class="imp-lin"><span>${esc(x.nome)}</span><b>${esc(x.valor)}</b></div>
+    <p class="mut xs">${IMP_CONF[x.selo] || ''} ${esc(x.texto)}${x.data ? ` Conferido em ${impData(x.data)}.` : ''}${x.fonte ? ` <a href="${escRaw(x.fonte)}" target="_blank" rel="noopener">Ver a fonte</a>` : ''}${x.calc ? ` <button type="button" class="link" data-implc="${x.calc}">${rot[x.calc] || 'Calcular'}</button>` : ''}</p></div>`;
+  const num_ = n?.numeros, bi = v => v >= 1e9 ? `R$ ${N(v / 1e9, 1)} bilhões` : v >= 1e6 ? `R$ ${N(v / 1e6, 1)} milhões` : `R$ ${N(v, 0)}`;
+  return `<div class="card"><h2>Impostos em ${esc(l.cidade)}, ${esc(l.uf)}</h2><p class="lead sm">É com estas alíquotas que o app faz as suas contas. O boleto ou a alíquota que você informar valem mais. <button type="button" class="link" id="impMora">Mudar de cidade</button></p>
+    <div class="grid2 top"><div><h3 class="sm">Do estado: ${esc(l.estado_nome)}</h3>${l.estado.map(lin).join('')}</div><div><h3 class="sm">Da prefeitura</h3>${l.cidade_itens.map(lin).join('')}
+      ${num_ ? `<div class="imp-loc"><p class="mut xs">Em ${num_.ano} a prefeitura recebeu ${bi(num_.iptu)} de IPTU${num_.iptu_por_casa ? `, o que daria R$ ${N(num_.iptu_por_casa, 0)} por casa. Mas essa conta junta lojas, indústrias e terrenos: uma casa comum costuma pagar menos` : ''}.${num_.iluminacao_por_casa ? ` A taxa de iluminação pública, que vem na conta de luz, deu R$ ${N(num_.iluminacao_por_casa, 0)} por casa no ano.` : ''} <a href="${escRaw(num_.fonte)}" target="_blank" rel="noopener">Tesouro Nacional</a></p></div>` : ''}
+      ${n?.procurando ? `<p class="mut xs" aria-live="polite">${busy('Procurando as alíquotas em páginas oficiais…')}</p>` : ''}</div></div></div>`;
+}
+function ligarImpLocal() {
+  $('#impMora')?.addEventListener('click', escolherCidade);
+  $$('[data-implc]').forEach(b => b.onclick = () => {
+    const k = b.dataset.implc;
+    if (k === 'veiculos' || k === 'imoveis') { editarBem(k, k === 'veiculos' ? {tipo: 'carro'} : {}); return; }
+    st.impCalc.tipo = k; $('#impCalc').innerHTML = impCalcHtml(); ligarImpCalc(); $('#impCalc').scrollIntoView({behavior: 'smooth', block: 'start'});
+  });
+}
+async function loadImpCidade(vezes = 0) {  // vem depois do resto: depende do Tesouro Nacional e, às vezes, de uma pesquisa
+  const ibge = st.imp?.local?.ibge; if (!ibge) return;
+  if (!vezes) st.impCid = {ibge};
+  let r; try { r = await api('/api/impostos/cidade'); } catch (e) { return; }
+  if (st.imp?.local?.ibge !== ibge || r.local?.ibge !== ibge) return;
+  const de_novo = r.procurando && vezes < 8;
+  st.impCid = {ibge, numeros: r.numeros, procurando: de_novo}; st.imp.local = r.local;
+  const el = $('#impLocal'); if (el) { el.innerHTML = impLocalHtml(); ligarImpLocal(); }
+  if (de_novo && el) setTimeout(() => loadImpCidade(vezes + 1), 12000);
+}
+st.muns = {};
+async function cidadesDe(uf) { return st.muns[uf] ||= await api('/api/municipios/' + uf); }
+const acharCidade = (uf, nome) => (st.muns[uf] || []).find(m => semAcento(m[1]) === semAcento(nome).trim());
+const opcoesCidade = uf => (st.muns[uf] || []).map(m => `<option value="${escRaw(m[1])}"></option>`).join('');
+const minhaUf = () => st.imp?.local?.uf || raw(U('uf')) || 'SP';
+async function ligarCidades(form, dl) {  // a lista de cidades acompanha o estado escolhido
+  const uf = form.elements.uf, cid = form.elements.cidade, lista = $(dl, form); if (!uf || !cid || !lista) return;
+  const encher = async () => { const x = uf.value; try { await cidadesDe(x); } catch (e) { return; } if (uf.value === x) lista.innerHTML = opcoesCidade(x); };
+  uf.addEventListener('change', () => { cid.value = ''; lista.innerHTML = ''; encher(); });
+  await encher();
+}
+async function escolherCidade() {
+  const l = st.imp.local;
+  const p = ask({title: 'Onde você mora?', desc: 'Serve só para usar as alíquotas certas.', ok: 'Salvar',
+    fields: [{name: 'uf', label: 'Estado', type: 'select', value: minhaUf(), options: Object.entries(st.imp.opcoes.ufs)}, {name: 'cidade', label: 'Cidade', value: l?.cidade || '', ph: 'Comece a digitar', list: []}],
+    validate: v => !st.muns[v.uf] ? 'A lista de cidades ainda não carregou. Tente de novo em alguns segundos.' : !acharCidade(v.uf, v.cidade) ? 'Não achei essa cidade no estado escolhido. Escolha uma da lista.' : ''});
+  ligarCidades($('#dlg form'), '#dl-cidade');
+  const v = await p; if (!v) return;
+  try {
+    await mudarImpostos('/api/impostos/local', {ibge: acharCidade(v.uf, v.cidade)[0]});
+    rawSet(U('uf'), v.uf);
+    Object.values(st.impCalc.dados).forEach(x => { delete x.uf; delete x.cidade; }); st.impCalc.res = {};
+    $('#impCalc').innerHTML = impCalcHtml(); ligarImpCalc();
+    toast('Pronto: contas com as alíquotas de ' + st.imp.local.cidade); loadImpCidade();
+  } catch (e) { toast(e.message); }
 }
 
 function impBensHtml() {
@@ -4147,7 +4210,7 @@ async function editarBem(lista, x = {}) {
     {name: 'parcelas', label: 'Em quantas parcelas', mode: 'numeric', value: String(x.parcelas || 1)}];
   const campos = {
     veiculos: [{name: 'nome', label: 'Nome', value: x.nome || '', ph: moto ? 'Ex.: Minha moto' : 'Ex.: Meu carro'},
-      {name: 'uf', label: 'Estado da placa', type: 'select', value: x.uf || raw(U('uf')) || 'SP', options: ufs},
+      {name: 'uf', label: 'Estado da placa', type: 'select', value: x.uf || minhaUf(), options: ufs},
       {name: 'valor', label: 'Valor na tabela FIPE', prefix: 'R$', mode: 'decimal', value: dinheiro(x.valor), hint: 'Os estados usam o valor de tabela, não o que você pagou.'},
       {name: 'ano', label: 'Ano de fabricação', mode: 'numeric', value: x.ano ? String(x.ano) : '', ph: 'Ex.: 2019'},
       moto ? {name: 'cc', label: 'Cilindradas', mode: 'numeric', value: x.cc ? String(x.cc) : '', ph: 'Ex.: 160', hint: 'Alguns estados não cobram de moto pequena.'}
@@ -4173,7 +4236,7 @@ async function editarBem(lista, x = {}) {
     const n = k => v[k] ? num(v[k]) : null;
     const item = {...(x.id ? {id: x.id} : {}), nome: v.nome, vencimento: v.vencimento || null, parcelas: Math.round(n('parcelas') || 1), valor: n('valor'), pago: n('pago'), aliquota: n('aliquota'),
       ...(lista === 'veiculos' ? {tipo: moto ? 'moto' : 'carro', uf: v.uf, ano: n('ano'), cc: n('cc'), energia: v.energia || 'comum'} : {})};
-    if (v.uf) rawSet(U('uf'), v.uf);
+    if (v.uf && !st.imp.local) rawSet(U('uf'), v.uf);
     try { await mudarImpostos('/api/impostos/item', {lista, item}); toast('Salvo'); return; } catch (e) { erro = e.message; }
   }
 }
@@ -4187,7 +4250,7 @@ const IMP_LEAD = {ganho: 'Quem vende por mais do que pagou deve imposto sobre o 
 const impSel = (nome, rotulo, ops, v, ajuda = '') => `<label class="fld"><span>${rotulo}${ajuda ? ` <small>${ajuda}</small>` : ''}</span><div class="inp"><select name="${nome}">${ops.map(([k, t]) => `<option value="${k}" ${String(v ?? '') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>`;
 const impDt = (nome, rotulo, v, ajuda = '') => `<label class="fld"><span>${rotulo}${ajuda ? ` <small>${ajuda}</small>` : ''}</span><div class="inp"><input name="${nome}" type="date" value="${escRaw(v || '')}"></div></label>`;
 function impCampos(t, d) {
-  const o = st.imp.opcoes, uf = impSel('uf', 'Estado', Object.entries(o.ufs), d.uf || raw(U('uf')) || 'SP');
+  const o = st.imp.opcoes, uf = impSel('uf', 'Estado', Object.entries(o.ufs), d.uf || minhaUf());
   if (t === 'ganho') { const im = (d.bem || 'imovel') === 'imovel';
     return impSel('bem', 'O que vendeu', Object.entries(o.bens), d.bem || 'imovel') + irCampo('venda', 'Valor da venda', d.venda) + impDt('data_venda', 'Data da venda', d.data_venda || isoLocal(hojeD()))
       + irCampo('corretagem', 'Corretagem paga por você', d.corretagem) + irCampo('compra', 'Valor que pagou', d.compra) + impDt('data_compra', 'Data da compra', d.data_compra, im ? '' : 'opcional')
@@ -4195,7 +4258,9 @@ function impCampos(t, d) {
       + (im ? impSel('unico', 'Era seu único imóvel?', [['nao', 'Não'], ['sim', 'Sim, e não vendi outro em 5 anos']], d.unico || 'nao') + irCampo('reinveste', 'Vai comprar outro residencial?', d.reinveste, '0,00', 'quanto vai usar, em até 180 dias') : ''); }
   if (t === 'importacao') return irCampo('valor_usd', 'Compra com frete e seguro', d.valor_usd, '50,00', '', 'US$') + uf
     + impSel('conforme', 'O site é do Remessa Conforme?', [['sim', 'Sim (Shein, Shopee, AliExpress, Amazon…)'], ['nao', 'Não ou não sei']], d.conforme || 'sim') + irCampo('dolar', 'Dólar', d.dolar, 'de hoje', 'opcional');
-  if (t === 'itbi') return irCampo('valor', 'Valor do imóvel', d.valor, '400.000,00') + irCampo('aliquota', 'Alíquota da cidade', d.aliquota, '3', 'se souber', '%');
+  if (t === 'itbi') return impSel('uf', 'Estado do imóvel', Object.entries(o.ufs), d.uf || minhaUf())
+    + `<label class="fld"><span>Cidade do imóvel</span><div class="inp"><input name="cidade" data-txt autocomplete="off" list="dlImpCid" value="${escRaw(d.cidade ?? ((d.uf || minhaUf()) === st.imp.local?.uf ? st.imp.local.cidade : ''))}" placeholder="Comece a digitar"></div><datalist id="dlImpCid"></datalist></label>`
+    + irCampo('valor', 'Valor do imóvel', d.valor, '400.000,00') + irCampo('financiado', 'Quanto vai financiar', d.financiado, '0,00', 'pela casa própria (SFH)') + irCampo('aliquota', 'Alíquota', d.aliquota, 'da cidade', 'só se quiser trocar', '%');
   if (t === 'itcmd') return impSel('tipo', 'É herança ou doação?', [['heranca', 'Herança'], ['doacao', 'Doação em vida']], d.tipo || 'heranca') + uf + irCampo('valor', 'Quanto cada pessoa recebe', d.valor, '100.000,00') + irCampo('aliquota', 'Alíquota', d.aliquota, '4', 'se souber', '%');
   if (t === 'iof') return impSel('como', 'Como vai pagar', Object.entries(o.iof), d.como || 'cartao') + irCampo('valor', 'Valor em reais', d.valor, '1.000,00');
   if (t === 'emprestimo') return irCampo('valor', 'Valor do empréstimo', d.valor, '10.000,00') + irCampo('meses', 'Parcelas mensais', d.meses, '12', '', '') + irCampo('juros_mes', 'Juros por mês', d.juros_mes, '2', 'se souber', '%');
@@ -4213,24 +4278,39 @@ function impCalcHtml() {
       <div class="note ${r.valor > 0 ? '' : 'good'}">${r.valor > 0 ? ICON.info : ICON.check}<div><b>${esc(r.resumo)}</b>${r.selo === 'estimado' ? ' ' + IMP_SELO.estimado : ''}</div></div>
       <div class="tbl-wrap"><table class="tbl"><tbody>${r.linhas.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v == null ? '' : v < 0 ? '−' + M(-v) : M(v)}</td></tr>`).join('')}</tbody></table></div>
       ${r.notas.map(n => `<p class="mut xs" style="margin:6px 0 0">${esc(n)}</p>`).join('')}
+      ${r.fonte ? `<p class="mut xs" style="margin:6px 0 0"><a href="${escRaw(r.fonte)}" target="_blank" rel="noopener">Ver de onde veio a alíquota</a></p>` : ''}
       ${r.vencimento && r.vencimento >= isoLocal(hojeD()) ? '<div class="btns"><button class="btn" type="button" id="impDarf">Pôr esse DARF nas contas do mês</button></div>' : ''}` : ''}</div></div>`;
 }
 function ligarImpCalc() {
   const el = $('#impCalc'), f = $('#impForm'); if (!el || !f) return;
   const c = st.impCalc, render = () => { el.innerHTML = impCalcHtml(); ligarImpCalc(); };
-  const ler = () => { const x = {}; for (const [k, v] of new FormData(f).entries()) x[k] = f.elements[k].tagName === 'SELECT' || f.elements[k].type === 'date' ? v : v.trim() ? num(v) : null; return x; };
+  const ler = () => { const x = {}; for (const [k, v] of new FormData(f).entries()) x[k] = f.elements[k].tagName === 'SELECT' || f.elements[k].type === 'date' || 'txt' in f.elements[k].dataset ? v : v.trim() ? num(v) : null; return x; };
   $$('[data-impt]', el).forEach(b => b.onclick = () => { c.dados[c.tipo] = ler(); c.tipo = b.dataset.impt; render(); });
   $$('select[name=bem],select[name=plano]', f).forEach(x => x.onchange = () => { c.dados[c.tipo] = {...c.dados[c.tipo], ...ler()}; delete c.res[c.tipo]; render(); });
+  ligarCidades(f, '#dlImpCid');
   f.onsubmit = async e => {
     e.preventDefault();
     const t = c.tipo, x = c.dados[t] = ler();
+    let dados = x;
+    if (t === 'itbi' && x.cidade.trim()) {
+      const m = acharCidade(x.uf, x.cidade);
+      if (!m) { c.res[t] = {err: st.muns[x.uf] ? 'Não achei essa cidade no estado escolhido. Escolha uma da lista ou deixe em branco.' : 'A lista de cidades ainda não carregou. Tente de novo em alguns segundos.'}; render(); return; }
+      x.cidade = m[1]; dados = {...x, ibge: m[0]};
+    }
     if (Object.values(x).some(v => typeof v === 'number' && isNaN(v))) { c.res[t] = {err: 'Confira os números.'}; render(); return; }
-    if (x.uf) rawSet(U('uf'), x.uf);
+    if (x.uf && !st.imp.local) rawSet(U('uf'), x.uf);
     c.res[t] = {busy: true}; render();
-    try { c.res[t] = await api('/api/impostos/calcular', {tipo: t, dados: x}); } catch (er) { c.res[t] = {err: er.message}; }
+    try { c.res[t] = await api('/api/impostos/calcular', {tipo: t, dados}); } catch (er) { c.res[t] = {err: er.message}; }
     if ($('#impCalc')) { $('#impCalc').innerHTML = impCalcHtml(); ligarImpCalc(); }
   };
   $('#impDarf')?.addEventListener('click', () => { const r = c.res[c.tipo]; editarConta({nome: `DARF 4600: ${r.titulo.toLowerCase()}`, valor: r.valor, vencimento: r.vencimento, recorrente: false, categoria: 'Impostos'}); });
+}
+function impTabHtml() {  // de quando é cada tabela e o que o app atualizou sozinho
+  const t = st.imp?.tabelas; if (!t) return '';
+  return `<div class="card"><h2>Tabelas atualizadas sozinhas</h2><p class="lead sm">Todo dia em que alguém usa o app, ele lê as páginas do governo e confere os números antes de trocar.</p>
+    ${t.itens.map(x => `<div class="imp-loc"><div class="imp-lin"><span>${esc(x.nome)}</span><b>tabela de ${x.ano}</b></div><p class="mut xs">${x.conferida ? `Conferida na página oficial em ${impData(x.conferida)}.` : `Conferida à mão em ${impData(st.imp.regras_de)}; o app ainda não conseguiu ler a página oficial.`}${x.conferida && !x.ok ? ' Na última tentativa a página não respondeu ou mudou, e o app manteve a tabela anterior.' : ''} <a href="${escRaw(x.fonte)}" target="_blank" rel="noopener">Página oficial</a></p></div>`).join('')}
+    ${t.historico.length ? `<h3 class="sm" style="margin-top:14px">O que mudou</h3>${t.historico.map(x => `<div class="imp-loc"><p class="sm" style="margin:0"><b>${esc(x.nome)} de ${x.ano}</b></p><p class="mut xs">Antes: ${esc(x.de)}. Agora: ${esc(x.para)}. Atualizado em ${impData(x.data)}.</p></div>`).join('')}` : ''}
+    <p class="mut xs" style="margin:10px 0 0">IPVA, herança, ICMS e ITBI não têm uma tabela única do governo. As do app foram conferidas em ${impData(st.imp.regras_de)}. ${t.procura ? 'Quando alguém do Premium abre esta tela e falta a alíquota do lugar, ou já faz seis meses, a IA procura em páginas oficiais. Se achar um número diferente, o app mostra os dois e pede para você conferir.' : 'Se a do seu estado ou da sua cidade mudou, informe a nova na conta: ela vale mais que a do app.'}</p></div>`;
 }
 const impMudHtml = () => !st.imp?.mudancas ? '' : `<div class="card"><h2>O que muda nos impostos em 2027</h2>${st.imp.mudancas.map(m => `<details style="margin-top:10px"><summary>${esc(m.titulo)}</summary><p class="sm" style="margin:6px 0 10px">${esc(m.texto)} <a href="${escRaw(m.fonte)}" target="_blank" rel="noopener">Fonte</a></p></details>`).join('')}</div>`;
 
