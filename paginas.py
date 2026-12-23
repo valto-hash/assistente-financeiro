@@ -41,7 +41,7 @@ def privacidade():
 quais dados o {html.escape(c['app'])} usa, para quê e como você controla seus dados. Responsável (controlador): {html.escape(c['resp'])}. Contato: {contato}.</p>
 <section><h2>1. Dados que coletamos</h2><ul>
 <li><b>Conta:</b> nome e e-mail. A senha é guardada apenas como um código irreversível (hash scrypt). Se você entrar com o Google, recebemos nome, e-mail e um identificador da sua conta Google; não recebemos sua senha do Google.</li>
-<li><b>O que você informa no app:</b> ativos, quantidades e preços médios, saldos de renda fixa, perfil de investidor, respostas do teste de perfil, objetivo, renda mensal, contas do mês e alertas de preço.</li>
+<li><b>O que você informa no app:</b> ativos, quantidades e preços médios, saldos de renda fixa, perfil de investidor, respostas do teste de perfil, objetivo, renda mensal, contas do mês, veículos e imóveis (para calcular os impostos) e alertas de preço.</li>
 <li><b>Arquivos que você envia:</b> boletos, faturas e extratos são lidos para extrair nome, valor e vencimento das contas e não são guardados depois da leitura.</li>
 <li><b>Dados técnicos:</b> endereço IP (só para proteger o login contra tentativas abusivas) e, se você ativar, o endereço de notificação do seu aparelho.</li>
 <li><b>Assinatura:</b> a situação da sua assinatura (ativa, data de renovação). O pagamento é processado pelo Google Play ou pelo Mercado Pago; não recebemos dados do seu cartão.</li></ul></section>
@@ -57,7 +57,7 @@ quais dados o {html.escape(c['app'])} usa, para quê e como você controla seus 
 <li><b>Inteligência artificial (Anthropic)</b>: no plano Premium, quando o servidor usa IA, os ativos, valores, perfil e objetivo da sua carteira são enviados para gerar as análises. Seu nome e e-mail não são enviados.</li>
 <li><b>Fontes de cotações e notícias</b> (Yahoo Finance, Banco Central, Google Notícias): recebem apenas consultas públicas, como o código de um ativo; nenhum dado pessoal.</li>
 <li>Serviços de notificação do seu navegador ou celular, quando você ativa os avisos.</li>
-<li><b>Pessoas da sua casa compartilhada</b>, só se você convidar alguém ou entrar com um código: elas veem e alteram os gastos, cartões, contas do mês, orçamento e dívidas da casa, e veem o seu nome. Investimentos, imposto de renda e empresa não são compartilhados. Você pode sair ou remover alguém a qualquer momento.</li>
+<li><b>Pessoas da sua casa compartilhada</b>, só se você convidar alguém ou entrar com um código: elas veem e alteram os gastos, cartões, contas do mês, orçamento e dívidas da casa, e veem o seu nome. Investimentos, impostos e empresa não são compartilhados. Você pode sair ou remover alguém a qualquer momento.</li>
 <li>Autoridades, quando a lei exigir.</li></ul></section>
 <section><h2>4. Segurança e guarda</h2>
 <p>Conexões criptografadas (HTTPS), senhas com hash, sessões com token de validade limitada e acesso restrito ao banco de dados.

@@ -1,0 +1,801 @@
+"""Todos os impostos da pessoa num lugar só: o painel do ano, os vencimentos e as contas de cada imposto.
+
+O que já tinha conta própria continua no módulo dele e aqui só entra na soma: salário e INSS (`irpf.py`), ações, FIIs e
+ETFs (`ir.py`), renda fixa (`rendafixa.py`) e empresa (`empresa.py`). Este módulo faz o resto:
+- IPVA (por estado), IPTU e outras taxas do ano, com vencimentos e parcelas;
+- venda de imóvel, carro ou outro bem (ganho de capital), compra de imóvel (ITBI), herança e doação (ITCMD);
+- compras em sites do exterior, IOF do cartão lá fora, do câmbio e dos empréstimos, INSS de quem paga por conta própria;
+- o imposto embutido nas compras, estimado pelos gastos lançados.
+
+Regras conferidas em 23/12/2026 (mudou a lei: mude as constantes, `REGRAS_DE` e `testes/test_impostos.py`):
+- IPVA: tabelas de 2026 e 2027 publicadas por CNN Brasil, Serasa, Canal VE, CustoCarro e outras. Onde elas divergem, a
+  tabela guarda a faixa (menor e maior) e a tela mostra a faixa e pede para conferir. Isenção nacional com 20 anos ou mais:
+  Emenda Constitucional 137/2025 (carros, caminhonetes e mistos; motos não estão na lista).
+- Ganho de capital: Lei 13.259/2016 (15% a 22,5%), Lei 9.250/1995 (arts. 22 e 23), Lei 11.196/2005 (arts. 38 a 40) e Lei
+  7.713/1988 (art. 18, imóveis comprados até 1988).
+- ITCMD: LC 227/2026 (alíquota progressiva obrigatória, teto de 8%); alíquotas dos estados pelo Seu Dinheiro e InvestNews.
+  As faixas em reais de cada estado não estão aqui: nos estados progressivos a conta sai como faixa, nunca como valor exato.
+- Compras do exterior: Lei 15.502/2026 e Portaria MF 1.342/2026; ICMS de 17% ou 20% conforme o estado; CBS e IBS em 2027.
+- IOF: Decreto 6.306/2007 com as alíquotas em vigor desde 07/2025.
+- CBS, IBS, Imposto Seletivo, cashback e MEI em 2027: cartilha da Receita Federal de 16/12/2026.
+- Imposto embutido: alíquotas efetivas sobre o consumo das famílias na matriz de insumo-produto de 2015 (Siqueira, Nogueira
+  e Luna, 2021, tabela 4). São "por fora"; aqui viram a parte do preço pago: t / (1 + t). É sempre estimativa.
+"""
+import math
+import re
+import uuid
+from datetime import date, timedelta
+
+import armazem
+import avisos
+import contas
+import ir
+import irpf
+from irpf import _brl, _num, _pct
+
+REGRAS_DE = "2026-12-23"
+MAX_ITENS = 20
+UFS = {"AC": "Acre", "AL": "Alagoas", "AP": "Amapá", "AM": "Amazonas", "BA": "Bahia", "CE": "Ceará", "DF": "Distrito Federal",
+       "ES": "Espírito Santo", "GO": "Goiás", "MA": "Maranhão", "MT": "Mato Grosso", "MS": "Mato Grosso do Sul",
+       "MG": "Minas Gerais", "PA": "Pará", "PB": "Paraíba", "PR": "Paraná", "PE": "Pernambuco", "PI": "Piauí",
+       "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RS": "Rio Grande do Sul", "RO": "Rondônia", "RR": "Roraima",
+       "SC": "Santa Catarina", "SP": "São Paulo", "SE": "Sergipe", "TO": "Tocantins"}
+_NO, _NA = ("AC", "AP", "AM", "CE", "DF", "ES", "MA", "PA", "PR", "PI", "RJ", "RN", "RS", "TO"), ("BA", "PB")  # os outros: "em"
+
+# ---- IPVA: (alíquota mais citada, menor, maior), em % do valor do veículo
+IPVA_CARRO = {"AC": (2, 2, 2), "AL": (3, 2.75, 3.25), "AP": (3, 3, 3), "AM": (3, 1.5, 4), "BA": (2.5, 2.5, 2.5),
+              "CE": (2.5, 2.5, 3.5), "DF": (3, 3, 3.5), "ES": (2, 2, 2), "GO": (3.75, 3, 3.75), "MA": (2.5, 2.5, 3),
+              "MT": (3, 2, 4), "MS": (3, 3, 3.5), "MG": (4, 4, 4), "PA": (2.5, 2.5, 2.5), "PB": (2.5, 2.5, 2.5),
+              "PR": (1.9, 1.9, 1.9), "PE": (2.4, 2.4, 3), "PI": (2.5, 2.5, 3), "RJ": (4, 4, 4), "RN": (3, 3, 3), "RS": (3, 3, 3),
+              "RO": (3, 2, 3), "RR": (3, 2, 3), "SC": (2, 2, 2), "SP": (4, 4, 4), "SE": (2.5, 2.5, 3), "TO": (2.5, 2, 3.5)}
+IPVA_MOTO = {"AC": (1, 1, 1), "AL": (2, 1, 3.25), "AP": (1.5, 1, 1.5), "AM": (3, 1, 3), "BA": (1, 1, 1.5), "CE": (2, 1, 3.5),
+             "DF": (2, 2, 2), "ES": (1, 1, 1), "GO": (3, 2, 3), "MA": (1, 1, 2), "MT": (1, 1, 3.5), "MS": (2, 2, 2), "MG": (2, 2, 2),
+             "PA": (1, 1, 1), "PB": (2.5, 1, 2.5), "PR": (1.9, 1.9, 1.9), "PE": (1, 1, 2), "PI": (2, 1.5, 2), "RJ": (2, 2, 2),
+             "RN": (2, 1.5, 2), "RS": (2, 2, 2), "RO": (2, 1.5, 2), "RR": (2, 1, 2), "SC": (1, 1, 1), "SP": (2, 2, 2),
+             "SE": (2, 1, 2), "TO": (2.5, 1, 3.5)}
+# estados em que a alíquota depende do valor: (até quanto, alíquota até ali, alíquota acima)
+IPVA_POR_VALOR = {("carro", "MA"): (150000, 2.5, 3), ("carro", "PI"): (150000, 2.5, 3), ("carro", "SE"): (120000, 2.5, 3),
+                  ("moto", "MA"): (10000, 1, 2)}
+MOTO_ISENTA_CC = {"SP": 180, "PR": 170, "PB": 170, "AM": 165}  # moto de pessoa física até essa cilindrada não paga
+# elétrico em 2027: (alíquota, até que valor do carro ela vale ou None, observação). Fora daqui: paga como os outros.
+IPVA_ELETRICO = {"AL": (1, None, "No ano da compra é isento e no seguinte paga 0,5%."), "AP": (0.5, None, ""),
+                 "AM": (2, None, "A lei de dezembro de 2026 só vale 90 dias depois de publicada; antes era 1,5%."),
+                 "BA": (0, 300000, "Isento até R$ 300 mil."), "DF": (0, None, "Isento se comprado em revenda do DF, até o fim de 2027."),
+                 "MA": (0, None, "Isento; há fonte que limita a carro comprado em concessionária do estado."),
+                 "MS": (0.9, None, "Desconto de 70% sobre a alíquota normal."), "PA": (0, 150000, "Isento até R$ 150 mil."),
+                 "PB": (0, None, "Isento."), "PE": (0, 150000, "Isento até R$ 150 mil."), "PI": (1, None, ""), "RJ": (0.5, None, ""),
+                 "RN": (1.5, None, ""), "RS": (0, None, "Isento para carro 100% elétrico."),
+                 "TO": (0, None, "Isento se comprado novo em concessionária do estado.")}
+IDADE_ISENTA = 20
+TIPOS_VEICULO = {"carro": "Carro ou caminhonete", "moto": "Moto"}
+ENERGIAS = {"comum": "Gasolina, etanol, flex ou diesel", "hibrido": "Híbrido", "eletrico": "Elétrico"}
+
+# ---- ganho de capital
+GC_FAIXAS = [(5e6, 0.15), (10e6, 0.175), (30e6, 0.20), (math.inf, 0.225)]
+GC_PEQUENO_VALOR, GC_UNICO_IMOVEL, GC_CODIGO = 35000.00, 440000.00, "4600"
+BENS = {"imovel": "Imóvel", "veiculo": "Carro ou moto", "outro": "Outro bem"}
+
+# ---- ITCMD: (menor, maior) alíquota em % na herança e na doação. Igual nos dois lados = alíquota única.
+ITCMD = {"AC": ((4, 8), (2, 8)), "AL": ((4, 8), (1, 2)), "AP": ((2, 6), (2, 4)), "AM": ((2, 4), (2, 4)), "BA": ((4, 8), (3, 4)),
+         "CE": ((2, 8), (2, 8)), "DF": ((4, 6), (4, 6)), "ES": ((4, 4), (4, 4)), "GO": ((2, 8), (2, 8)), "MA": ((3, 7), (1, 2)),
+         "MT": ((2, 8), (2, 8)), "MS": ((6, 6), (3, 3)), "MG": ((5, 5), (5, 5)), "PA": ((2, 6), (2, 4)), "PB": ((2, 8), (2, 8)),
+         "PR": ((4, 4), (4, 4)), "PE": ((2, 8), (2, 8)), "PI": ((2, 6), (2, 4)), "RJ": ((4, 8), (4, 8)), "RN": ((3, 6), (3, 6)),
+         "RS": ((0, 6), (3, 4)), "RO": ((2, 4), (2, 4)), "RR": ((4, 4), (4, 4)), "SC": ((1, 8), (1, 8)), "SP": ((4, 4), (4, 4)),
+         "SE": ((2, 8), (2, 8)), "TO": ((2, 8), (2, 8))}
+ITCMD_TETO = 8.0
+SP_DOACAO_ISENTA = 96050.00  # 2.500 UFESPs de 2026, por ano, entre a mesma pessoa que doa e a que recebe
+ITBI_PADRAO, ITBI_MAX = 3.0, 5.0
+
+# ---- compras em sites do exterior
+ICMS_20 = {"AC", "AL", "BA", "CE", "MG", "PB", "PI", "RN", "RR", "SE"}  # os outros cobram 17%
+II_ISENTO_USD, II_ALIQ, II_DEDUCAO_USD, REMESSA_MAX_USD = 50.0, 0.60, 30.0, 3000.0
+CBS_2027, IBS_2027 = 0.104, 0.001
+
+# ---- IOF
+IOF_EXTERIOR = {"cartao": ("Cartão de crédito, débito ou pré-pago no exterior", 0.035), "especie": ("Dólar ou euro em dinheiro", 0.035),
+                "conta": ("Mandar para conta sua lá fora (gastos)", 0.035), "investir": ("Mandar para investir lá fora", 0.011)}
+IOF_DIA, IOF_FIXO, IOF_MAX_DIAS = 0.000082, 0.0038, 365
+
+# ---- INSS de quem paga por conta própria (2026)
+SALARIO_MINIMO, INSS_TETO = irpf.INSS[0][0], irpf.INSS[-1][0]
+SALARIO_MINIMO_2027 = 1743.00  # anunciado pelo governo; em 23/12/2026 faltava o decreto
+PLANOS_INSS = {"completo": ("Completo (20%)", 0.20), "simplificado": ("Simplificado (11% do salário mínimo)", 0.11),
+               "baixa_renda": ("Baixa renda, sem renda própria (5% do salário mínimo)", 0.05),
+               "empresa": ("Presto serviço para empresas (11%, descontado por elas)", 0.11)}
+
+# ---- imposto embutido: alíquota efetiva "por fora" sobre o consumo das famílias (2015), em %
+EMBUTIDO = {"Energia e gás": 48.7, "Combustível": 45.0, "Telefone e internet": 42.2, "Água e esgoto": 11.0,
+            "Cosméticos e limpeza": 35.1, "Eletrônicos": 31.9, "Roupas e calçados": 22.4, "Móveis": 21.9, "Remédios": 22.1,
+            "Transporte e pedágio": 20.1, "Mercado": 18.9, "Restaurantes e delivery": 16.2, "Hospedagem": 16.0,
+            "Streaming e cinema": 14.4, "Passagem aérea": 14.3, "Saúde (planos e consultas)": 5.1, "Serviços pessoais": 5.0,
+            "Educação": 4.0, "Aluguel e condomínio": 0.8, "Outras compras": 19.1}
+MEDIA_FAMILIAS = 19.1
+ICMS_REDUZIDO = ("Energia e gás", "Combustível", "Telefone e internet")  # LC 194/2022 baixou o ICMS depois do estudo
+# (categoria do gasto, [(padrão na descrição, grupo)], grupo quando nada casa)
+_GRUPOS = {
+    "Mercado": ([], "Mercado"),
+    "Alimentação fora": ([], "Restaurantes e delivery"),
+    "Transporte": ([(r"\bposto\b|combust|gasolina|etanol|diesel|shell|ipiranga|br mania", "Combustível")], "Transporte e pedágio"),
+    "Moradia": ([], "Aluguel e condomínio"),
+    "Contas da casa": ([(r"enel|\blight\b|cemig|copel|celesc|cpfl|energisa|neoenergia|coelba|equatorial|energia|\bluz\b|comgas|naturgy|\bgas\b|botijao", "Energia e gás"),
+                        (r"sabesp|cedae|copasa|sanepar|embasa|\bagua\b|esgoto", "Água e esgoto"),
+                        (r"\bvivo\b|\bclaro\b|\btim\b|\boi\b|\bnet\b|internet|telefon|celular", "Telefone e internet")], "Outras compras"),
+    "Saúde": ([(r"farmac|drogaria|droga raia|drogasil|pague menos|panvel|remedio", "Remédios")], "Saúde (planos e consultas)"),
+    "Educação": ([], "Educação"),
+    "Lazer e viagens": ([(r"hotel|pousada|airbnb|booking", "Hospedagem"), (r"latam|gol linhas|azul linhas|\bgol\b|\bazul\b|passagem", "Passagem aérea"),
+                         (r"cinema", "Streaming e cinema")], "Outras compras"),
+    "Assinaturas": ([], "Streaming e cinema"),
+    "Compras": ([(r"renner|riachuelo|c&a|\bcea\b|zara|shein|roupa|calcado|sapato|tenis", "Roupas e calçados"),
+                 (r"kabum|celular|notebook|computador|\btv\b", "Eletrônicos"), (r"tok ?stok|ikea|leroy|movel|moveis", "Móveis")], "Outras compras"),
+    "Cuidados pessoais": ([(r"cosmetic|boticario|natura|sephora|perfumaria", "Cosméticos e limpeza")], "Serviços pessoais"),
+    "Pets": ([], "Outras compras"),
+    "Outros": ([], "Outras compras"),
+}  # Impostos e taxas, Transferências, Fatura do cartão e Investimentos não são compra: ficam de fora
+# impostos pagos direto que aparecem nos gastos lançados
+DIRETOS = [("IPVA", r"\bipva\b"), ("IPTU", r"\biptu\b"), ("ITBI", r"\bitbi\b"), ("ITCMD", r"\bitcmd\b|\bitcd\b"), ("IOF", r"\biof\b"),
+           ("DAS", r"\bdas\b(?! )|\bdas (mei|simples)\b|simples nacional"), ("INSS", r"\binss\b|\bgps\b"),
+           ("DARF e imposto de renda", r"\bdarf\b|imposto de renda|carne.?leao|\birpf\b"),
+           ("Licenciamento", r"licenciamento")]
+
+
+# ---------------------------------------------------------------- utilidades
+
+def _uf(v):
+    u = str(v or "").strip().upper()
+    if u not in UFS:
+        raise ValueError("Escolha o estado.")
+    return u
+
+
+def _data(v, nome, opcional=False):
+    if not v and opcional:
+        return None
+    try:
+        d = date.fromisoformat(str(v)[:10])
+    except ValueError:
+        raise ValueError(f"{nome}: data inválida.")
+    if not 1900 <= d.year <= 2100:
+        raise ValueError(f"{nome}: data inválida.")
+    return d
+
+
+def _escolha(v, opcoes, nome):
+    if not isinstance(v, str) or v not in opcoes:
+        raise ValueError(f"{nome}: escolha uma das opções.")
+    return v
+
+
+def _sim(v):
+    return v is True or str(v).lower() in ("sim", "true", "1")
+
+
+def _em(uf):
+    return ("no " if uf in _NO else "na " if uf in _NA else "em ") + UFS[uf]
+
+
+def _dm(d):
+    return d.strftime("%d/%m/%Y")
+
+
+def _aliq(x):
+    return f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",") + "%"
+
+
+def _mais_meses(d, n):
+    m = d.month - 1 + n
+    ano, mes = d.year + m // 12, m % 12 + 1
+    ult = (date(ano + mes // 12, mes % 12 + 1, 1) - timedelta(days=1)).day
+    return date(ano, mes, min(d.day, ult))
+
+
+def exercicio(hoje):
+    """De que ano é o IPVA e o IPTU que a pessoa vai pagar: em novembro e dezembro já é o do ano que vem."""
+    return hoje.year + (1 if hoje.month >= 11 else 0)
+
+
+def _res(titulo, valor, resumo, linhas=(), notas=(), selo="calculado", minimo=None, maximo=None, **extra):
+    """Formato único do resultado de cada conta: a tela mostra todas do mesmo jeito."""
+    return {"titulo": titulo, "valor": round(valor, 2), "resumo": resumo, "linhas": [list(x) for x in linhas], "notas": list(notas),
+            "selo": selo, "minimo": None if minimo is None else round(minimo, 2), "maximo": None if maximo is None else round(maximo, 2), **extra}
+
+
+# ---------------------------------------------------------------- IPVA
+
+def ipva(v, ano):
+    """IPVA do veículo no ano. v: tipo, uf, valor, ano (de fabricação), energia, cc, aliquota (a da pessoa) e pago (valor do
+    boleto, que vence qualquer conta)."""
+    tipo, uf, valor = v.get("tipo", "carro"), v["uf"], v.get("valor") or 0.0
+    out = {"ano": ano, "aliquota": None, "minimo": None, "maximo": None, "isento": False, "selo": "calculado", "nota": ""}
+    if v.get("pago"):
+        return {**out, "valor": round(v["pago"], 2), "selo": "informado", "como": "Valor do boleto que você informou."}
+    idade = ano - v["ano"] if v.get("ano") else None
+    if idade is not None and idade >= IDADE_ISENTA:
+        if tipo == "carro":
+            return {**out, "valor": 0.0, "isento": True,
+                    "como": f"Isento: em {ano} ele completa {idade} anos, e com {IDADE_ISENTA} anos ou mais não paga em nenhum estado (Emenda Constitucional 137/2025)."}
+        out["nota"] = "A isenção nacional de 20 anos não cita motos: veja no Detran se o seu estado isenta a sua."
+    if tipo == "moto" and uf in MOTO_ISENTA_CC and v.get("cc") and v["cc"] <= MOTO_ISENTA_CC[uf]:
+        return {**out, "valor": 0.0, "isento": True, "como": f"Isenta: {_em(uf)}, moto de até {MOTO_ISENTA_CC[uf]} cilindradas não paga."}
+    if v.get("aliquota") is not None:
+        a = v["aliquota"]
+        return {**out, "valor": round(valor * a / 100, 2), "aliquota": a, "isento": a == 0,
+                "como": f"{_aliq(a)} (a alíquota que você informou) sobre {_brl(valor)}."}
+    a, mn, mx = (IPVA_MOTO if tipo == "moto" else IPVA_CARRO)[uf]
+    faixa = IPVA_POR_VALOR.get((tipo, uf))
+    if faixa:
+        a = mn = mx = faixa[1] if valor <= faixa[0] else faixa[2]
+    if tipo == "carro" and v.get("energia") == "eletrico" and uf in IPVA_ELETRICO:
+        ae, ate, obs = IPVA_ELETRICO[uf]
+        if ate is None or valor <= ate:
+            a = mn = mx = ae
+        out["nota"] = (obs + " Confira na Secretaria da Fazenda do estado.").strip()
+    elif tipo == "carro" and v.get("energia") == "hibrido":
+        if uf == "SP":
+            a = mn = 1.0
+            mx = 4.0
+            out["nota"] = "Em São Paulo, híbrido flex paga 1% em 2027; os outros híbridos pagam 4%."
+        else:
+            out["nota"] = "Alguns estados cobram menos de híbrido: confira e, se for o caso, informe a alíquota."
+    out.update(aliquota=a, valor=round(valor * a / 100, 2), isento=a == 0)
+    if mn < mx:
+        out.update(minimo=round(valor * mn / 100, 2), maximo=round(valor * mx / 100, 2), selo="estimado",
+                   nota=(out["nota"] + f" {_em(uf)[0].upper() + _em(uf)[1:]} a alíquota vai de {_aliq(mn)} a {_aliq(mx)}, conforme o veículo ou a fonte: confira "
+                         "no site do Detran ou da Fazenda e informe a sua.").strip())
+    out["como"] = ("Isento nas regras do estado." if a == 0 else f"{_aliq(a)} {_em(uf)} sobre {_brl(valor)} (valor de tabela do veículo).")
+    return out
+
+
+def iptu(im):
+    if im.get("pago"):
+        return {"valor": round(im["pago"], 2), "selo": "informado", "como": "Valor do carnê que você informou."}
+    v, a = im.get("valor") or 0.0, im.get("aliquota") or 0.0
+    return {"valor": round(v * a / 100, 2), "selo": "calculado", "como": f"{_aliq(a)} sobre o valor venal de {_brl(v)}."}
+
+
+# ---------------------------------------------------------------- cadastro (carros, imóveis e outras taxas do ano)
+
+def _parcelas(v):
+    try:
+        n = int(v or 1)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Parcelas: informe um número inteiro.")
+    if not 1 <= n <= 12:
+        raise ValueError("Parcelas: de 1 a 12.")
+    return n
+
+
+def _nome(v, padrao):
+    return " ".join(str(v or "").split())[:60] or padrao
+
+
+def _comum(x):
+    venc = _data(x.get("vencimento"), "Vencimento", opcional=True)
+    return {"id": str(x.get("id") or "")[:12] if re.fullmatch(r"[0-9a-f]{12}", str(x.get("id") or "")) else uuid.uuid4().hex[:12],
+            "vencimento": venc.isoformat() if venc else None, "parcelas": _parcelas(x.get("parcelas"))}
+
+
+def limpar_veiculo(x):
+    tipo = _escolha(x.get("tipo") or "carro", TIPOS_VEICULO, "Tipo de veículo")
+    valor, pago = _num(x.get("valor"), "Valor do veículo"), _num(x.get("pago"), "Valor do boleto")
+    if not valor and not pago:
+        raise ValueError("Informe o valor do veículo na tabela FIPE ou o valor do boleto do IPVA.")
+    ano = None
+    if x.get("ano"):
+        ano = int(_num(x["ano"], "Ano de fabricação", 1900, date.today().year + 1))
+    aliq = x.get("aliquota")
+    return {**_comum(x), "nome": _nome(x.get("nome"), "Meu carro" if tipo == "carro" else "Minha moto"), "tipo": tipo, "uf": _uf(x.get("uf")),
+            "valor": valor, "ano": ano, "energia": _escolha(x.get("energia") or "comum", ENERGIAS, "Combustível"),
+            "cc": int(_num(x.get("cc"), "Cilindradas", 0, 3000)) or None, "pago": pago or None,
+            "aliquota": None if aliq in (None, "") else _num(aliq, "Alíquota do IPVA", 0, 10)}
+
+
+def limpar_imovel(x):
+    valor, aliq, pago = _num(x.get("valor"), "Valor venal"), _num(x.get("aliquota"), "Alíquota do IPTU", 0, 15), _num(x.get("pago"), "Valor do carnê")
+    if not pago and not (valor and aliq):
+        raise ValueError("Informe o valor do IPTU no carnê. Se ainda não recebeu, informe o valor venal e a alíquota do carnê passado.")
+    return {**_comum(x), "nome": _nome(x.get("nome"), "Minha casa"), "valor": valor or None, "aliquota": aliq or None, "pago": pago or None}
+
+
+def limpar_outro(x):
+    valor = _num(x.get("valor"), "Valor por ano")
+    if not valor:
+        raise ValueError("Informe quanto paga por ano.")
+    if not str(x.get("nome") or "").strip():
+        raise ValueError("Dê um nome para esse imposto ou taxa.")
+    return {**_comum(x), "nome": _nome(x.get("nome"), ""), "valor": valor}
+
+
+LIMPAR = {"veiculos": limpar_veiculo, "imoveis": limpar_imovel, "outros": limpar_outro}
+
+
+def ler(uid):
+    d = armazem.ler("impostos", uid)
+    x = (d["dados"] if d else None) or {}
+    return {k: list(x.get(k) or []) for k in LIMPAR}
+
+
+def salvar_item(uid, lista, item):
+    """Cria ou troca (mesmo id) um carro, imóvel ou taxa."""
+    if lista not in LIMPAR:
+        raise ValueError("Cadastro inválido.")
+    novo = LIMPAR[lista](item)
+
+    def muda(d):
+        xs = d.setdefault(lista, [])
+        pos = next((i for i, y in enumerate(xs) if y["id"] == novo["id"]), None)
+        if pos is not None:
+            xs[pos] = novo
+        elif len(xs) >= MAX_ITENS:
+            raise ValueError(f"Dá para cadastrar até {MAX_ITENS}.")
+        else:
+            xs.append(novo)
+    avisos.atualizar("impostos", uid, {}, muda)
+    return novo
+
+
+def apagar_item(uid, lista, iid):
+    if lista not in LIMPAR:
+        raise KeyError(lista)
+
+    def muda(d):
+        antes = d.get(lista) or []
+        d[lista] = [y for y in antes if y["id"] != iid]
+        if len(d[lista]) == len(antes):
+            raise KeyError(iid)
+    avisos.atualizar("impostos", uid, {}, muda)
+
+
+# ---------------------------------------------------------------- venda de imóvel, carro ou outro bem
+
+def _reducao_1988(ano):
+    """Imóvel comprado até 1988: 5% a menos de lucro por ano (100% até 1969). Lei 7.713/1988, art. 18."""
+    return 1.0 if ano <= 1969 else max(0.0, (1989 - ano) * 0.05)
+
+
+def _fatores_imovel(compra, venda):
+    """Fatores da Lei 11.196/2005 (art. 40), contando o mês da compra e o da venda, como no programa da Receita."""
+    n = lambda a, b: max((b.year - a.year) * 12 + b.month - a.month + 1, 0)
+    ini, corte, depois = max(compra, date(1996, 1, 1)), date(2005, 11, 30), date(2005, 12, 1)
+    m1 = n(ini, min(venda, corte)) if ini <= corte else 0
+    m2 = n(max(compra, depois), venda) if venda >= depois else 0
+    return m1, m2, (1 / 1.0060) ** m1 * (1 / 1.0035) ** m2
+
+
+def _ir_ganho(g):
+    total, ant = 0.0, 0.0
+    for lim, a in GC_FAIXAS:
+        if g <= ant:
+            break
+        total += (min(g, lim) - ant) * a
+        ant = lim
+    return total
+
+
+def ganho_capital(bem="imovel", compra=0, custos=0, data_compra="", venda=0, corretagem=0, data_venda="", unico=False, reinveste=0):
+    _escolha(bem, BENS, "O que vendeu")
+    compra, custos = _num(compra, "Valor da compra"), _num(custos, "Gastos que somam ao custo")
+    venda, corretagem, reinveste = _num(venda, "Valor da venda"), _num(corretagem, "Corretagem"), _num(reinveste, "Valor usado em outro imóvel")
+    if venda <= 0:
+        raise ValueError("Informe por quanto vendeu ou pretende vender.")
+    dv = _data(data_venda, "Data da venda", opcional=True) or date.today()
+    dc = _data(data_compra, "Data da compra", opcional=bem != "imovel")
+    if dc and dc > dv:
+        raise ValueError("A data da compra é depois da venda.")
+    if corretagem >= venda:
+        raise ValueError("Corretagem maior que a venda: confira os valores.")
+    custo, liquida = compra + custos, venda - corretagem
+    lucro = round(liquida - custo, 2)
+    titulo = {"imovel": "Venda de imóvel", "veiculo": "Venda de carro ou moto", "outro": "Venda de bem"}[bem]
+    linhas = [("Venda, já sem a corretagem", liquida), ("Custo (compra e gastos comprovados)", -custo), ("Lucro", lucro)]
+    if lucro <= 0:
+        return _res(titulo, 0, "Sem imposto: não houve lucro.", linhas,
+                    ["O imposto é só sobre o lucro. Mesmo sem imposto, informe a venda na declaração anual."])
+    if venda <= GC_PEQUENO_VALOR:
+        return _res(titulo, 0, f"Sem imposto: venda de até {_brl(GC_PEQUENO_VALOR)} no mês é isenta.", linhas,
+                    ["O limite vale para a soma dos bens parecidos vendidos no mesmo mês. Informe a venda na declaração anual."])
+    if bem == "imovel" and _sim(unico) and venda <= GC_UNICO_IMOVEL:
+        return _res(titulo, 0, f"Sem imposto: único imóvel, vendido por até {_brl(GC_UNICO_IMOVEL)}.", linhas,
+                    ["Vale se era o seu único imóvel e você não vendeu nenhum outro nos últimos 5 anos. Informe a venda na declaração anual."])
+    base, notas = lucro, []
+    if bem == "imovel":
+        r88 = _reducao_1988(dc.year)
+        if r88:
+            base *= 1 - r88
+            linhas.append((f"Redução de {_aliq(r88 * 100)} (imóvel comprado até 1988)", round(base - lucro, 2)))
+        m1, m2, fator = _fatores_imovel(dc, dv)
+        antes = base
+        base *= fator
+        if antes - base >= 0.01:
+            linhas.append((f"Redução pelo tempo com o imóvel ({m1 + m2} meses)", round(base - antes, 2)))
+        if dc.year < 1996:
+            notas.append("Imóvel comprado antes de 1996 pode ter o custo corrigido até 1995: use o programa da Receita para o valor certo.")
+        if reinveste > 0:
+            parte = min(reinveste / liquida, 1.0)
+            linhas.append((f"Parte isenta por comprar outro imóvel residencial ({_pct(parte)} da venda)", round(-base * parte, 2)))
+            base *= 1 - parte
+            notas.append("A isenção vale para imóvel residencial, com o dinheiro usado em até 180 dias do contrato de venda na compra de outro "
+                         "residencial no Brasil, uma vez a cada 5 anos. Terreno, construção e reforma não contam.")
+        elif not _sim(unico):
+            notas.append("Se o imóvel for residencial e você comprar outro residencial em até 180 dias, a parte usada fica isenta: teste no campo acima.")
+    base = round(base, 2)
+    imp = round(_ir_ganho(base), 2)
+    venc = ir.ultimo_dia_util(dv.year + dv.month // 12, dv.month % 12 + 1)
+    linhas += [("Lucro que paga imposto", base), ("Imposto", imp)]
+    if imp <= 0:
+        return _res(titulo, 0, "Sem imposto: a isenção cobre todo o lucro.", linhas, notas)
+    notas = [f"Pague com DARF código {GC_CODIGO} até {_dm(venc)} (último dia útil do mês seguinte ao do recebimento). Se receber em parcelas, "
+             "o imposto acompanha cada parcela.",
+             "O valor certo e o DARF saem do Programa de Ganhos de Capital da Receita (GCAP). Somam ao custo, com comprovante: ITBI, escritura, "
+             "corretagem paga na compra e reformas informadas na declaração."] + notas
+    return _res(titulo, imp, f"Imposto de {_brl(imp)} ({_pct(imp / lucro)} do lucro).", linhas, notas, vencimento=venc.isoformat())
+
+
+# ---------------------------------------------------------------- compra de imóvel, herança e doação
+
+def itbi(valor=0, aliquota=None):
+    valor = _num(valor, "Valor do imóvel")
+    if valor <= 0:
+        raise ValueError("Informe o valor do imóvel.")
+    propria = aliquota not in (None, "", 0)
+    a = _num(aliquota, "Alíquota do ITBI", 0, ITBI_MAX) if propria else ITBI_PADRAO
+    imp = round(valor * a / 100, 2)
+    return _res("Compra de imóvel (ITBI)", imp, f"ITBI de {_brl(imp)}, pago por quem compra, antes de registrar o imóvel.",
+                [("Valor do imóvel", valor), (f"ITBI ({_aliq(a)})", imp)],
+                ([] if propria else ["Usei 3%, a alíquota de São Paulo, Rio, Belo Horizonte e várias outras. Cada prefeitura tem a sua, em geral de 2% a 3%: confira a da sua cidade."])
+                + ["Se a prefeitura tiver um valor de referência maior que o da compra, ela pode cobrar sobre ele.",
+                   "Em muitas cidades a parte financiada pela casa própria (SFH) paga menos. Escritura e registro são cobrados à parte pelo cartório."],
+                selo="calculado" if propria else "estimado")
+
+
+def itcmd(uf="", tipo="heranca", valor=0, aliquota=None):
+    uf = _uf(uf)
+    _escolha(tipo, ("heranca", "doacao"), "Tipo")
+    valor = _num(valor, "Valor recebido")
+    if valor <= 0:
+        raise ValueError("Informe o valor que cada pessoa vai receber.")
+    nome = "herança" if tipo == "heranca" else "doação"
+    titulo = f"{nome.capitalize()} ({UFS[uf]})"
+    notas = ["Previdência privada (VGBL e PGBL) paga aos beneficiários na morte do titular não paga esse imposto (STF, Tema 1.214).",
+             "Imóvel paga no estado onde ele fica; dinheiro e outros bens, no estado de quem doou ou de quem faleceu."]
+    if aliquota not in (None, "", 0):
+        a = _num(aliquota, "Alíquota", 0, ITCMD_TETO)
+        imp = round(valor * a / 100, 2)
+        return _res(titulo, imp, f"Imposto de {_brl(imp)} com a alíquota de {_aliq(a)} que você informou.", [("Valor recebido", valor), (f"Imposto ({_aliq(a)})", imp)], notas)
+    if uf == "SP" and tipo == "doacao" and valor <= SP_DOACAO_ISENTA:
+        return _res(titulo, 0, f"Sem imposto: em São Paulo, doação de até {_brl(SP_DOACAO_ISENTA)} no ano é isenta.", [("Valor recebido", valor)],
+                    ["O limite soma tudo o que a mesma pessoa doou para você no ano (2.500 UFESPs de 2026). Mesmo isenta, a doação vai na declaração do imposto de renda dos dois."])
+    mn, mx = ITCMD[uf][0 if tipo == "heranca" else 1]
+    i1, i2 = round(valor * mn / 100, 2), round(valor * mx / 100, 2)
+    if mn == mx:
+        return _res(titulo, i1, f"Imposto de cerca de {_brl(i1)} ({_aliq(mn)}, alíquota única do estado).", [("Valor recebido", valor), (f"Imposto ({_aliq(mn)})", i1)],
+                    ["A lei nacional (LC 227/2026) manda cobrar mais de quem recebe mais, até 8%: estados com alíquota única precisam mudar a própria lei. "
+                     "Confira antes de assinar."] + notas)
+    return _res(titulo, i2, f"Entre {_brl(i1)} e {_brl(i2)}: o estado cobra de {_aliq(mn)} a {_aliq(mx)}, mais de quem recebe mais.",
+                [("Valor recebido", valor), (f"Com a menor alíquota ({_aliq(mn)})", i1), (f"Com a maior alíquota ({_aliq(mx)})", i2)],
+                ["Veja no site da Secretaria da Fazenda a faixa do seu valor e informe a alíquota para a conta exata. Muitos estados isentam valores pequenos ou o imóvel onde a família mora."] + notas,
+                selo="estimado", minimo=i1, maximo=i2)
+
+
+# ---------------------------------------------------------------- compras no exterior, IOF e INSS por conta própria
+
+def _remessa(v, dolar, icms, conforme, cbs):
+    usd = v / dolar
+    if conforme:
+        ii = 0.0 if usd <= II_ISENTO_USD else max(v * II_ALIQ - II_DEDUCAO_USD * dolar, 0.0)
+    else:
+        ii = v * II_ALIQ
+    novos = (v + ii) * (CBS_2027 + IBS_2027) if cbs else 0.0
+    ic = (v + ii) / (1 - icms) * icms
+    return round(ii, 2), round(novos, 2), round(ic, 2)
+
+
+def importacao(valor_usd=0, uf="", conforme=True, dolar=0, hoje=None):
+    uf, usd, dolar = _uf(uf), _num(valor_usd, "Valor da compra"), _num(dolar, "Dólar", 0.5, 100)
+    if usd <= 0:
+        raise ValueError("Informe o valor da compra em dólar, com frete e seguro.")
+    if usd > REMESSA_MAX_USD:
+        raise ValueError("Acima de US$ 3 mil a compra segue outra regra de importação: consulte a Receita ou um despachante.")
+    hoje, conforme = hoje or date.today(), _sim(conforme)
+    v, icms = round(usd * dolar, 2), 0.20 if uf in ICMS_20 else 0.17
+    com_cbs = hoje >= date(2027, 1, 1)
+    ii, novos, ic = _remessa(v, dolar, icms, conforme, com_cbs)
+    total = round(ii + novos + ic, 2)
+    linhas = [(f"Compra (dólar a {_brl(dolar)})", v), ("Imposto de importação", ii)]
+    if com_cbs:
+        linhas.append(("CBS e IBS (10,5%)", novos))
+    linhas += [(f"ICMS {_em(uf)} ({_aliq(icms * 100)})", ic), ("Total a pagar com a compra", round(v + total, 2))]
+    notas = []
+    if not com_cbs:
+        x = _remessa(v, dolar, icms, conforme, True)
+        notas.append(f"A partir de 1º de janeiro de 2027 entra também a CBS: a mesma compra pagaria cerca de {_brl(sum(x))} de imposto.")
+    notas += ["Até US$ 50 em site do Remessa Conforme (Shein, Shopee, AliExpress, Amazon e outros) o imposto de importação é zero; acima disso são 60%, com "
+              "desconto de US$ 30. O ICMS é sempre cobrado." if conforme else
+              "Site fora do Remessa Conforme paga 60% de importação em qualquer valor, na chegada da encomenda, e sem o desconto de US$ 30.",
+              "O valor inclui frete e seguro. A Receita usa o dólar do dia dela: pode dar uma pequena diferença."
+              + (" As regras de 2027 para encomendas ainda estão sendo detalhadas." if com_cbs else "")]
+    return _res("Compra em site do exterior", total, f"Imposto de {_brl(total)}: {_pct(total / v)} a mais sobre a compra de {_brl(v)}.", linhas, notas, selo="estimado")
+
+
+def iof_exterior(como="cartao", valor=0):
+    _escolha(como, IOF_EXTERIOR, "Forma de pagamento")
+    valor = _num(valor, "Valor em reais")
+    if valor <= 0:
+        raise ValueError("Informe o valor da compra em reais.")
+    nome, a = IOF_EXTERIOR[como]
+    imp = round(valor * a, 2)
+    return _res("IOF no exterior", imp, f"IOF de {_brl(imp)} ({_aliq(a * 100)}).", [(nome, valor), (f"IOF ({_aliq(a * 100)})", imp), ("Total", round(valor + imp, 2))],
+                ["Além do IOF, o banco cobra uma margem no câmbio, que costuma pesar mais que o imposto: compare o dólar usado por cada um.",
+                 "O governo pode mudar o IOF por decreto, valendo na hora."])
+
+
+def iof_emprestimo(valor=0, meses=12, juros_mes=0):
+    valor, juros = _num(valor, "Valor do empréstimo"), _num(juros_mes, "Juros por mês", 0, 100) / 100
+    if valor <= 0:
+        raise ValueError("Informe o valor do empréstimo.")
+    n = int(_num(meses, "Meses", 1, 600))
+    saldo, diario = valor, 0.0
+    parc = valor / n if not juros else valor * juros / (1 - (1 + juros) ** -n)
+    for k in range(1, n + 1):
+        amort = saldo if k == n else parc - saldo * juros  # a última parcela quita o que sobrou (sem resto de centavos)
+        saldo -= amort
+        diario += amort * min(30 * k, IOF_MAX_DIAS) * IOF_DIA
+    diario, fixo = round(diario, 2), round(valor * IOF_FIXO, 2)
+    tot = round(diario + fixo, 2)
+    return _res("IOF do empréstimo", tot, f"IOF de {_brl(tot)} ({_pct(tot / valor)} do valor), cobrado na contratação.",
+                [("Empréstimo", valor), ("IOF por dia (0,0082% ao dia, até 365 dias)", diario), ("IOF fixo (0,38%)", fixo)],
+                ["O banco costuma somar o IOF ao empréstimo, e aí ele também paga juros. O número para comparar bancos é o CET (custo efetivo total).",
+                 "Financiamento da casa própria não paga IOF. Rotativo do cartão e cheque especial pagam sobre os dias usados."])
+
+
+def inss_proprio(plano="completo", valor=0):
+    _escolha(plano, PLANOS_INSS, "Plano")
+    nome, a = PLANOS_INSS[plano]
+    informado = _num(valor, "Valor")
+    notas = [f"Valores de 2026: salário mínimo de {_brl(SALARIO_MINIMO)} e teto de {_brl(INSS_TETO)}. Em 2027 o mínimo anunciado é {_brl(SALARIO_MINIMO_2027)} (faltava o decreto)."]
+    if plano == "completo":
+        base = min(max(informado or SALARIO_MINIMO, SALARIO_MINIMO), INSS_TETO)
+        notas.insert(0, "Dá direito a se aposentar com mais de um salário mínimo, conforme o valor sobre o qual você paga.")
+    elif plano == "empresa":
+        if informado <= 0:
+            raise ValueError("Informe o valor do serviço no mês.")
+        base = min(informado, INSS_TETO)
+        notas.insert(0, "Quem recolhe é a empresa: o desconto tem de aparecer no recibo (RPA). Se recebeu menos que um salário mínimo no mês, complete a diferença.")
+    else:
+        base = SALARIO_MINIMO
+        notas.insert(0, "Aposentadoria só por idade e no valor de um salário mínimo." + (
+            " Só para quem não tem renda própria, cuida da casa e está no CadÚnico com renda familiar de até 2 salários mínimos." if plano == "baixa_renda" else ""))
+    imp = round(base * a, 2)
+    if plano != "empresa":
+        notas.append("Vence no dia 15 do mês seguinte. A guia sai no site ou no app Meu INSS.")
+    return _res("INSS por conta própria", imp, f"{_brl(imp)} por mês, {_brl(imp * 12)} por ano.", [(nome, None), ("Contribui sobre", base), (f"INSS ({_aliq(a * 100)})", imp)], notas)
+
+
+CALCULOS = {"ganho": ganho_capital, "importacao": importacao, "iof": iof_exterior, "emprestimo": iof_emprestimo, "itbi": itbi,
+            "itcmd": itcmd, "inss": inss_proprio}
+
+
+def calcular(tipo, dados):
+    """Roda uma das contas com o que veio da tela. Campo desconhecido é ignorado; valor inválido vira ValueError."""
+    if tipo not in CALCULOS:
+        raise ValueError("Conta desconhecida.")
+    fn = CALCULOS[tipo]
+    aceitos = set(fn.__code__.co_varnames[:fn.__code__.co_argcount]) - {"hoje"}
+    return fn(**{k: v for k, v in (dados or {}).items() if k in aceitos and v is not None})
+
+
+# ---------------------------------------------------------------- imposto embutido nas compras
+
+def _texto(it):
+    return contas.sem_acento(str(it.get("descricao", ""))).lower()
+
+
+def direto(it):
+    """O imposto pago direto que este gasto é (IPVA, IPTU, DARF...), ou None."""
+    t = _texto(it)
+    return next((n for n, pad in DIRETOS if re.search(pad, t)), None)
+
+
+def _janela(itens, hoje):
+    """Gastos dos últimos 12 meses (sem os futuros) e quantos meses eles cobrem (pelo menos 1)."""
+    ini = (hoje - timedelta(days=364)).isoformat()
+    xs = [i for i in itens or [] if (i.get("valor") or 0) < 0 and ini <= str(i.get("data", "")) <= hoje.isoformat()]
+    if not xs:
+        return [], 0.0
+    dias = (hoje - date.fromisoformat(min(i["data"] for i in xs)[:10])).days + 1
+    return xs, min(max(dias / (365 / 12), 1.0), 12.0)
+
+
+def embutidos(itens, hoje):
+    """Imposto embutido no que a pessoa compra, por ano, no ritmo dos gastos lançados (até 12 meses). Estimativa."""
+    xs, meses = _janela(itens, hoje)
+    g = {}
+    for it in xs:
+        if it.get("categoria") not in _GRUPOS or direto(it):
+            continue
+        regras, padrao = _GRUPOS[it["categoria"]]
+        t = _texto(it)
+        nome = next((n for pad, n in regras if re.search(pad, t)), padrao)
+        g[nome] = g.get(nome, 0.0) - float(it["valor"])
+    if not g:
+        return {"total_ano": 0.0, "gasto_ano": 0.0, "meses": 0, "grupos": []}
+    k = 12 / meses
+    grupos = [{"nome": n, "gasto_ano": round(v * k, 2), "imposto_ano": round(v * k * EMBUTIDO[n] / (100 + EMBUTIDO[n]), 2),
+               "pct_do_preco": round(EMBUTIDO[n] / (100 + EMBUTIDO[n]) * 100, 1), "pode_ser_menor": n in ICMS_REDUZIDO} for n, v in g.items()]
+    grupos.sort(key=lambda x: -x["imposto_ano"])
+    return {"total_ano": round(sum(x["imposto_ano"] for x in grupos), 2), "gasto_ano": round(sum(x["gasto_ano"] for x in grupos), 2),
+            "meses": round(meses, 1), "grupos": grupos}
+
+
+def diretos_lancados(itens, hoje):
+    xs, _ = _janela(itens, hoje)
+    out = {}
+    for it in xs:
+        n = direto(it)
+        if n and it.get("categoria") not in ("Fatura do cartão", "Investimentos"):
+            out[n] = round(out.get(n, 0.0) - float(it["valor"]), 2)
+    return out
+
+
+# ---------------------------------------------------------------- painel do ano
+
+GRUPOS = {"renda": "Sobre o que você ganha", "bens": "Sobre o que você tem", "investimentos": "Sobre os investimentos",
+          "consumo": "Embutido no que você compra"}
+
+
+def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), rf_mes=0, empresa=None, casa=False):
+    """Tudo o que a pessoa paga de imposto em um ano. Cada linha diz como foi calculada; o que não dá para saber entra em
+    `falta`. Nada é contado duas vezes: IPVA e IPTU cadastrados valem no lugar dos lançados nos gastos, e imposto pago direto
+    não entra na estimativa do embutido."""
+    ano, linhas, falta = exercicio(hoje), [], []
+    add = lambda grupo, nome, valor, selo, como, **k: linhas.append({"grupo": grupo, "nome": nome, "valor": round(valor, 2), "selo": selo, "como": como, **k})
+    pagos = diretos_lancados(itens, hoje)
+    # renda
+    clt = bool(mensal and mensal["tipo"] == "clt")
+    n = 13 if clt else 12
+    renda_ano, renda_tipo = 0.0, None
+    if anual:
+        extra = mensal["ir"] if clt else 0.0
+        add("renda", "Imposto de renda", anual["devido"] + extra, "calculado",
+            f"Declaração de {anual['ano']}, no modelo {'completo' if anual['melhor'] == 'completa' else 'simplificado'}" + (", mais o imposto do 13º." if extra else "."))
+        renda_ano, renda_tipo = anual["rendimentos"] + (mensal["bruto"] if clt else 0.0), "bruta"
+    elif mensal:
+        add("renda", "Imposto de renda", mensal["ir"] * n, "calculado",
+            f"{_brl(mensal['ir'])} por mês, 12 meses" + (" e o 13º." if clt else " (carnê-leão)."))
+        renda_ano, renda_tipo = mensal["bruto"] * n, "bruta"
+    if mensal and mensal["inss"] > 0:
+        add("renda", "INSS", mensal["inss"] * n, "calculado" if clt else "informado", f"{_brl(mensal['inss'])} por mês, 12 meses" + (" e o 13º." if clt else ".") + " Conta para a sua aposentadoria.")
+    elif pagos.get("INSS"):
+        add("renda", "INSS", pagos["INSS"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
+    if not mensal and not anual:
+        falta.append({"id": "salario", "texto": "Informe o salário para somar o imposto de renda e o INSS."})
+        if renda_mes:
+            renda_ano, renda_tipo = renda_mes * 12, "informada"
+    # bens
+    for v in cad["veiculos"]:
+        x = ipva(v, ano)
+        add("bens", f"IPVA: {v['nome']}", x["valor"], x["selo"], x["como"], nota=x["nota"], isento=x["isento"], minimo=x["minimo"], maximo=x["maximo"])
+    for im in cad["imoveis"]:
+        x = iptu(im)
+        add("bens", f"IPTU: {im['nome']}", x["valor"], x["selo"], x["como"])
+    for o in cad["outros"]:
+        add("bens", o["nome"], o["valor"], "informado", "Valor por ano que você informou.")
+    if pagos.get("IPVA") and not cad["veiculos"]:
+        add("bens", "IPVA", pagos["IPVA"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
+    if pagos.get("IPTU") and not cad["imoveis"]:
+        add("bens", "IPTU", pagos["IPTU"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
+    for nome in ("ITBI", "ITCMD", "IOF", "Licenciamento"):
+        if pagos.get(nome) and not any(contas.sem_acento(nome).lower() in contas.sem_acento(o["nome"]).lower() for o in cad["outros"]):
+            add("bens", nome, pagos[nome], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
+    if not any(x["grupo"] == "bens" for x in linhas):
+        falta.append({"id": "bens", "texto": "Cadastre o carro, a moto e a casa para somar o IPVA e o IPTU."})
+    # investimentos
+    corte = _mais_meses(hoje.replace(day=1), -11).isoformat()[:7]
+    ganhos = round(sum(m["imposto"] for m in meses_ir if corte <= m["mes"] <= hoje.isoformat()[:7]), 2)
+    if ganhos > 0:
+        add("investimentos", "Venda de ações, FIIs e ETFs", ganhos, "calculado", "Pelas vendas registradas nos últimos 12 meses.")
+    if rf_mes > 0:
+        add("investimentos", "Renda fixa", rf_mes * 12 * 0.15, "estimado", "Pelo menos 15% do que rende em um ano. Já vem descontado quando você resgata; antes de 2 anos a alíquota é maior.")
+    if pagos.get("DARF e imposto de renda") and not mensal and not anual and not ganhos:
+        add("renda", "DARF e imposto de renda", pagos["DARF e imposto de renda"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
+    if pagos.get("DAS") and not empresa:
+        add("renda", "DAS", pagos["DAS"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
+    # consumo
+    emb = embutidos(itens, hoje)
+    if emb["total_ano"] > 0:
+        add("consumo", "ICMS, PIS, Cofins, IPI e ISS nos preços", emb["total_ano"], "estimado",
+            f"Estimado pelos {_brl(emb['gasto_ano'])} de compras por ano, no ritmo " + ("do último ano." if emb["meses"] >= 11.5 else "do que você já lançou."))
+    else:
+        falta.append({"id": "gastos", "texto": "Lance os gastos do mês para estimar o imposto embutido nas compras."})
+    total = round(sum(x["valor"] for x in linhas), 2)
+    grupos = [{"id": g, "nome": t, "total": round(sum(x["valor"] for x in linhas if x["grupo"] == g), 2)} for g, t in GRUPOS.items()
+              if any(x["grupo"] == g for x in linhas)]
+    por_100 = None
+    if renda_ano > 0 and not casa and not falta:  # com algo faltando a conta sairia baixa demais: a tela pede o que falta
+        por_100 = round(total / renda_ano * 100, 1)
+    return {"ano": ano, "total_ano": total, "total_mes": round(total / 12, 2), "linhas": linhas, "grupos": grupos, "falta": falta,
+            "renda_ano": round(renda_ano, 2), "renda_tipo": renda_tipo, "por_100": por_100 if por_100 is None or por_100 <= 100 else None,
+            "embutidos": emb, "casa": bool(casa), "empresa": _da_empresa(empresa)}
+
+
+def _da_empresa(e):
+    """O imposto da empresa fica à parte: sai do caixa dela, não da renda da pessoa."""
+    if not e:
+        return None
+    if e.get("regime") == "mei" and e.get("das_mensal"):
+        return {"nome": "DAS do MEI", "valor": round(e["das_mensal"] * 12, 2), "como": f"{_brl(e['das_mensal'])} por mês."}
+    if e.get("regime") == "simples" and e.get("aliquota_efetiva") and e.get("rbt12"):
+        return {"nome": "DAS do Simples", "valor": round(e["rbt12"] * e["aliquota_efetiva"] / 100, 2),
+                "como": f"{_aliq(e['aliquota_efetiva'])} sobre {_brl(e['rbt12'])} de vendas em 12 meses."}
+    return {"nome": "Impostos da empresa", "valor": None, "como": "Veja na área da empresa."}
+
+
+# ---------------------------------------------------------------- vencimentos
+
+def _datas(venc, n, hoje):
+    """Datas das parcelas que ainda faltam. Se a data informada já passou inteira, usa o mesmo dia no ano seguinte."""
+    d = date.fromisoformat(venc)
+    base, anos = d, 0
+    while _mais_meses(base, n - 1) < hoje and anos < 200:
+        anos += 1
+        base = _mais_meses(d, 12 * anos)
+    return [(k + 1, _mais_meses(base, k)) for k in range(n) if _mais_meses(base, k) >= hoje], anos > 0
+
+
+def calendario(cad, hoje, mensal=None, darfs=(), empresa=None, contas_itens=(), dias=365):
+    """Próximos vencimentos. `na_lista` diz se já está nas contas do mês (mesmo nome e mesma data)."""
+    ja = {(c.get("nome"), c.get("vencimento")) for c in contas_itens}
+    ev, sem_data = [], []
+    def por(nome, valor, dt, aprox=False, conta=True, nota=""):
+        if dt <= hoje + timedelta(days=dias) and valor > 0:
+            ev.append({"nome": nome[:80], "valor": round(valor, 2), "data": dt.isoformat(), "aproximada": aprox, "conta": conta,
+                       "na_lista": (nome[:80], dt.isoformat()) in ja, "nota": nota})
+    grupos = ([(f"IPVA: {v['nome']}", v, lambda a, v=v: ipva(v, a)["valor"]) for v in cad["veiculos"]]
+              + [(f"IPTU: {i['nome']}", i, lambda a, i=i: iptu(i)["valor"]) for i in cad["imoveis"]]
+              + [(o["nome"], o, lambda a, o=o: o["valor"]) for o in cad["outros"]])
+    for nome, x, valor_em in grupos:
+        if not x.get("vencimento"):
+            if valor_em(exercicio(hoje)) > 0:
+                sem_data.append(nome)
+            continue
+        ds, aprox = _datas(x["vencimento"], x["parcelas"], hoje)
+        for k, d in ds:
+            total = valor_em(d.year)
+            por(nome + (f" ({k}/{x['parcelas']})" if x["parcelas"] > 1 else ""), total / x["parcelas"], d, aprox,
+                nota="Data do ano passado: confira a deste ano." if aprox else "")
+    for m in darfs:
+        por(f"DARF das vendas de {m['mes'][5:]}/{m['mes'][:4]} (código {m['codigo']})", m["darf"], date.fromisoformat(m["vencimento"]))
+    if mensal and mensal["tipo"] == "autonomo":
+        prox = _mais_meses(hoje.replace(day=1), 1)
+        if mensal["ir"] > 0:
+            por("Carnê-leão deste mês (DARF 0190)", mensal["ir"], ir.ultimo_dia_util(prox.year, prox.month))
+        if mensal["inss"] > 0:
+            por("INSS deste mês (guia do Meu INSS)", mensal["inss"], prox.replace(day=15))
+    if empresa and empresa.get("regime") in ("mei", "simples"):
+        v = empresa.get("das_mensal") or empresa.get("das_estimado_mes") or 0
+        d20 = hoje.replace(day=20)
+        por("DAS da empresa", v, d20 if hoje <= d20 else _mais_meses(d20, 1), conta=False, nota="Fica na área da empresa.")
+    ev.sort(key=lambda e: (e["data"], e["nome"]))
+    return {"itens": ev, "sem_data": sem_data}
+
+
+# ---------------------------------------------------------------- o que muda em 2027
+
+_CARTILHA = "https://www.gov.br/fazenda/pt-br/assuntos/noticias/2026/dezembro/arquivo/cartilha-cbs-perguntas-e-respostas/"
+MUDANCAS_2027 = [
+    {"titulo": "PIS e Cofins acabam e entra a CBS", "texto": "Desde 1º de janeiro. A CBS é de 10,4%, mais 0,1% do IBS, e aparece separada na nota. Ela substitui o "
+     "PIS e a Cofins, que já vinham no preço; não é um imposto a mais. O IPI vai a zero para quase tudo. ICMS e ISS só começam a cair em 2029.", "fonte": _CARTILHA},
+    {"titulo": "Comida básica sem CBS, saúde e educação com desconto", "texto": "Arroz, feijão, leite, carnes, ovos, frutas e pão francês têm alíquota zero. Saúde, educação e a "
+     "maioria dos remédios pagam 60% menos (4,16%).", "fonte": _CARTILHA},
+    {"titulo": "Dinheiro de volta para baixa renda", "texto": "Famílias no CadÚnico com até meio salário mínimo por pessoa recebem de volta toda a CBS da luz, água, esgoto, gás e "
+     "telefone e 20% da CBS das outras compras. É automático: basta pedir CPF na nota. Quem cobra taxa ou manda link de cadastro está aplicando golpe.", "fonte": _CARTILHA},
+    {"titulo": "Imposto Seletivo em 2 de fevereiro", "texto": "Incide em cigarro, bebida alcoólica, refrigerante, carro, loteria e apostas, no lugar do IPI.", "fonte": _CARTILHA},
+    {"titulo": "MEI e quem trabalha por conta", "texto": "O limite do MEI sobe de R$ 81 mil para R$ 110 mil por ano. Quem trabalha sem CNPJ em atividade de MEI e fatura menos de "
+     "R$ 55 mil por ano não paga CBS e não precisa abrir empresa.", "fonte": _CARTILHA},
+    {"titulo": "Carro com 20 anos ou mais não paga IPVA", "texto": "Vale em todos os estados para carros, caminhonetes e mistos. Motos não estão na lista.",
+     "fonte": "https://www.planalto.gov.br/ccivil_03/Constituicao/Emendas/Emc/emc137.htm"},
+    {"titulo": "Compras em sites do exterior", "texto": "A CBS passa a valer também para compras de até US$ 50. O imposto de importação continua zero até esse valor nos sites do Remessa Conforme.",
+     "fonte": "https://radardareformatributaria.com/impostos-compras-internacionais-2027-ibs-cbs/"},
+    {"titulo": "Herança e doação", "texto": "A lei nacional manda cobrar mais de quem recebe mais, até 8%. Estados com alíquota única (como São Paulo, Minas Gerais e Paraná) precisam mudar "
+     "a própria lei para aplicar.", "fonte": "https://www.seudinheiro.com/2026/financas-pessoais/mudanca-no-itcmd-em-2027-vai-deixar-o-imposto-sobre-heranca-mais-caro-veja-por-estado-mlim/"},
+]
+FONTE_EMBUTIDO = {"nome": "Siqueira, Nogueira e Luna (2021), com dados do IBGE de 2015", "url": "https://arxiv.org/abs/2107.09396"}

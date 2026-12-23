@@ -259,6 +259,7 @@ code.chave{display:inline-block;font-size:15px;letter-spacing:.06em;padding:4px 
 .modo-sw button[aria-pressed=true]{background:#fff;color:#0f172a;border-color:#fff}
 .emp-abas{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}.emp-abas button{flex:0 0 auto;border:1px solid var(--line);background:var(--sf);color:var(--ink2);border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
 .emp-abas button[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.abas-contas{margin:14px 0 0}.imp-lin{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:7px 0 0}.imp-lin>span:first-child{min-width:0;overflow-wrap:anywhere}.imp-lin b{white-space:nowrap;font-variant-numeric:tabular-nums}.imp-g{margin:16px 0}.imp-g .pill{font-size:11px;padding:1px 7px}
 .emp-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line2)}.emp-item .ds{flex:1;min-width:0}.emp-item .ds b{display:block;overflow:hidden;text-overflow:ellipsis}
 .emp-item .vl{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}.emp-item .acoes{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 @media (max-width:520px){.emp-item{flex-wrap:wrap}.emp-item .acoes{width:100%;justify-content:flex-start}}
@@ -1597,6 +1598,7 @@ function aplicarModo() {
 function go(t) {
   if (soOrg() && ABAS_INVEST.includes(t)) t = 'resumo';
   st.tab = t; rawSet('tab', t);
+  if (t === 'contas' && st.contasAba === 'impostos') { st.contasAba = 'dia'; renderContas(); }  // tocar em Contas volta ao começo da aba
   $$('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === t));
   $$('main>section').forEach(s => s.hidden = s.id !== 't-' + t);
   if (t === 'sim') { if (!st.sim && !st.simBusy) runSim(); else drawChart(); }
@@ -3007,7 +3009,7 @@ document.addEventListener('click', async e => {
   if (acao === 'casa') return abrirCasa();
   if (acao === 'empresa') return go('empresa');
   if (acao === 'planilhas') return ask({title: 'Baixar planilhas', desc: 'Arquivos CSV, que abrem no Excel e no Google Planilhas.', ok: 'Fechar', cancelar: false,
-    extraHtml: `<div class="menu-conta">${[['carteira', 'Carteira'], ['operacoes', 'Compras e vendas'], ['ir', 'Imposto de renda mês a mês'], ['gastos', 'Gastos e receitas']]
+    extraHtml: `<div class="menu-conta">${[['carteira', 'Carteira'], ['operacoes', 'Compras e vendas'], ['ir', 'Imposto de renda mês a mês'], ['impostos', 'Todos os impostos do ano'], ['gastos', 'Gastos e receitas']]
       .map(([k, l]) => `<button class="btn" type="button" data-exp="${k}">${l}</button>`).join('')}</div>`});
   if (acao === 'senha') {
     const semSenha = eu?.tem_senha === false;
@@ -3315,10 +3317,11 @@ function agendaHtml() {
     <p class="mut xs">${esc(a.aviso)} Data-com: quem tem o ativo no fim desse dia recebe; o pagamento costuma cair dias ou semanas depois.</p></div>`;
 }
 function irHtml() {
-  const x = st.ir, h = '<h2>Imposto de renda</h2>';
+  const x = st.ir, h = '<h2>Imposto de renda</h2>',
+    irTodos = '<p class="mut xs" style="margin:10px 0 0">Salário, IPVA, IPTU, venda de imóvel e os outros impostos: <button type="button" class="link" onclick="irImpostos()">ver todos os seus impostos</button></p>';
   if (!x) return `<div class="card">${h}${busy('Fazendo as contas do imposto…')}</div>`;
   if (x.err) return `<div class="card">${h}<p class="err-box">${esc(x.err)}</p></div>`;
-  if (!x.operacoes) return `<div class="card">${h}<p class="lead sm">O app calcula o imposto das vendas de ações, FIIs e ETFs mês a mês (com a isenção de vendas até R$ 20 mil por mês em ações, os prejuízos para abater e o DARF) e monta o que vai na declaração anual. Para isso, ele precisa das suas compras e vendas: importe a Negociação da B3 (botão Importar da B3) ou use “Registrei compra” e “Registrei venda” em cada ativo.</p></div>`;
+  if (!x.operacoes) return `<div class="card">${h}<p class="lead sm">O app calcula o imposto das vendas de ações, FIIs e ETFs mês a mês (com a isenção de vendas até R$ 20 mil por mês em ações, os prejuízos para abater e o DARF) e monta o que vai na declaração anual. Para isso, ele precisa das suas compras e vendas: importe a Negociação da B3 (botão Importar da B3) ou use “Registrei compra” e “Registrei venda” em cada ativo.</p>${irTodos}</div>`;
   const d = x.declaracao, NT = {comum: 'ações, ETFs e BDRs', fii: 'FIIs', day: 'day trade'};
   const preju = Object.entries(x.prejuizo_a_compensar).filter(([, v]) => v > 0);
   const meses = x.meses.filter(m => Object.values(m.vendas).some(v => v > 0) || m.darf > 0).slice(-12).reverse();
@@ -3338,7 +3341,7 @@ function irHtml() {
       ${(d.notas || []).map(t => `<p class="sm">${esc(t)}</p>`).join('')}
       <p class="mut xs">DARF pagos no ano: ${M(d.darf_pagos_no_ano)}. Os proventos vêm da planilha da B3; sem ela, ficam zerados.</p></details>
     <details id="irPlan"><summary>Planejar as vendas deste mês</summary><div id="irPlanCorpo">${irPlanHtml()}</div></details>
-    <p class="mut xs">${esc(x.aviso)}</p>
+    <p class="mut xs">${esc(x.aviso)}</p>${irTodos}
     <div class="btns"><button class="btn sm" type="button" data-exp="ir">Baixar planilha do imposto</button><button class="btn sm ghost" type="button" id="irOps">Compras e vendas registradas</button></div></div>`;
 }
 async function verOperacoes() {
@@ -3588,7 +3591,7 @@ function ligarPrev() {
 
 /* ---------- pergunte ao app (aba Resumo) ---------- */
 st.perg = {resp: null, busy: false};
-const SUG_PERG = ['Quanto posso gastar por dia até o salário?', 'Quanto gastei com mercado este mês?', 'Quanto está a fatura do cartão?', 'Tenho imposto para pagar?', 'Quais contas vencem esta semana?'];
+const SUG_PERG = ['Quanto posso gastar por dia até o salário?', 'Quanto gastei com mercado este mês?', 'Quanto está a fatura do cartão?', 'Quanto pago de imposto por ano?', 'Quais contas vencem esta semana?'];
 function pergHtml() {
   const r = st.perg.resp;
   return `<div class="card"><h2>Pergunte ao app</h2>
@@ -3798,9 +3801,16 @@ function ligarEmp() {
   });
 }
 
+const ABAS_CONTAS = [['dia', 'Contas e gastos'], ['impostos', 'Impostos']];
+const abasContas = () => `<div class="emp-abas abas-contas" role="tablist" aria-label="Contas">${ABAS_CONTAS.map(([k, l]) =>
+  `<button type="button" role="tab" data-ctab="${k}" aria-selected="${(st.contasAba || 'dia') === k}">${l}</button>`).join('')}</div>`;
+const ligarAbasContas = () => $$('[data-ctab]').forEach(b => b.onclick = () => b.dataset.ctab === 'impostos' ? irImpostos() : go('contas'));
+function irImpostos() { go('contas'); st.contasAba = 'impostos'; renderContas(); loadImpostos(); }
+
 function renderContas() {
   const el = $('#t-contas');
   if (!el) return;
+  if (st.contasAba === 'impostos') { el.innerHTML = abasContas() + impostosHtml(); ligarAbasContas(); ligarImpostos(); return; }
   if (!st.contas) { el.innerHTML = `<div class="card">${st.contasErr ? `<p class="err-box">${esc(st.contasErr)}</p>` : busy('Carregando suas contas…') + sk(4)}</div>`; return; }
   const {ano, mes} = st.mesContas, h = hojeD(), lista = contasDoMes(ano, mes);
   const total = lista.reduce((s, c) => s + c.valorMes, 0), pago = lista.filter(c => c.pago).reduce((s, c) => s + c.valorMes, 0);
@@ -3823,7 +3833,7 @@ function renderContas() {
         ${c.linha ? `<button class="btn sm" type="button" data-cp="${escRaw(c.linha)}">Copiar código</button>` : ''}
         <button class="btn sm ghost" type="button" data-ed="${c.id}">Editar</button><button class="btn sm ghost" type="button" data-rm="${c.id}">Excluir</button></div></div>`;
   };
-  el.innerHTML = `<div id="rapidoCard">${rapidoHtml()}</div><div id="prevCard">${prevHtml()}</div><div id="gastosCard">${gastosHtml()}</div><div id="cartoesCard">${cartoesHtml()}</div><div id="waCard">${waHtml()}</div>${orcamentoHtml()}<div class="card">
+  el.innerHTML = `${abasContas()}<div id="rapidoCard">${rapidoHtml()}</div><div id="prevCard">${prevHtml()}</div><div id="gastosCard">${gastosHtml()}</div><div id="cartoesCard">${cartoesHtml()}</div><div id="waCard">${waHtml()}</div>${orcamentoHtml()}<div class="card">
       <div class="mes-nav"><button class="btn" type="button" data-mes="-1" aria-label="Mês anterior">‹</button><h2>Contas de ${MESES[mes]} de ${ano}</h2><button class="btn" type="button" data-mes="1" aria-label="Próximo mês">›</button></div>
       <div class="tiles"><div class="tile"><div class="l">Total do mês</div><div class="v tn">${M(total)}</div><div class="d">${lista.length} ${lista.length === 1 ? 'conta' : 'contas'}</div></div>
         <div class="tile"><div class="l">Já pago</div><div class="v tn">${M(pago)}</div><div class="d">${(n => `${n} ${n === 1 ? 'paga' : 'pagas'}`)(lista.filter(c => c.pago).length)}</div></div>
@@ -3838,8 +3848,8 @@ function renderContas() {
     : `<div class="card"><h2>Nenhuma conta neste mês</h2><p class="lead">Cadastre as contas que você paga todo mês (luz, água, internet, aluguel, cartão…) e o app avisa antes de cada vencimento. Quatro jeitos:</p>
         <ul class="ink2" style="padding-left:18px"><li><b>Adicionar conta:</b> digite nome, valor e vencimento.</li><li><b>Ler boleto:</b> cole a linha digitável e o app descobre valor, vencimento e banco.</li>
         <li><b>Enviar PDF ou foto</b> do boleto ou da fatura.</li><li><b>Achar contas no extrato:</b> envie o extrato do banco (OFX ou CSV) e o app identifica o que se repete todo mês.</li></ul></div>`}
-    <div id="dividasCard">${dividasHtml()}</div><div id="calcCard">${calcHtml()}</div><div id="irpfCard">${irpfHtml()}</div>`;
-  ligarDividas(); if (!st.dividas) loadDividas(); ligarCalc(); ligarIrpf(); if (!st.irpf) loadIrpf();
+    <div id="dividasCard">${dividasHtml()}</div><div id="calcCard">${calcHtml()}</div>`;
+  ligarAbasContas(); ligarDividas(); if (!st.dividas) loadDividas(); ligarCalc();
   $$('[data-mes]', el).forEach(b => b.onclick = () => mudarMes(+b.dataset.mes));
   ligarGastos(); if (!st.gastos[ymG(st.mesContas)]) loadGastos();
   ligarRapido(); ligarCartoes(); if (!st.cartoes) loadCartoes(); if (!st.wa) loadWa();
@@ -3912,6 +3922,7 @@ function ligarDividas() {
 
 /* ---------- calculadora: à vista ou parcelado? ---------- */
 st.calc = {avista: '', parcelas: 10, parcela: '', hoje: 'nao', res: null};
+function renderCalc() { const el = $('#calcCard'); if (el) { el.innerHTML = calcHtml(); ligarCalc(); } }
 function calcHtml() {
   const c = st.calc, r = c.res;
   return `<div class="card"><h2>À vista ou parcelado?</h2>
@@ -3933,10 +3944,10 @@ function ligarCalc() {
     const fd = new FormData(f), c = st.calc;
     Object.assign(c, {avista: fd.get('avista'), parcelas: fd.get('parcelas'), parcela: fd.get('parcela'), hoje: fd.get('hoje')});
     const av = num(c.avista), n = parseInt(c.parcelas, 10), vp = num(c.parcela);
-    if (!(av > 0) || !(n >= 1 && n <= 120) || !(vp > 0)) { c.res = {err: 'Informe o preço à vista, as parcelas (1 a 120) e o valor de cada parcela.'}; $('#calcCard').innerHTML = calcHtml(); ligarCalc(); return; }
-    c.res = {busy: true}; $('#calcCard').innerHTML = calcHtml(); ligarCalc();
+    if (!(av > 0) || !(n >= 1 && n <= 120) || !(vp > 0)) { c.res = {err: 'Informe o preço à vista, as parcelas (1 a 120) e o valor de cada parcela.'}; renderCalc(); return; }
+    c.res = {busy: true}; renderCalc();
     try { c.res = await api('/api/calc/avista-parcelado', {avista: av, parcelas: n, valor_parcela: vp, primeira_hoje: c.hoje === 'sim'}); } catch (er) { c.res = {err: er.message}; }
-    $('#calcCard').innerHTML = calcHtml(); ligarCalc();
+    renderCalc();
   };
 }
 
@@ -4026,6 +4037,7 @@ function ligarIrpf() {
     try {
       st.irpfRes[aba] = await api(aba === 'mes' ? '/api/irpf/mensal' : '/api/irpf/anual', x);
       if (aba === 'mes') st.irpf.calc_mensal = st.irpfRes.mes; else st.irpf.calc_anual = st.irpfRes.ano;
+      loadImpostos();
     } catch (er) { st.irpfRes[aba] = {err: er.message}; }
     renderIrpf();
   };
@@ -4035,6 +4047,192 @@ function lerIrpf(f) {
   for (const [k, v] of fd.entries()) x[k] = k === 'tipo' ? v : ['dependentes', 'pessoas_educacao'].includes(k) ? (parseInt(v, 10) || (k === 'pessoas_educacao' ? 1 : 0)) : (num(v) || 0);
   return x;
 }
+
+/* ---------- todos os impostos num lugar só (aba Contas > Impostos) ---------- */
+st.imp = null; st.impCalc = {tipo: 'ganho', dados: {}, res: {}};
+let impVez = 0;  // só vale a resposta mais nova: uma leitura antiga não pode desfazer na tela o que acabou de ser salvo ou apagado
+async function loadImpostos() {
+  const vez = ++impVez;
+  let r; try { r = {...await api('/api/impostos'), err: null}; } catch (e) { r = {err: e.message}; }
+  if (vez === impVez) { st.imp = {...(st.imp || {}), ...r}; renderImpostos(); }
+}
+async function mudarImpostos(...a) { const r = await api(...a); impVez++; Object.assign(st.imp, r); renderImpostos(); }
+function renderImpostos() {  // troca só os cartões daqui: o que a pessoa está digitando no salário e na calculadora não se perde
+  const a = $('#impPainel'), b = $('#impBens'); if (!a || !b) return;
+  a.innerHTML = impPainelHtml(); b.innerHTML = impBensHtml(); ligarImpPainel();
+  const c = $('#impCalc'), m = $('#impMud');
+  if (c && !$('#impForm')) { c.innerHTML = impCalcHtml(); ligarImpCalc(); }
+  if (m && !m.innerHTML) m.innerHTML = impMudHtml();
+}
+const impostosHtml = () => `<div id="impPainel">${impPainelHtml()}</div><div id="impBens">${impBensHtml()}</div>
+  <div id="irpfCard">${irpfHtml()}</div><div id="impCalc">${impCalcHtml()}</div><div id="impMud">${impMudHtml()}</div>`;
+function ligarImpostos() { ligarImpPainel(); ligarIrpf(); if (!st.irpf) loadIrpf(); ligarImpCalc(); }
+const IMP_SELO = {calculado: '', informado: pill('', '', 'informado'), estimado: pill('warn', '', 'estimativa'), pago: pill('', '', 'dos seus gastos')};
+const impData = d => new Date(d + 'T12:00').toLocaleDateString('pt-BR');
+
+function impPainelHtml() {
+  const d = st.imp, h = '<h2>Seus impostos</h2>';
+  if (!d?.painel) return `<div class="card">${h}${d?.err ? `<p class="err-box">${esc(d.err)}</p><div class="btns"><button class="btn" type="button" id="impDeNovo">Tentar de novo</button></div>` : busy('Somando seus impostos…')}</div>`;
+  const p = d.painel, max = Math.max(...p.grupos.map(g => g.total), 1), emb = p.embutidos;
+  const botao = {salario: ['Informar o salário', 'salario'], bens: ['Cadastrar', 'bens'], gastos: ['Lançar gastos', 'gastos']};
+  const falta = p.falta.map(f => `<div class="note">${ICON.info}<div>${esc(f.texto)} <button type="button" class="link" data-impir="${botao[f.id][1]}">${botao[f.id][0]}</button></div></div>`).join('');
+  const linha = x => `<div class="imp-lin"><span>${esc(x.nome)} ${IMP_SELO[x.selo] || ''}</span><b>${x.isento ? 'isento' : M(x.valor)}</b></div>
+    <div class="gcat-d">${esc(x.como)}${x.minimo != null ? ` Pode ir de ${M(x.minimo)} a ${M(x.maximo)}.` : ''}${x.nota ? ' ' + esc(x.nota) : ''}</div>`;
+  const grupo = g => `<div class="imp-g"><div class="gcat-h"><b style="white-space:normal">${esc(g.nome)}</b><b>${M(g.total)}</b></div>
+    <div class="gbar" aria-hidden="true"><i style="width:${(g.total / max * 100).toFixed(1)}%"></i></div>${p.linhas.filter(x => x.grupo === g.id).map(linha).join('')}
+    ${g.id === 'consumo' ? `<details class="mut xs" style="margin-top:6px"><summary>Quanto de cada compra é imposto</summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Compra</th><th>Parte do preço</th><th>Imposto por ano</th></tr></thead><tbody>
+      ${emb.grupos.map(x => `<tr><td>${esc(x.nome)}${x.pode_ser_menor ? ' *' : ''}<div class="xs">de ${M(x.gasto_ano)} por ano</div></td><td>${P(x.pct_do_preco, 0, false)}</td><td>${M(x.imposto_ano)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="xs" style="margin:6px 0 0">Estimativa com a média das famílias em um estudo com dados de 2015, antes da reforma: <a href="${escRaw(d.fonte_embutido.url)}" target="_blank" rel="noopener">${esc(d.fonte_embutido.nome)}</a>. ${emb.grupos.some(x => x.pode_ser_menor) ? '* O ICMS desses itens baixou em 2022: hoje deve ser menos.' : ''}</p></details>` : ''}</div>`;
+  return `<div class="card">${h}<p class="lead sm">Quanto você paga de imposto em um ano: sobre a renda, os bens, os investimentos e o que vem embutido nas compras.</p>
+    ${p.linhas.length ? `<div class="tiles"><div class="tile main"><div class="l">Em um ano</div><div class="v tn">${M(p.total_ano)}</div><div class="d">${p.falta.length ? 'só com o que o app já sabe' : 'pelo que você informou'}</div></div>
+      <div class="tile"><div class="l">Por mês</div><div class="v tn">${M(p.total_mes)}</div><div class="d">na média</div></div>
+      ${p.por_100 != null ? `<div class="tile"><div class="l">De cada R$ 100 que você ganha</div><div class="v tn">${privado ? OCULTO : 'R$ ' + N(p.por_100, 0)}</div><div class="d">vão para impostos</div></div>` : ''}</div>` : ''}
+    ${falta}${p.grupos.map(grupo).join('')}
+    ${p.empresa ? `<div class="note">${ICON.info}<div><b>${esc(p.empresa.nome)}${p.empresa.valor != null ? ': ' + M(p.empresa.valor) + ' por ano' : ''}.</b> ${esc(p.empresa.como)} Fica fora da soma porque sai do caixa da empresa.</div></div>` : ''}
+    ${p.casa ? `<p class="mut xs" style="margin:8px 0 0">Os gastos são de toda a casa; o salário, os bens e os investimentos são só seus. Por isso o app não divide o total pela sua renda.</p>` : ''}
+    <p class="mut xs" style="margin:10px 0 0">Regras conferidas em ${impData(d.regras_de)}. O app faz a conta, mas não substitui um contador: confira o boleto ou o site do governo antes de pagar.</p>
+    ${p.linhas.length ? '<div class="btns"><button class="btn" type="button" data-exp="impostos">Baixar planilha</button></div>' : ''}</div>`;
+}
+
+function impBensHtml() {
+  const d = st.imp; if (!d?.cadastro) return '';
+  const c = d.cadastro, cal = d.calendario, abertos = cal.itens.filter(x => x.conta && !x.na_lista);
+  const itens = [...c.veiculos.map(x => ['veiculos', x, 'IPVA: ' + x.nome]), ...c.imoveis.map(x => ['imoveis', x, 'IPTU: ' + x.nome]), ...c.outros.map(x => ['outros', x, x.nome])];
+  const valor = n => d.painel.linhas.find(l => l.grupo === 'bens' && l.nome === n);
+  const bens = itens.map(([l, x, n]) => { const v = valor(n); return `<div class="emp-item"><div class="ds"><b>${esc(x.nome)}</b><span class="mut xs">${l === 'veiculos' ? `${esc(d.opcoes.veiculos[x.tipo])}${x.ano ? ' de ' + x.ano : ''}, ${esc(x.uf)}` : l === 'imoveis' ? 'IPTU' : 'Taxa do ano'}${x.vencimento ? ` · ${x.parcelas > 1 ? x.parcelas + ' parcelas a partir de ' : 'vence '}${impData(x.vencimento)}` : ' · sem vencimento'}</span></div>
+    <div class="vl"><b>${v?.isento ? 'isento' : M(v?.valor)}</b></div><div class="acoes"><button class="btn sm" type="button" data-imped="${l}:${x.id}">Editar</button><button class="btn sm" type="button" data-impdel="${l}:${x.id}" aria-label="Apagar ${esc(x.nome)}">Apagar</button></div></div>`; }).join('');
+  const venc = cal.itens.map((x, i) => `<div class="emp-item"><div class="ds"><b style="white-space:normal">${esc(x.nome)}</b><span class="mut xs">${impData(x.data)}${x.nota ? ' · ' + esc(x.nota) : ''}</span></div><div class="vl"><b>${M(x.valor)}</b></div>
+    ${!x.conta ? '' : `<div class="acoes">${x.na_lista ? pill('good', '', 'nas contas') : `<button class="btn sm" type="button" data-impconta="${i}">Pôr nas contas</button>`}</div>`}</div>`);
+  return `<div class="grid2 top"><div class="card"><h2>Carro, moto, casa e taxas</h2><p class="lead sm">Cadastre o que você tem e o app calcula o IPVA, soma o IPTU e lembra dos vencimentos.</p>${bens}
+      <div class="btns"><button class="btn" type="button" data-impnovo="carro">+ Carro</button><button class="btn" type="button" data-impnovo="moto">+ Moto</button><button class="btn" type="button" data-impnovo="imoveis">+ Casa ou terreno</button><button class="btn" type="button" data-impnovo="outros">+ Outra taxa</button></div></div>
+    <div class="card"><h2>Próximos vencimentos</h2>${venc.length ? venc.slice(0, 4).join('') + (venc.length > 4 ? `<details style="margin-top:10px"><summary class="sm">Ver mais ${venc.length - 4}</summary>${venc.slice(4).join('')}</details>` : '')
+      : '<p class="lead sm">Nada a vencer pelo que o app conhece. Informe a data do IPVA e do IPTU para eles aparecerem aqui.</p>'}
+      ${cal.sem_data.length ? `<div class="note">${ICON.info}<div>Falta a data de vencimento de: ${esc(cal.sem_data.join(', '))}. Toque em Editar para informar.</div></div>` : ''}
+      ${abertos.length > 1 ? `<div class="btns"><button class="btn primary" type="button" id="impTodas">Pôr os ${abertos.length} nas contas do mês</button></div>` : ''}
+      ${abertos.length ? '<p class="mut xs" style="margin:8px 0 0">Nas contas do mês, o app avisa antes de cada vencimento e já desconta da previsão do saldo.</p>' : ''}</div></div>`;
+}
+
+function ligarImpPainel() {
+  $('#impDeNovo')?.addEventListener('click', () => { st.imp = null; renderImpostos(); loadImpostos(); });
+  $$('[data-impir]').forEach(b => b.onclick = () => {
+    const k = b.dataset.impir;
+    if (k === 'gastos') { go('contas'); setTimeout(() => $('#rapTxt')?.focus(), 300); return; }
+    const alvo = $(k === 'salario' ? '#irpfCard' : '#impBens'); alvo?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    if (k === 'salario') setTimeout(() => $('#irpfForm input[name=bruto]')?.focus({preventScroll: true}), 500);
+  });
+  $$('[data-impnovo]').forEach(b => b.onclick = () => editarBem(['carro', 'moto'].includes(b.dataset.impnovo) ? 'veiculos' : b.dataset.impnovo, {tipo: b.dataset.impnovo}));
+  $$('[data-imped]').forEach(b => b.onclick = () => { const [l, id] = b.dataset.imped.split(':'); editarBem(l, st.imp.cadastro[l].find(x => x.id === id)); });
+  $$('[data-impdel]').forEach(b => b.onclick = async () => {
+    const [l, id] = b.dataset.impdel.split(':'), x = st.imp.cadastro[l].find(y => y.id === id);
+    if (!await ask({title: `Apagar ${x.nome}?`, desc: 'Sai do cálculo dos impostos. As contas do mês que você já criou continuam lá.', ok: 'Apagar'})) return;
+    try { await mudarImpostos(`/api/impostos/item/${l}/${id}`, null, 'DELETE'); toast('Apagado'); } catch (e) { toast(e.message); }
+  });
+  $$('[data-impconta]').forEach(b => b.onclick = () => impParaContas([st.imp.calendario.itens[+b.dataset.impconta]], b));
+  $('#impTodas')?.addEventListener('click', e => impParaContas(st.imp.calendario.itens.filter(x => x.conta && !x.na_lista), e.currentTarget));
+}
+async function impParaContas(xs, b) {
+  b.disabled = true;
+  try {
+    for (let i = 0; i < xs.length; i += 30) {  // o servidor aceita até 30 por envio
+      const r = await api('/api/contas', xs.slice(i, i + 30).map(x => ({nome: x.nome, categoria: 'Impostos', valor: x.valor, recorrente: false, dia: 0, vencimento: x.data})));
+      if (st.contas) st.contas.itens = r.itens;
+    }
+    aposMudarContas(); renderResumoContas(); toast(xs.length > 1 ? `${xs.length} contas adicionadas` : 'Conta adicionada');
+    await loadImpostos();
+  } catch (e) { b.disabled = false; toast(e.message); }
+}
+async function editarBem(lista, x = {}) {
+  const ufs = Object.entries(st.imp.opcoes.ufs), moto = x.tipo === 'moto', dinheiro = v => v ? N(v, 2) : '';
+  const comum = [{name: 'vencimento', label: 'Vencimento (ou da primeira parcela)', type: 'date', value: x.vencimento || '', hint: 'Se ainda não sabe, deixe em branco e informe depois.'},
+    {name: 'parcelas', label: 'Em quantas parcelas', mode: 'numeric', value: String(x.parcelas || 1)}];
+  const campos = {
+    veiculos: [{name: 'nome', label: 'Nome', value: x.nome || '', ph: moto ? 'Ex.: Minha moto' : 'Ex.: Meu carro'},
+      {name: 'uf', label: 'Estado da placa', type: 'select', value: x.uf || raw(U('uf')) || 'SP', options: ufs},
+      {name: 'valor', label: 'Valor na tabela FIPE', prefix: 'R$', mode: 'decimal', value: dinheiro(x.valor), hint: 'Os estados usam o valor de tabela, não o que você pagou.'},
+      {name: 'ano', label: 'Ano de fabricação', mode: 'numeric', value: x.ano ? String(x.ano) : '', ph: 'Ex.: 2019'},
+      moto ? {name: 'cc', label: 'Cilindradas', mode: 'numeric', value: x.cc ? String(x.cc) : '', ph: 'Ex.: 160', hint: 'Alguns estados não cobram de moto pequena.'}
+        : {name: 'energia', label: 'Combustível', type: 'select', value: x.energia || 'comum', options: Object.entries(st.imp.opcoes.energias)},
+      {name: 'pago', label: 'Valor do IPVA no boleto (se já tiver)', prefix: 'R$', mode: 'decimal', value: dinheiro(x.pago), hint: 'Com o boleto, o app usa ele em vez de calcular.'}, ...comum,
+      {name: 'aliquota', label: 'Alíquota do seu estado, em % (opcional)', mode: 'decimal', value: x.aliquota != null ? N(x.aliquota, 2) : '', hint: 'Só se quiser trocar a que o app usa.'}],
+    imoveis: [{name: 'nome', label: 'Nome', value: x.nome || '', ph: 'Ex.: Apartamento'},
+      {name: 'pago', label: 'Valor do IPTU no ano, pelo carnê', prefix: 'R$', mode: 'decimal', value: dinheiro(x.pago)}, ...comum,
+      {name: 'valor', label: 'Valor venal (se não tiver o carnê)', prefix: 'R$', mode: 'decimal', value: dinheiro(x.valor), hint: 'É o valor que a prefeitura dá ao imóvel. Aparece no carnê e no site dela.'},
+      {name: 'aliquota', label: 'Alíquota da prefeitura, em %', mode: 'decimal', value: x.aliquota ? N(x.aliquota, 2) : '', hint: 'Cada cidade tem a sua: aparece no carnê do ano passado.'}],
+    outros: [{name: 'nome', label: 'Nome', value: x.nome || '', ph: 'Ex.: Licenciamento, taxa de lixo'},
+      {name: 'valor', label: 'Valor por ano', prefix: 'R$', mode: 'decimal', value: dinheiro(x.valor)}, ...comum]}[lista];
+  const titulo = {veiculos: moto ? 'moto' : 'carro', imoveis: 'casa ou terreno', outros: 'taxa do ano'}[lista];
+  let erro = '';
+  for (;;) {  // recusou? reabre com o que a pessoa já digitou
+    const v = await ask({title: `${x.id ? 'Editar' : 'Cadastrar'} ${titulo}`, desc: erro, fields: campos, ok: 'Salvar',
+      validate: v => ['valor', 'pago', 'aliquota', 'ano', 'cc', 'parcelas'].some(k => v[k] && isNaN(num(v[k]))) ? 'Confira os números.'
+        : lista === 'veiculos' && !num(v.valor) && !num(v.pago) ? 'Informe o valor na tabela FIPE ou o valor do boleto.'
+        : lista === 'imoveis' && !num(v.pago) && !(num(v.valor) && num(v.aliquota)) ? 'Informe o valor do carnê, ou o valor venal e a alíquota.'
+        : lista === 'outros' && (!v.nome.trim() || !num(v.valor)) ? 'Informe o nome e o valor por ano.' : ''});
+    if (!v) return;
+    campos.forEach(f => f.value = v[f.name]);
+    const n = k => v[k] ? num(v[k]) : null;
+    const item = {...(x.id ? {id: x.id} : {}), nome: v.nome, vencimento: v.vencimento || null, parcelas: Math.round(n('parcelas') || 1), valor: n('valor'), pago: n('pago'), aliquota: n('aliquota'),
+      ...(lista === 'veiculos' ? {tipo: moto ? 'moto' : 'carro', uf: v.uf, ano: n('ano'), cc: n('cc'), energia: v.energia || 'comum'} : {})};
+    if (v.uf) rawSet(U('uf'), v.uf);
+    try { await mudarImpostos('/api/impostos/item', {lista, item}); toast('Salvo'); return; } catch (e) { erro = e.message; }
+  }
+}
+
+/* contas avulsas: uma de cada vez, com o que foi digitado guardado só na tela */
+const IMP_CALC = [['ganho', 'Vendi um imóvel ou carro'], ['importacao', 'Compra no exterior'], ['itbi', 'Compra de imóvel'], ['itcmd', 'Herança ou doação'], ['iof', 'Cartão e câmbio lá fora'], ['emprestimo', 'Empréstimo'], ['inss', 'INSS por conta própria']];
+const IMP_LEAD = {ganho: 'Quem vende por mais do que pagou deve imposto sobre o lucro, com várias isenções. Veja se é o seu caso antes de vender.',
+  importacao: 'Quanto vai custar de verdade a compra em sites como Shein, Shopee, AliExpress e Amazon.', itbi: 'O imposto da prefeitura que quem compra um imóvel paga antes de registrar.',
+  itcmd: 'O imposto do estado sobre herança e doação. A conta é por pessoa que recebe.', iof: 'O imposto sobre gastar no exterior, comprar moeda ou mandar dinheiro para fora.',
+  emprestimo: 'O IOF que entra em todo empréstimo de pessoa física.', inss: 'Para autônomo, dona ou dono de casa, estudante e quem mais quiser contribuir por conta própria.'};
+const impSel = (nome, rotulo, ops, v, ajuda = '') => `<label class="fld"><span>${rotulo}${ajuda ? ` <small>${ajuda}</small>` : ''}</span><div class="inp"><select name="${nome}">${ops.map(([k, t]) => `<option value="${k}" ${String(v ?? '') === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>`;
+const impDt = (nome, rotulo, v, ajuda = '') => `<label class="fld"><span>${rotulo}${ajuda ? ` <small>${ajuda}</small>` : ''}</span><div class="inp"><input name="${nome}" type="date" value="${escRaw(v || '')}"></div></label>`;
+function impCampos(t, d) {
+  const o = st.imp.opcoes, uf = impSel('uf', 'Estado', Object.entries(o.ufs), d.uf || raw(U('uf')) || 'SP');
+  if (t === 'ganho') { const im = (d.bem || 'imovel') === 'imovel';
+    return impSel('bem', 'O que vendeu', Object.entries(o.bens), d.bem || 'imovel') + irCampo('venda', 'Valor da venda', d.venda) + impDt('data_venda', 'Data da venda', d.data_venda || isoLocal(hojeD()))
+      + irCampo('corretagem', 'Corretagem paga por você', d.corretagem) + irCampo('compra', 'Valor que pagou', d.compra) + impDt('data_compra', 'Data da compra', d.data_compra, im ? '' : 'opcional')
+      + irCampo('custos', 'Gastos que somam ao custo', d.custos, '0,00', im ? 'ITBI, escritura e reforma, com nota' : 'com nota')
+      + (im ? impSel('unico', 'Era seu único imóvel?', [['nao', 'Não'], ['sim', 'Sim, e não vendi outro em 5 anos']], d.unico || 'nao') + irCampo('reinveste', 'Vai comprar outro residencial?', d.reinveste, '0,00', 'quanto vai usar, em até 180 dias') : ''); }
+  if (t === 'importacao') return irCampo('valor_usd', 'Compra com frete e seguro', d.valor_usd, '50,00', '', 'US$') + uf
+    + impSel('conforme', 'O site é do Remessa Conforme?', [['sim', 'Sim (Shein, Shopee, AliExpress, Amazon…)'], ['nao', 'Não ou não sei']], d.conforme || 'sim') + irCampo('dolar', 'Dólar', d.dolar, 'de hoje', 'opcional');
+  if (t === 'itbi') return irCampo('valor', 'Valor do imóvel', d.valor, '400.000,00') + irCampo('aliquota', 'Alíquota da cidade', d.aliquota, '3', 'se souber', '%');
+  if (t === 'itcmd') return impSel('tipo', 'É herança ou doação?', [['heranca', 'Herança'], ['doacao', 'Doação em vida']], d.tipo || 'heranca') + uf + irCampo('valor', 'Quanto cada pessoa recebe', d.valor, '100.000,00') + irCampo('aliquota', 'Alíquota', d.aliquota, '4', 'se souber', '%');
+  if (t === 'iof') return impSel('como', 'Como vai pagar', Object.entries(o.iof), d.como || 'cartao') + irCampo('valor', 'Valor em reais', d.valor, '1.000,00');
+  if (t === 'emprestimo') return irCampo('valor', 'Valor do empréstimo', d.valor, '10.000,00') + irCampo('meses', 'Parcelas mensais', d.meses, '12', '', '') + irCampo('juros_mes', 'Juros por mês', d.juros_mes, '2', 'se souber', '%');
+  const pl = d.plano || 'completo';
+  return impSel('plano', 'Plano', Object.entries(o.inss), pl) + (pl === 'completo' ? irCampo('valor', 'Contribuir sobre quanto por mês', d.valor, '1.621,00', 'do salário mínimo ao teto') : pl === 'empresa' ? irCampo('valor', 'Valor do serviço no mês', d.valor, '3.000,00') : '');
+}
+function impCalcHtml() {
+  if (!st.imp?.opcoes) return '';
+  const {tipo: t, dados, res} = st.impCalc, r = res[t];
+  return `<div class="card"><h2>Calcular um imposto</h2><p class="lead sm">Contas para uma situação específica. O que você digita aqui não fica guardado.</p>
+    <div class="chips" role="group" aria-label="Qual imposto">${IMP_CALC.map(([k, l]) => `<button type="button" data-impt="${k}" aria-pressed="${t === k}">${l}</button>`).join('')}</div>
+    <p class="mut sm" style="margin:10px 0 0">${IMP_LEAD[t]}</p>
+    <form id="impForm" class="rf-form" novalidate>${impCampos(t, dados[t] || {})}<div class="btns"><button class="btn primary" type="submit">Calcular</button></div></form>
+    <div aria-live="polite">${r?.busy ? busy('Calculando…') : r?.err ? `<p class="err-box">${esc(r.err)}</p>` : r ? `
+      <div class="note ${r.valor > 0 ? '' : 'good'}">${r.valor > 0 ? ICON.info : ICON.check}<div><b>${esc(r.resumo)}</b>${r.selo === 'estimado' ? ' ' + IMP_SELO.estimado : ''}</div></div>
+      <div class="tbl-wrap"><table class="tbl"><tbody>${r.linhas.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v == null ? '' : v < 0 ? '−' + M(-v) : M(v)}</td></tr>`).join('')}</tbody></table></div>
+      ${r.notas.map(n => `<p class="mut xs" style="margin:6px 0 0">${esc(n)}</p>`).join('')}
+      ${r.vencimento && r.vencimento >= isoLocal(hojeD()) ? '<div class="btns"><button class="btn" type="button" id="impDarf">Pôr esse DARF nas contas do mês</button></div>' : ''}` : ''}</div></div>`;
+}
+function ligarImpCalc() {
+  const el = $('#impCalc'), f = $('#impForm'); if (!el || !f) return;
+  const c = st.impCalc, render = () => { el.innerHTML = impCalcHtml(); ligarImpCalc(); };
+  const ler = () => { const x = {}; for (const [k, v] of new FormData(f).entries()) x[k] = f.elements[k].tagName === 'SELECT' || f.elements[k].type === 'date' ? v : v.trim() ? num(v) : null; return x; };
+  $$('[data-impt]', el).forEach(b => b.onclick = () => { c.dados[c.tipo] = ler(); c.tipo = b.dataset.impt; render(); });
+  $$('select[name=bem],select[name=plano]', f).forEach(x => x.onchange = () => { c.dados[c.tipo] = {...c.dados[c.tipo], ...ler()}; delete c.res[c.tipo]; render(); });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const t = c.tipo, x = c.dados[t] = ler();
+    if (Object.values(x).some(v => typeof v === 'number' && isNaN(v))) { c.res[t] = {err: 'Confira os números.'}; render(); return; }
+    if (x.uf) rawSet(U('uf'), x.uf);
+    c.res[t] = {busy: true}; render();
+    try { c.res[t] = await api('/api/impostos/calcular', {tipo: t, dados: x}); } catch (er) { c.res[t] = {err: er.message}; }
+    if ($('#impCalc')) { $('#impCalc').innerHTML = impCalcHtml(); ligarImpCalc(); }
+  };
+  $('#impDarf')?.addEventListener('click', () => { const r = c.res[c.tipo]; editarConta({nome: `DARF 4600: ${r.titulo.toLowerCase()}`, valor: r.valor, vencimento: r.vencimento, recorrente: false, categoria: 'Impostos'}); });
+}
+const impMudHtml = () => !st.imp?.mudancas ? '' : `<div class="card"><h2>O que muda nos impostos em 2027</h2>${st.imp.mudancas.map(m => `<details style="margin-top:10px"><summary>${esc(m.titulo)}</summary><p class="sm" style="margin:6px 0 10px">${esc(m.texto)} <a href="${escRaw(m.fonte)}" target="_blank" rel="noopener">Fonte</a></p></details>`).join('')}</div>`;
 
 async function editarConta(c = {}) {
   const h = hojeD();

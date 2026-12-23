@@ -348,6 +348,24 @@ fora do app. Cada falha virou uma regra conferida em `testes/test_rigor.py` (fun
 só caixa, FIIs com prefixado) contra as cotações de verdade, com os preços conferidos direto no Yahoo, cotas inteiras,
 valor = cotas x preço e os textos de imposto.
 
+## Todos os impostos num lugar só (23/12/2026)
+
+A aba Contas ganhou a parte **Impostos** (`impostos.py`), que soma tudo o que a pessoa paga em um ano:
+
+- **Painel do ano:** imposto de renda e INSS do salário, IPVA, IPTU e outras taxas, imposto dos investimentos e o que vem
+  embutido no preço das compras, com o total por ano, por mês e de cada R$ 100 da renda. Cada linha diz como foi calculada
+  e se é estimativa. Nada conta duas vezes (o IPVA cadastrado vale no lugar do lançado nos gastos) e o app pede o que falta
+  em vez de mostrar um número baixo demais. O DAS da empresa aparece à parte.
+- **Carro, moto, casa e taxas:** IPVA pelas regras do estado (idade, elétrico, moto pequena, faixa de valor), IPTU pelo carnê
+  ou pelo valor venal. Os vencimentos, com parcelas, viram contas do mês com um toque, e o app avisa antes.
+- **Contas avulsas:** venda de imóvel ou carro (isenções de R$ 440 mil e R$ 35 mil, compra de outro imóvel em 180 dias,
+  redução pelo tempo e DARF 4600), compra em site do exterior (2026 e, a partir de janeiro, com a CBS), ITBI, herança e
+  doação, IOF do cartão lá fora e de empréstimo, INSS por conta própria. O que é digitado nessas contas não é guardado.
+- **O que muda em 2027:** CBS, Imposto Seletivo, cashback, MEI, IPVA de carros com 20 anos e compras no exterior, com a fonte.
+- **Limites, ditos na tela:** onde as fontes divergem ou o estado cobra por faixa, a conta sai como faixa e pede para conferir;
+  o embutido usa a média das famílias em um estudo com dados de 2015; as tabelas de INSS e IR de 2027 ainda não saíram. As
+  fontes e datas estão no topo do `impostos.py`; `testes/test_impostos.py` usa os exemplos publicados por elas.
+
 ## Imposto de renda do salário, senha do app (PIN) e casa compartilhada (08/12/2026)
 
 - **Imposto de renda do salário** (`irpf.py`, aba Contas): com o salário bruto, o app mostra o INSS, o IR retido e o

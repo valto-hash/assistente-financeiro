@@ -274,16 +274,37 @@ def responder_regras(pergunta, ctx):
                           + (f", vence {_dia(date.fromisoformat(at['vencimento']))}" if at and at.get("vencimento") else "")
                           + (f"; parcelas já compradas para os próximos meses: {_brl(futuras)}" if futuras else ""))
         return ". ".join(partes) + ".", "cartao"
-    if re.search(r"imposto|darf|\bir\b|receita federal|isen", p):
-        if not ir:
-            return "Ainda não há compras e vendas registradas para calcular o imposto.", "imposto"
-        t = []
+    if re.search(r"imposto|tribut|darf|\bir\b|receita federal|isen|ipva|iptu", p):
+        todos = ctx.get("impostos") or {}
+        if re.search(r"por ano|no ano|ao ano|por mes|no total|ao todo|tudo|todos|embutid|quanto (eu )?(ja )?(pago|gasto|paguei)|carga", p) and todos.get("linhas"):
+            t = f"Pelo que o app conhece, você paga cerca de {_brl(todos['total_ano'])} de imposto por ano ({_brl(todos['total_mes'])} por mês)."
+            maiores = sorted((x for x in todos["linhas"] if x["valor"] > 0), key=lambda x: -x["valor"])[:4]
+            t += " Os maiores: " + "; ".join(f"{x['nome']} {_brl(x['valor'])}" + (" (estimativa)" if x["selo"] == "estimado" else "") for x in maiores) + "."
+            return t + (" Ainda falta: " + " ".join(todos["falta"]) if todos.get("falta") else "") + " Veja a conta de cada um em Contas, na parte Impostos.", "imposto"
+        prox = [x for x in todos.get("proximos") or [] if not x["nome"].startswith("DARF das vendas")]  # esses DARFs saem logo abaixo
+        bem = next((n for n in ("ipva", "iptu") if n in p), None)
+        if bem:
+            prox = [x for x in prox if bem in x["nome"].lower()]
+            if not prox:
+                linhas = [x for x in todos.get("linhas") or [] if bem in x["nome"].lower()]
+                return (("; ".join(f"{x['nome']}: {_brl(x['valor'])} no ano" for x in linhas) + ". Informe o vencimento em Contas, na parte Impostos, para o app lembrar.") if linhas else
+                        f"Cadastre {'o carro ou a moto' if bem == 'ipva' else 'a casa'} em Contas, na parte Impostos, para o app calcular o {bem.upper()}."), "imposto"
+        pagar = ("A vencer: " + "; ".join(f"{x['nome']} {_brl(x['valor'])} em {date.fromisoformat(x['data']).strftime('%d/%m/%Y')}" for x in prox[:4]) + ".") if prox else ""
+        if bem:
+            return pagar, "imposto"
+        if not ir and not prox:
+            return "Ainda não há nada para calcular. Em Contas, na parte Impostos, informe o salário, o carro e a casa; as vendas de ações entram sozinhas.", "imposto"
+        t = [pagar] if pagar else []
         for m in ir.get("a_pagar", []):
             t.append(f"Há um DARF de {_brl(m['darf'])} pelas vendas de {_mes_nome(m['mes'])}, a pagar até {date.fromisoformat(m['vencimento']).strftime('%d/%m/%Y')}.")
         pl = ir.get("plano") or {}
         if pl.get("folga_isencao") is not None:
             t.append(f"Neste mês você vendeu {_brl(pl['vendas_acoes_mes'])} em ações; ainda dá para vender {_brl(pl['folga_isencao'])} sem imposto sobre o lucro das ações.")
-        return " ".join(t) or "Nenhum DARF a pagar pelas operações que o app conhece.", "imposto"
+        if not t:
+            t.append("Nenhum DARF a pagar pelas operações que o app conhece.")
+        if not re.search(r"vend", p) and not any(re.match("IPVA|IPTU", x["nome"]) for x in todos.get("linhas") or []):
+            t.append("Se tiver carro, moto ou casa, cadastre em Contas, na parte Impostos, para o app calcular e lembrar do IPVA e do IPTU.")
+        return " ".join(t), "imposto"
     if re.search(r"conta|boleto|venc|pagar", p) and cont:
         t = "; ".join(f"{c['nome']} {_brl(c['valor'])} em {_dia(date.fromisoformat(c['data']))}" for c in cont[:6])
         return f"Contas a vencer nos próximos dias: {t}.", "contas"
@@ -319,7 +340,7 @@ def responder_regras(pergunta, ctx):
 
 
 SUGESTOES = ["Quanto posso gastar por dia até o salário?", "Quanto gastei com mercado este mês?", "Quanto está a fatura do cartão?",
-             "Tenho imposto para pagar?", "Minha reserva de emergência está completa?", "Quais contas vencem esta semana?"]
+             "Tenho imposto para pagar?", "Quanto pago de imposto por ano?", "Minha reserva de emergência está completa?", "Quais contas vencem esta semana?"]
 
 
 def responder(pergunta, ctx, ask_json=None):
