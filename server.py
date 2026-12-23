@@ -3200,7 +3200,8 @@ def impostos_da_pessoa(uid):
     ap = parte(lambda: irmod.apurar(irmod.todas(uid, _b3(uid).get("movs", []))), {"meses": []})
     empresa_ = parte(lambda: emp.impostos(emp.ler(uid), hoje)) if emp.tem_empresa(uid) else None
     painel = impostos.painel(cad, gmod.ler(dono)["itens"], hoje, mensal, anual, orcamento(dono)["renda_mensal"], ap["meses"],
-                             parte(lambda: _rf_tributada_mes(uid), 0), empresa_, casa.resumo(uid)["ativa"])
+                             parte(lambda: _rf_tributada_mes(uid), 0), empresa_, casa.resumo(uid)["ativa"],
+                             inss_ano=x["anual"].get("inss") or 0)
     darfs = [m for m in ap["meses"] if m["darf"] > 0 and m["vencimento"] >= hoje.isoformat()]
     return {"painel": painel, "calendario": impostos.calendario(cad, hoje, mensal, darfs, empresa_, itens_contas(dono)), "cadastro": cad}
 

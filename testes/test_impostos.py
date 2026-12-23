@@ -118,6 +118,8 @@ ok(impostos.painel(cad, itens, HOJE, irpf.mensal(6000), None, 0, casa=True)["por
 an = irpf.anual(80000)
 p2 = impostos.painel(cad, [], HOJE, irpf.mensal(6000), an, 0)
 ok(next(x["valor"] for x in p2["linhas"] if x["nome"] == "Imposto de renda") == round(an["devido"] + 385.10, 2), "com a declaração anual, vale ela mais o 13º (nunca as duas somadas)")
+so_ano = {x["nome"]: x["valor"] for x in impostos.painel(cad, [], HOJE, None, an, inss_ano=9000)["linhas"] if x["grupo"] == "renda"}
+ok(so_ano == {"Imposto de renda": an["devido"], "INSS": 9000}, "só com a declaração anual, o INSS informado nela entra na soma")
 p3 = impostos.painel(vazio, [], HOJE, meses_ir=[{"mes": "2026-11", "imposto": 100.0}, {"mes": "2025-12", "imposto": 999.0}], rf_mes=100)
 inv = {x["nome"]: x["valor"] for x in p3["linhas"]}
 ok(inv == {"Venda de ações, FIIs e ETFs": 100, "Renda fixa": 180}, "ações: só os últimos 12 meses; renda fixa: 15% do que rende")
@@ -218,5 +220,8 @@ ok(rb["cadastro"]["veiculos"] == [] and any(x["grupo"] == "consumo" for x in rb[
 ok("impostos" in server.usuarios.COLECOES_DO_USUARIO and "impostos" not in casa.COMPARTILHADO, "o cadastro some junto com a conta e não vai para a casa")
 ok(c.delete(f"/api/impostos/item/veiculos/{vid}", headers=H).json()["cadastro"]["veiculos"] == [], "apagar")
 ok(all(m["fonte"].startswith("https://") and m["texto"] for m in impostos.MUDANCAS_2027), "cada mudança de 2027 tem fonte")
+
+c.post("/api/irpf/anual", headers=H2, json={"rendimentos": 90000, "inss": 8000})
+ok(any(x["nome"] == "INSS" and x["valor"] == 8000 for x in c.get("/api/impostos", headers=H2).json()["painel"]["linhas"]), "o mesmo pela API")
 
 print("\n" + ("TUDO OK" if not falhas else f"{len(falhas)} FALHA(S): " + "; ".join(falhas)))

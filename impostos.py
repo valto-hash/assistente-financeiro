@@ -642,7 +642,7 @@ GRUPOS = {"renda": "Sobre o que você ganha", "bens": "Sobre o que você tem", "
           "consumo": "Embutido no que você compra"}
 
 
-def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), rf_mes=0, empresa=None, casa=False):
+def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), rf_mes=0, empresa=None, casa=False, inss_ano=0):
     """Tudo o que a pessoa paga de imposto em um ano. Cada linha diz como foi calculada; o que não dá para saber entra em
     `falta`. Nada é contado duas vezes: IPVA e IPTU cadastrados valem no lugar dos lançados nos gastos, e imposto pago direto
     não entra na estimativa do embutido."""
@@ -664,6 +664,8 @@ def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), 
         renda_ano, renda_tipo = mensal["bruto"] * n, "bruta"
     if mensal and mensal["inss"] > 0:
         add("renda", "INSS", mensal["inss"] * n, "calculado" if clt else "informado", f"{_brl(mensal['inss'])} por mês, 12 meses" + (" e o 13º." if clt else ".") + " Conta para a sua aposentadoria.")
+    elif not mensal and anual and inss_ano:
+        add("renda", "INSS", inss_ano, "informado", "O INSS do ano que você informou na declaração. Conta para a sua aposentadoria.")
     elif pagos.get("INSS"):
         add("renda", "INSS", pagos["INSS"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
     if not mensal and not anual:
