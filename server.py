@@ -37,6 +37,7 @@ import ir as irmod
 import rendafixa
 import dividas
 import irpf
+import impostos
 import casa
 import memoria
 import referencias
@@ -2754,6 +2755,14 @@ def contexto_pessoa(uid):
             ctx["imposto"]["plano"] = {k: pl[k] for k in ("vendas_acoes_mes", "folga_isencao", "imposto_do_mes")}
     except Exception as e:
         print("contexto: imposto indisponível:", repr(e)[:150], flush=True)
+    try:  # tudo o que a pessoa paga de imposto (mesma conta da tela Impostos)
+        x = impostos_da_pessoa(uid)
+        p = x["painel"]
+        ctx["impostos"] = {"total_ano": p["total_ano"], "total_mes": p["total_mes"], "por_100": p["por_100"], "falta": [f["texto"] for f in p["falta"]],
+                           "linhas": [{k: y[k] for k in ("nome", "valor", "selo")} for y in p["linhas"]],
+                           "proximos": [{k: y[k] for k in ("nome", "valor", "data")} for y in x["calendario"]["itens"][:8]]}
+    except Exception as e:
+        print("contexto: impostos indisponíveis:", repr(e)[:150], flush=True)
     return ctx
 
 
@@ -3158,6 +3167,89 @@ def irpf_anual(r: IrAnualReq, req: Request, authorization: str = Header("")):
     return out
 
 
+# ---------------------------------------------------------------- todos os impostos num lugar só
+
+class ImpostoCalcReq(BaseModel):
+    tipo: str
+    dados: dict = {}
+
+
+class ImpostoItemReq(BaseModel):
+    lista: str
+    item: dict = {}
+
+
+def _rf_tributada_mes(uid):
+    """Quanto a renda fixa que paga imposto rende por mês (LCI, LCA e poupança ficam de fora)."""
+    pos = (((armazem.ler("carteira", uid) or {}).get("dados")) or {}).get("pos") or {}
+    xs = [rf(t, Pos(saldo=p.get("saldo") or 0, pct=p.get("pct") or 100)) for t, p in pos.items() if t in RF and (p.get("saldo") or 0) > 0]
+    return round(sum(a["rend_mes"] or 0 for a in xs if not a["isento"]), 2)
+
+
+def impostos_da_pessoa(uid):
+    """Painel do ano e vencimentos. Salário, bens, ações e empresa são da pessoa; os gastos e as contas do mês, da casa.
+    Uma parte que falha (cotação fora do ar, por exemplo) não derruba as outras."""
+    def parte(fn, padrao=None):
+        try:
+            return fn()
+        except Exception as e:
+            print("impostos: parte indisponível:", repr(e)[:150], flush=True)
+            return padrao
+    hoje, dono, cad, x = date.today(), casa.dono(uid), impostos.ler(uid), irpf.ler(uid)
+    mensal, anual = _irpf_calc(irpf.mensal, x["mensal"]), _irpf_calc(irpf.anual, x["anual"])
+    ap = parte(lambda: irmod.apurar(irmod.todas(uid, _b3(uid).get("movs", []))), {"meses": []})
+    empresa_ = parte(lambda: emp.impostos(emp.ler(uid), hoje)) if emp.tem_empresa(uid) else None
+    painel = impostos.painel(cad, gmod.ler(dono)["itens"], hoje, mensal, anual, orcamento(dono)["renda_mensal"], ap["meses"],
+                             parte(lambda: _rf_tributada_mes(uid), 0), empresa_, casa.resumo(uid)["ativa"],
+                             inss_ano=x["anual"].get("inss") or 0)
+    darfs = [m for m in ap["meses"] if m["darf"] > 0 and m["vencimento"] >= hoje.isoformat()]
+    return {"painel": painel, "calendario": impostos.calendario(cad, hoje, mensal, darfs, empresa_, itens_contas(dono)), "cadastro": cad}
+
+
+@app.get("/api/impostos")
+def impostos_ver(req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    return {**impostos_da_pessoa(uid), "mudancas": impostos.MUDANCAS_2027, "fonte_embutido": impostos.FONTE_EMBUTIDO, "regras_de": impostos.REGRAS_DE,
+            "opcoes": {"ufs": impostos.UFS, "veiculos": impostos.TIPOS_VEICULO, "energias": impostos.ENERGIAS, "bens": impostos.BENS,
+                       "inss": {k: v[0] for k, v in impostos.PLANOS_INSS.items()}, "iof": {k: v[0] for k, v in impostos.IOF_EXTERIOR.items()}}}
+
+
+@app.post("/api/impostos/item")
+def impostos_item(r: ImpostoItemReq, req: Request, authorization: str = Header("")):
+    """Cadastra ou altera um carro, um imóvel ou outra taxa do ano."""
+    uid = auth(req, authorization)
+    try:
+        impostos.salvar_item(uid, r.lista, r.item)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return impostos_da_pessoa(uid)
+
+
+@app.delete("/api/impostos/item/{lista}/{iid}")
+def impostos_item_apagar(lista: str, iid: str, req: Request, authorization: str = Header("")):
+    uid = auth(req, authorization)
+    try:
+        impostos.apagar_item(uid, lista, iid)
+    except KeyError:
+        raise HTTPException(404, "Esse item já não existe.")
+    return impostos_da_pessoa(uid)
+
+
+@app.post("/api/impostos/calcular")
+def impostos_calcular(r: ImpostoCalcReq, req: Request, authorization: str = Header("")):
+    """Contas avulsas (venda de imóvel, compra no exterior, IOF...). Nada do que é digitado aqui fica guardado."""
+    auth(req, authorization)
+    dados = dict(r.dados)
+    if r.tipo == "importacao" and not dados.get("dolar"):
+        dados["dolar"] = _seguro(usd_brl)
+        if not dados["dolar"]:
+            raise HTTPException(400, "Não consegui buscar o dólar agora: informe a cotação.")
+    try:
+        return impostos.calcular(r.tipo, dados)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/rendafixa/vencimentos")
 def rf_vencimentos(req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
@@ -3196,6 +3288,10 @@ def exportar(tipo: str, req: Request, authorization: str = Header("")):
         txt = _csv([[i["vencimento"], i.get("pago_em") or "", "entrada" if i["tipo"] == "entrada" else "saída", i["descricao"], i["categoria"],
                      i.get("contraparte", ""), i["valor"]] for i in its],
                    ["vencimento", "pago_ou_recebido_em", "tipo", "descricao", "categoria", "cliente_ou_fornecedor", "valor_rs"])
+    elif tipo == "impostos":
+        p = impostos_da_pessoa(uid)["painel"]
+        txt = _csv([[impostos.GRUPOS[l["grupo"]], l["nome"], l["valor"], l["selo"], l["como"]] for l in p["linhas"]] + [["", "Total do ano", p["total_ano"], "", ""]],
+                   ["grupo", "imposto", "valor_ano_rs", "tipo_de_conta", "como_foi_calculado"])
     elif tipo == "gastos":
         txt = _csv([[g["data"], g["descricao"], g["valor"], g.get("categoria", ""), g.get("parcela", "")]
                     for g in gmod.ler(casa.dono(uid))["itens"]], ["data", "descricao", "valor_rs", "categoria", "parcela"])

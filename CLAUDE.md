@@ -36,6 +36,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `rendafixa.py` | Comparador de renda fixa líquido (IOF antes de 30 dias, IR, custódia sobre o saldo, prazo mínimo de LCI/LCA) e vencimentos |
 | `dividas.py` | Dívidas e empréstimos: plano de quitação (avalanche x bola de neve) e a conta à vista x parcelado |
 | `irpf.py` | Imposto de renda do salário (INSS, IR retido, redução da Lei 15.270 para até R$ 5 mil, carnê-leão) e declaração anual (completa x simplificada) |
+| `impostos.py` | Todos os impostos da pessoa (aba Contas > Impostos): painel do ano, vencimentos, IPVA, IPTU, venda de bens, ITBI, ITCMD, compras no exterior, IOF, INSS por conta própria e o imposto embutido nas compras |
 | `casa.py` | Casa compartilhada: convite por código e `casa.dono(uid)`, de quem são os gastos, cartões, contas do mês, orçamento, dívidas e saldo conferido |
 | `fundamentos.py` | Indicadores de balanço e ranking (série de balanços do Yahoo e informe mensal dos FIIs na CVM, com conferências) |
 | `gastos.py`, `contas.py` | Gastos por categoria, lançamento por frase (também pelo WhatsApp), cartões e faturas, contas do mês, boletos, extratos |
@@ -143,6 +144,12 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 - Imposto de renda do salário (`irpf.py`): tabelas do ano em constantes no topo (INSS, mensal, anual, `REDUCAO_MES`,
   `REDUCAO_ANO`, simplificado). A redução da Lei 15.270 usa o rendimento tributável bruto. Mudou a tabela, mude as
   constantes e `testes/test_irpf.py`.
+- Todos os impostos (`impostos.py`): alíquotas em constantes no topo, com a fonte e a data (`REGRAS_DE`, que aparece na tela).
+  Onde as fontes ou a lei do estado dão mais de um valor, guarde a faixa (menor e maior) e mostre como estimativa: nunca um
+  valor exato inventado. A alíquota ou o boleto da pessoa vencem a tabela. `painel` não pode contar nada em dobro: bem
+  cadastrado vale no lugar do lançado nos gastos, e imposto pago direto (`DIRETOS`) não entra no embutido. Cadastro é da
+  pessoa (`uid`); gastos e contas do mês são da casa. Em janeiro, revise: INSS por conta própria (salário mínimo), IPVA,
+  UFESP e as regras de encomenda com a CBS. Mudou a tabela, mude `testes/test_impostos.py`.
 - Casa compartilhada (`casa.py`): rota nova que lê ou grava gastos, cartões, contas do mês, finanças, dívidas ou saldo
   conferido usa `casa.dono(uid)`; carteira, IR, empresa, plano e PIN usam o `uid` da pessoa. Coleção nova da casa entra em
   `casa.COMPARTILHADO`. Coleção nova por pessoa entra em `usuarios.COLECOES_DO_USUARIO` (senão fica para trás ao apagar a
