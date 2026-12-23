@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY *.py index.html ./
+COPY *.py *.json index.html ./
 COPY static ./static
 # roda sem ser root; /dados é onde ficam os arquivos se você não usar PostgreSQL (monte um volume aí)
 RUN useradd --create-home app && mkdir -p /dados && chown app /dados

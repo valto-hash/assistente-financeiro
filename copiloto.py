@@ -274,8 +274,18 @@ def responder_regras(pergunta, ctx):
                           + (f", vence {_dia(date.fromisoformat(at['vencimento']))}" if at and at.get("vencimento") else "")
                           + (f"; parcelas já compradas para os próximos meses: {_brl(futuras)}" if futuras else ""))
         return ". ".join(partes) + ".", "cartao"
-    if re.search(r"imposto|tribut|darf|\bir\b|receita federal|isen|ipva|iptu", p):
+    if re.search(r"imposto|tribut|darf|\bir\b|receita federal|isen|ipva|iptu|itbi|itcmd|\bicms\b", p):
         todos = ctx.get("impostos") or {}
+        qual = ("itbi" if re.search(r"itbi|comprar? (um |uma |de )?(imovel|casa|apartamento)", p) else "itcmd" if re.search(r"itcmd|heranca|doacao", p)
+                else "icms" if re.search(r"\bicms\b", p) else "ipva" if re.search(r"ipva", p) and re.search(r"aliquota|meu estado|quanto (e|cobra)", p) else None)
+        if qual:  # quanto o estado e a cidade da pessoa cobram
+            o = todos.get("onde_mora")
+            if not o:
+                return "Isso muda conforme o estado e a cidade. Escolha onde você mora em Contas, na parte Impostos, e eu respondo com a alíquota de lá.", "imposto"
+            x = next(a for a in o["aliquotas"] if a["id"] == qual)
+            onde = o["uf"] if qual != "itbi" else f"{o['cidade']}, {o['uf']}"
+            conf = {"lei": "", "fontes": "", "faixa": " Há mais de um valor: confira no site oficial."}.get(x["selo"], " Confirme no site da prefeitura.")
+            return f"{x['nome']} em {onde}: {x['valor']}. {x['texto'].strip()}{conf} Dá para fazer a conta em Contas, na parte Impostos.", "imposto"
         if re.search(r"por ano|no ano|ao ano|por mes|no total|ao todo|tudo|todos|embutid|quanto (eu )?(ja )?(pago|gasto|paguei)|carga", p) and todos.get("linhas"):
             t = f"Pelo que o app conhece, você paga cerca de {_brl(todos['total_ano'])} de imposto por ano ({_brl(todos['total_mes'])} por mês)."
             maiores = sorted((x for x in todos["linhas"] if x["valor"] > 0), key=lambda x: -x["valor"])[:4]

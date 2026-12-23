@@ -38,6 +38,8 @@ import rendafixa
 import dividas
 import irpf
 import impostos
+import locais
+import tabelas
 import casa
 import memoria
 import referencias
@@ -2761,6 +2763,9 @@ def contexto_pessoa(uid):
         ctx["impostos"] = {"total_ano": p["total_ano"], "total_mes": p["total_mes"], "por_100": p["por_100"], "falta": [f["texto"] for f in p["falta"]],
                            "linhas": [{k: y[k] for k in ("nome", "valor", "selo")} for y in p["linhas"]],
                            "proximos": [{k: y[k] for k in ("nome", "valor", "data")} for y in x["calendario"]["itens"][:8]]}
+        if x["local"]:  # o que o estado e a cidade dela cobram
+            ctx["impostos"]["onde_mora"] = {"cidade": x["local"]["cidade"], "uf": x["local"]["uf"],
+                                            "aliquotas": [{k: y[k] for k in ("id", "nome", "valor", "texto", "selo")} for y in x["local"]["estado"] + x["local"]["cidade_itens"]]}
     except Exception as e:
         print("contexto: impostos indisponíveis:", repr(e)[:150], flush=True)
     return ctx
@@ -3140,14 +3145,18 @@ def _irpf_calc(fn, entrada):
 def irpf_ver(req: Request, authorization: str = Header("")):
     """Imposto de renda do salário: o que a pessoa informou, as contas e o que os gastos do ano dizem (saúde, educação)."""
     uid = auth(req, authorization)
+    impostos_em_dia()
     x = irpf.ler(uid)
     return {**x, "calc_mensal": _irpf_calc(irpf.mensal, x["mensal"]), "calc_anual": _irpf_calc(irpf.anual, x["anual"]),
-            "gastos": irpf.dos_gastos(gmod.ler(casa.dono(uid))["itens"]), "tipos": irpf.TIPOS, "ano": irpf.ANO}
+            "gastos": irpf.dos_gastos(gmod.ler(casa.dono(uid))["itens"], irpf.vigente()["ano"]["ano"]), "tipos": irpf.TIPOS,
+            "ano": irpf.vigente()["ano"]["ano"], "ano_mes": irpf.vigente()["mes"]["ano"],
+            "ano_inss": irpf.vigente()["inss_ano"], "sem_imposto_ate": irpf.vigente()["mes"]["reducao"][0]}
 
 
 @app.post("/api/irpf/mensal")
 def irpf_mensal(r: IrMensalReq, req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
+    impostos_em_dia()
     try:
         out = irpf.mensal(**r.model_dump())
     except ValueError as e:
@@ -3159,6 +3168,7 @@ def irpf_mensal(r: IrMensalReq, req: Request, authorization: str = Header("")):
 @app.post("/api/irpf/anual")
 def irpf_anual(r: IrAnualReq, req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
+    impostos_em_dia()
     try:
         out = irpf.anual(**r.model_dump())
     except ValueError as e:
@@ -3177,6 +3187,10 @@ class ImpostoCalcReq(BaseModel):
 class ImpostoItemReq(BaseModel):
     lista: str
     item: dict = {}
+
+
+class ImpostoLocalReq(BaseModel):
+    ibge: int
 
 
 def _rf_tributada_mes(uid):
@@ -3203,13 +3217,69 @@ def impostos_da_pessoa(uid):
                              parte(lambda: _rf_tributada_mes(uid), 0), empresa_, casa.resumo(uid)["ativa"],
                              inss_ano=x["anual"].get("inss") or 0)
     darfs = [m for m in ap["meses"] if m["darf"] > 0 and m["vencimento"] >= hoje.isoformat()]
-    return {"painel": painel, "calendario": impostos.calendario(cad, hoje, mensal, darfs, empresa_, itens_contas(dono)), "cadastro": cad}
+    return {"painel": painel, "calendario": impostos.calendario(cad, hoje, mensal, darfs, empresa_, itens_contas(dono)), "cadastro": cad,
+            "local": impostos.onde_mora(impostos.local(uid))}
+
+
+def impostos_em_dia():
+    """Põe para valer as tabelas já conferidas e, se passou da hora, confere as fontes oficiais em segundo plano."""
+    tabelas.em_dia()
+    locais.carregar()
+
+
+BUSCAS_IMPOSTO_DIA = int(os.getenv("BUSCAS_IMPOSTO_DIA") or 6)  # teto de pesquisas na internet por dia, somando todo mundo; 0 desliga
+
+
+def _procurar_locais(uid, loc):
+    """Procura em páginas oficiais a alíquota que falta para a cidade e o estado da pessoa. Só quando alguém do Premium abre (cada
+    pesquisa custa alguns centavos), com teto por dia; o que for achado vale para todo mundo."""
+    if not (IA_ATIVA and BUSCAS_IMPOSTO_DIA > 0 and loc and planos.premium(uid)) or locais.procurando():
+        return
+    certo = impostos.ipva_certo(loc["uf"])
+    if locais.a_procurar(loc, date.today(), certo):
+        threading.Thread(target=locais.procurar_o_que_falta, daemon=True, args=(client, MODEL, loc, impostos.UFS[loc["uf"]]),
+                         kwargs={"por_dia": BUSCAS_IMPOSTO_DIA, "ipva_certo": certo}).start()
+
+
+@app.get("/api/municipios/{uf}")
+def municipios_do_estado(uf: str):
+    """Cidades do estado, para a pessoa escolher onde mora: [[código do IBGE, nome], ...]. É a lista pública do IBGE."""
+    ms = locais.MUNICIPIOS.get(uf.upper())
+    if not ms: raise HTTPException(404, "Estado desconhecido.")
+    return JSONResponse([[m[0], m[1]] for m in ms], headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.post("/api/impostos/local")
+def impostos_local(r: ImpostoLocalReq, req: Request, authorization: str = Header("")):
+    """Guarda onde a pessoa mora: as contas passam a usar as alíquotas do estado e da cidade dela."""
+    uid = auth(req, authorization)
+    impostos_em_dia()
+    try:
+        impostos.salvar_local(uid, r.ibge)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return impostos_da_pessoa(uid)
+
+
+@app.get("/api/impostos/cidade")
+def impostos_cidade(req: Request, authorization: str = Header("")):
+    """O que demora mais: quanto a prefeitura arrecada (Tesouro Nacional) e a procura de alíquotas. A tela pede depois do resto e
+    volta a pedir enquanto `procurando` for verdadeiro."""
+    uid = auth(req, authorization)
+    impostos_em_dia()
+    loc = impostos.local(uid)
+    if not loc: return {"local": None, "numeros": None, "procurando": False}
+    _procurar_locais(uid, loc)
+    arr = guardado(f"arrecadacao:{loc['ibge']}", 30 * 86400, lambda: _seguro(locais.arrecadacao, loc["ibge"]), ok=lambda v: v is not None,
+                   ttl_falha=1800, velho=400 * 86400)
+    return {"local": impostos.onde_mora(loc), "numeros": impostos.cidade_em_numeros(loc, arr), "procurando": locais.procurando()}
 
 
 @app.get("/api/impostos")
 def impostos_ver(req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
-    return {**impostos_da_pessoa(uid), "mudancas": impostos.MUDANCAS_2027, "fonte_embutido": impostos.FONTE_EMBUTIDO, "regras_de": impostos.REGRAS_DE,
+    impostos_em_dia()
+    return {**impostos_da_pessoa(uid), "tabelas": {**tabelas.situacao(), "procura": IA_ATIVA and BUSCAS_IMPOSTO_DIA > 0}, "mudancas": impostos.MUDANCAS_2027, "fonte_embutido": impostos.FONTE_EMBUTIDO, "regras_de": impostos.REGRAS_DE,
             "opcoes": {"ufs": impostos.UFS, "veiculos": impostos.TIPOS_VEICULO, "energias": impostos.ENERGIAS, "bens": impostos.BENS,
                        "inss": {k: v[0] for k, v in impostos.PLANOS_INSS.items()}, "iof": {k: v[0] for k, v in impostos.IOF_EXTERIOR.items()}}}
 
@@ -3239,6 +3309,7 @@ def impostos_item_apagar(lista: str, iid: str, req: Request, authorization: str 
 def impostos_calcular(r: ImpostoCalcReq, req: Request, authorization: str = Header("")):
     """Contas avulsas (venda de imóvel, compra no exterior, IOF...). Nada do que é digitado aqui fica guardado."""
     auth(req, authorization)
+    impostos_em_dia()
     dados = dict(r.dados)
     if r.tipo == "importacao" and not dados.get("dolar"):
         dados["dolar"] = _seguro(usd_brl)
@@ -3805,6 +3876,7 @@ def _ciclo():
     while True:
         time.sleep(intervalo)
         verificar_todos()
+        _seguro(impostos_em_dia)
 
 
 @app.on_event("startup")
@@ -3819,7 +3891,7 @@ def aquecer():
         try: f()
         except Exception as e: print("aquecimento:", repr(e)[:150], flush=True)
     guardados = ("universo", "panorama", "panorama:r", chave_bt(base_teste()), chave_escolha())
-    for f in (rates, *(lambda k=k: carregar_guardado(k) for k in guardados)):
+    for f in (rates, impostos_em_dia, *(lambda k=k: carregar_guardado(k) for k in guardados)):
         threading.Thread(target=rodar, args=(f,), daemon=True).start()
 
 
@@ -4553,6 +4625,10 @@ def saude(fontes: bool = False):
             out["fiis_cvm"] = len(fundamentos.vps_fii())
         except Exception as e:
             out["erro_fontes"] = repr(e)[:160]
+        impostos_em_dia()
+        out["tabelas_impostos"] = {x["id"]: {k: x[k] for k in ("ano", "conferida", "ok")} | {"erro": ((tabelas._doc.get("fontes") or {}).get(x["id"]) or {}).get("erro")}
+                                   for x in tabelas.situacao()["itens"]}
+        out["arrecadacao_sp"] = bool(guardado("arrecadacao:3550308", 30 * 86400, lambda: _seguro(locais.arrecadacao, 3550308), ok=lambda v: v is not None, ttl_falha=1800, velho=400 * 86400))
         out["fontes"] = {k: {**v, "quando": time.strftime("%d/%m %H:%M", time.gmtime(v["quando"] - 3 * 3600))}  # hora de Brasília
                          for k, v in fundamentos.FONTE.items()}
     return out

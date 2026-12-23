@@ -18,6 +18,8 @@ Regras conferidas em 23/12/2026 (mudou a lei: mude as constantes, `REGRAS_DE` e 
 - Compras do exterior: Lei 15.502/2026 e Portaria MF 1.342/2026; ICMS de 17% ou 20% conforme o estado; CBS e IBS em 2027.
 - IOF: Decreto 6.306/2007 com as alíquotas em vigor desde 07/2025.
 - CBS, IBS, Imposto Seletivo, cashback e MEI em 2027: cartilha da Receita Federal de 16/12/2026.
+- Onde a pessoa mora (estado e município): `locais.py` tem o ITBI de cada cidade, o ICMS de cada estado e a arrecadação da prefeitura;
+  as tabelas federais (salário mínimo, INSS, imposto de renda) vêm de `tabelas.py`, que se atualiza sozinho.
 - Imposto embutido: alíquotas efetivas sobre o consumo das famílias na matriz de insumo-produto de 2015 (Siqueira, Nogueira
   e Luna, 2021, tabela 4). São "por fora"; aqui viram a parte do preço pago: t / (1 + t). É sempre estimativa.
 """
@@ -31,6 +33,7 @@ import avisos
 import contas
 import ir
 import irpf
+import locais
 from irpf import _brl, _num, _pct
 
 REGRAS_DE = "2026-12-23"
@@ -84,7 +87,7 @@ ITCMD = {"AC": ((4, 8), (2, 8)), "AL": ((4, 8), (1, 2)), "AP": ((2, 6), (2, 4)),
          "SE": ((2, 8), (2, 8)), "TO": ((2, 8), (2, 8))}
 ITCMD_TETO = 8.0
 SP_DOACAO_ISENTA = 96050.00  # 2.500 UFESPs de 2026, por ano, entre a mesma pessoa que doa e a que recebe
-ITBI_PADRAO, ITBI_MAX = 3.0, 5.0
+ITBI_PADRAO, ITBI_MINIMO, ITBI_MAX = 3.0, 2.0, 5.0  # cidade sem alíquota conhecida: de 2% a 3%, como quase todas
 
 # ---- compras em sites do exterior
 ICMS_20 = {"AC", "AL", "BA", "CE", "MG", "PB", "PI", "RN", "RR", "SE"}  # os outros cobram 17%
@@ -97,8 +100,7 @@ IOF_EXTERIOR = {"cartao": ("Cartão de crédito, débito ou pré-pago no exterio
 IOF_DIA, IOF_FIXO, IOF_MAX_DIAS = 0.000082, 0.0038, 365
 
 # ---- INSS de quem paga por conta própria (2026)
-SALARIO_MINIMO, INSS_TETO = irpf.INSS[0][0], irpf.INSS[-1][0]
-SALARIO_MINIMO_2027 = 1743.00  # anunciado pelo governo; em 23/12/2026 faltava o decreto
+SALARIO_MINIMO_2027 = 1743.00  # anunciado pelo governo; em 23/12/2026 faltava o decreto (o valor que vale vem de `tabelas.py`)
 PLANOS_INSS = {"completo": ("Completo (20%)", 0.20), "simplificado": ("Simplificado (11% do salário mínimo)", 0.11),
                "baixa_renda": ("Baixa renda, sem renda própria (5% do salário mínimo)", 0.05),
                "empresa": ("Presto serviço para empresas (11%, descontado por elas)", 0.11)}
@@ -236,6 +238,9 @@ def ipva(v, ano):
             out["nota"] = "Em São Paulo, híbrido flex paga 1% em 2027; os outros híbridos pagam 4%."
         else:
             out["nota"] = "Alguns estados cobram menos de híbrido: confira e, se for o caso, informe a alíquota."
+    x = locais.achado("ipva", uf) if tipo == "carro" and not faixa and a >= 1 and v.get("energia", "comum") == "comum" else None
+    if x:  # achado em página oficial: confirma a tabela ou alarga a faixa, nunca troca o valor em silêncio
+        mn, mx = (a, a) if abs(x["aliquota"] - a) < 0.001 else (min(mn, x["aliquota"]), max(mx, x["aliquota"]))
     out.update(aliquota=a, valor=round(valor * a / 100, 2), isento=a == 0)
     if mn < mx:
         out.update(minimo=round(valor * mn / 100, 2), maximo=round(valor * mx / 100, 2), selo="estimado",
@@ -312,6 +317,19 @@ def ler(uid):
     d = armazem.ler("impostos", uid)
     x = (d["dados"] if d else None) or {}
     return {k: list(x.get(k) or []) for k in LIMPAR}
+
+
+def local(uid):
+    """Onde a pessoa mora: {"uf", "ibge", "cidade"} ou None."""
+    d = armazem.ler("impostos", uid)
+    x = ((d["dados"] if d else None) or {}).get("local")
+    return x if x and locais.municipio(x.get("ibge")) else None
+
+
+def salvar_local(uid, ibge):
+    novo = locais.limpar_local(ibge)
+    avisos.atualizar("impostos", uid, {}, lambda d: d.update(local=novo))
+    return novo
 
 
 def salvar_item(uid, lista, item):
@@ -432,19 +450,64 @@ def ganho_capital(bem="imovel", compra=0, custos=0, data_compra="", venda=0, cor
 
 # ---------------------------------------------------------------- compra de imóvel, herança e doação
 
-def itbi(valor=0, aliquota=None):
-    valor = _num(valor, "Valor do imóvel")
+def itbi(valor=0, aliquota=None, ibge=None, financiado=0):
+    """ITBI pela alíquota da cidade do imóvel. A que a pessoa informa vence a tabela; cidade sem alíquota conhecida sai como faixa."""
+    valor, financiado = _num(valor, "Valor do imóvel"), _num(financiado, "Valor financiado")
     if valor <= 0:
         raise ValueError("Informe o valor do imóvel.")
+    if financiado > valor:
+        raise ValueError("O valor financiado não pode ser maior que o do imóvel.")
+    m = locais.municipio(ibge) if ibge not in (None, "") else None
+    if ibge not in (None, "") and not m:
+        raise ValueError("Escolha a cidade na lista.")
     propria = aliquota not in (None, "", 0)
-    a = _num(aliquota, "Alíquota do ITBI", 0, ITBI_MAX) if propria else ITBI_PADRAO
-    imp = round(valor * a / 100, 2)
-    return _res("Compra de imóvel (ITBI)", imp, f"ITBI de {_brl(imp)}, pago por quem compra, antes de registrar o imóvel.",
-                [("Valor do imóvel", valor), (f"ITBI ({_aliq(a)})", imp)],
-                ([] if propria else ["Usei 3%, a alíquota de São Paulo, Rio, Belo Horizonte e várias outras. Cada prefeitura tem a sua, em geral de 2% a 3%: confira a da sua cidade."])
-                + ["Se a prefeitura tiver um valor de referência maior que o da compra, ela pode cobrar sobre ele.",
-                   "Em muitas cidades a parte financiada pela casa própria (SFH) paga menos. Escritura e registro são cobrados à parte pelo cartório."],
-                selo="calculado" if propria else "estimado")
+    r = None if propria else locais.regra_itbi(m["ibge"]) if m else None
+    onde = f" {'no' if m['cidade'] == 'Rio de Janeiro' else 'em'} {m['cidade']}" if m else ""
+    titulo = "Compra de imóvel (ITBI)" + (f": {m['cidade']}, {m['uf']}" if m else "")
+    base = ["Se a prefeitura tiver um valor de referência maior que o da compra, ela pode cobrar sobre ele.", "Escritura e registro são cobrados à parte pelo cartório."]
+    if propria or not r:
+        a = _num(aliquota, "Alíquota do ITBI", 0, ITBI_MAX) if propria else ITBI_PADRAO
+        imp, menor = round(valor * a / 100, 2), round(valor * ITBI_MINIMO / 100, 2)
+        if propria:
+            return _res(titulo, imp, f"ITBI de {_brl(imp)}, pago por quem compra, antes de registrar o imóvel.",
+                        [("Valor do imóvel", valor), (f"ITBI ({_aliq(a)}, a que você informou)", imp)], ["Em muitas cidades a parte financiada pela casa própria (SFH) paga menos."] + base)
+        return _res(titulo, imp, f"ITBI entre {_brl(menor)} e {_brl(imp)}, pago por quem compra, antes de registrar o imóvel.",
+                    [("Valor do imóvel", valor), (f"Se a cidade cobra {_aliq(ITBI_MINIMO)}", menor), (f"Se a cidade cobra {_aliq(a)}", imp)],
+                    [f"Ainda não tenho a alíquota de {m['cidade']}: veja no site da prefeitura e informe acima para a conta exata." if m
+                     else "Cada prefeitura tem a sua alíquota, quase sempre de 2% a 3%: escolha a cidade do imóvel para eu usar a dela."] + base,
+                    selo="estimado", minimo=menor, maximo=imp)
+    # parte financiada pela casa própria, quando a cidade cobra menos dela
+    reduzida, parte = 0.0, 0.0
+    if r["sfh"] and financiado > 0 and (r["sfh"][2] is None or valor <= r["sfh"][2]):
+        parte = min(financiado, r["sfh"][1] or financiado)
+        reduzida = round(parte * r["sfh"][0] / 100, 2)
+    conta = lambda a: round(reduzida + (valor - parte) * a / 100, 2)
+    imp, menor, maior = conta(r["a"]), None, None
+    linhas = [("Valor do imóvel", valor)]
+    if parte:
+        linhas.append((f"Parte financiada de {_brl(parte)} ({_aliq(r['sfh'][0])})", reduzida))
+    notas = []
+    if r["cedo"]:
+        menor, maior = conta(r["cedo"][0]), imp
+        linhas += [(f"ITBI com {_aliq(r['cedo'][0])}, {r['cedo'][1]}", menor), (f"ITBI com {_aliq(r['a'])}, fora desse prazo", imp)]
+        resumo = f"ITBI de {_brl(menor)} {r['cedo'][1]}; fora desse prazo, {_brl(imp)}."
+    elif r["minimo"] is not None:
+        menor, maior = conta(r["minimo"]), conta(r["maximo"])
+        linhas += [(f"ITBI com {_aliq(r['minimo'])}", menor), (f"ITBI com {_aliq(r['maximo'])}", maior)]
+        resumo = f"ITBI entre {_brl(menor)} e {_brl(maior)}: há duas alíquotas publicadas{onde}."
+    else:
+        linhas.append((f"ITBI{' total' if parte else ''} ({_aliq(r['a'])}{' no restante' if parte else ''})", imp))
+        resumo = f"ITBI de {_brl(imp)}{onde}, pago por quem compra, antes de registrar o imóvel."
+    if r["sfh"] and not parte:
+        lim = [f"até {_brl(r['sfh'][1])} financiados" if r["sfh"][1] else "", f"em imóvel de até {_brl(r['sfh'][2])}" if r["sfh"][2] else ""]
+        lim = " e ".join(x for x in lim if x)
+        notas.append(f"{m['cidade']} cobra só {_aliq(r['sfh'][0])} da parte financiada pela casa própria (SFH)" + (f", {lim}" if lim else "")
+                     + (": informe quanto vai financiar para a conta exata." if not financiado else ". O seu caso passa do limite."))
+    if r["obs"]:
+        notas.append(r["obs"])
+    notas.append(("Alíquota conferida" if r["lei"] else "Alíquota achada pelo app em página oficial" if r["origem"] == "procura" else "Alíquota de guia ou notícia que cita a cidade, sem conferência na lei")
+                 + f" em {_dm(date.fromisoformat(r['data']))}." + ("" if r["lei"] else " Confirme na prefeitura antes de pagar."))
+    return _res(titulo, imp, resumo, linhas, notas + base, selo="calculado" if r["lei"] else "estimado", minimo=menor, maximo=maior, fonte=r["fonte"])
 
 
 def itcmd(uf="", tipo="heranca", valor=0, aliquota=None):
@@ -551,17 +614,21 @@ def inss_proprio(plano="completo", valor=0):
     _escolha(plano, PLANOS_INSS, "Plano")
     nome, a = PLANOS_INSS[plano]
     informado = _num(valor, "Valor")
-    notas = [f"Valores de 2026: salário mínimo de {_brl(SALARIO_MINIMO)} e teto de {_brl(INSS_TETO)}. Em 2027 o mínimo anunciado é {_brl(SALARIO_MINIMO_2027)} (faltava o decreto)."]
+    v = irpf.vigente()
+    minimo, teto = v["minimo"], v["inss"][-1][0]
+    notas = [f"Valores de {v['minimo_ano']}: salário mínimo de {_brl(minimo)}" + (f" e teto de {_brl(teto)}." if v["inss_ano"] == v["minimo_ano"] else
+                                                                                   f". O teto de {v['minimo_ano']} ainda não saiu: usei o de {v['inss_ano']}, {_brl(teto)}.")
+             + (f" Em 2027 o mínimo anunciado é {_brl(SALARIO_MINIMO_2027)}; o app troca sozinho quando ele começar a valer." if v["minimo_ano"] == 2026 else "")]
     if plano == "completo":
-        base = min(max(informado or SALARIO_MINIMO, SALARIO_MINIMO), INSS_TETO)
+        base = min(max(informado or minimo, minimo), teto)
         notas.insert(0, "Dá direito a se aposentar com mais de um salário mínimo, conforme o valor sobre o qual você paga.")
     elif plano == "empresa":
         if informado <= 0:
             raise ValueError("Informe o valor do serviço no mês.")
-        base = min(informado, INSS_TETO)
+        base = min(informado, teto)
         notas.insert(0, "Quem recolhe é a empresa: o desconto tem de aparecer no recibo (RPA). Se recebeu menos que um salário mínimo no mês, complete a diferença.")
     else:
-        base = SALARIO_MINIMO
+        base = minimo
         notas.insert(0, "Aposentadoria só por idade e no valor de um salário mínimo." + (
             " Só para quem não tem renda própria, cuida da casa e está no CadÚnico com renda familiar de até 2 salários mínimos." if plano == "baixa_renda" else ""))
     imp = round(base * a, 2)
@@ -778,6 +845,82 @@ def calendario(cad, hoje, mensal=None, darfs=(), empresa=None, contas_itens=(), 
         por("DAS da empresa", v, d20 if hoje <= d20 else _mais_meses(d20, 1), conta=False, nota="Fica na área da empresa.")
     ev.sort(key=lambda e: (e["data"], e["nome"]))
     return {"itens": ev, "sem_data": sem_data}
+
+
+# ---------------------------------------------------------------- impostos de onde a pessoa mora
+
+def _entre(mn, mx):
+    return _aliq(mn) if mn == mx else f"{_aliq(mn)} a {_aliq(mx)}"
+
+
+def onde_mora(loc):
+    """O que o estado e a cidade da pessoa cobram, com a alíquota, a fonte e a data. Nada aqui entra na soma do ano.
+    selo: lei (lida na lei ou em página oficial), fontes (várias publicações dão o mesmo número), achada (só pela procura automática),
+    confirme (uma fonte só, que não é a prefeitura), faixa (mais de um valor) ou "" (sem alíquota única)."""
+    if not loc:
+        return None
+    uf, est, cid = loc["uf"], [], []
+    def add(lista, id_, nome, valor, texto, selo, fonte=None, data=REGRAS_DE, calc=None):
+        lista.append({"id": id_, "nome": nome, "valor": valor, "texto": texto, "selo": selo, "fonte": fonte, "data": data, "calc": calc})
+    # estado
+    a, mn, mx = IPVA_CARRO[uf]
+    x = locais.achado("ipva", uf)
+    igual = bool(x) and abs(x["aliquota"] - a) < 0.001
+    if x and not igual:
+        mn, mx = min(mn, x["aliquota"]), max(mx, x["aliquota"])
+    pv, el = IPVA_POR_VALOR.get(("carro", uf)), IPVA_ELETRICO.get(uf)
+    add(est, "ipva", "IPVA de carro", _entre(mn, mx) if not igual else _aliq(a),
+        (f"{_aliq(pv[1])} até {_brl(pv[0])} e {_aliq(pv[2])} acima." if pv else "Por ano, sobre o valor de tabela (FIPE)." if mn == mx or igual else
+         f"O app usa {_aliq(a)} e mostra a faixa: muda com o veículo, ou as fontes divergem.")
+        + (f" Elétrico: {'isento' if el[0] == 0 else _aliq(el[0])}{' até ' + _brl(el[1]) if el[1] else ''}." if el else ""),
+        "lei" if igual else "fontes" if (mn == mx and not x) or pv else "faixa", x["fonte"] if x else None, x["data"] if x else REGRAS_DE, "veiculos")
+    a, mn, mx = IPVA_MOTO[uf]
+    cc = MOTO_ISENTA_CC.get(uf)
+    add(est, "ipva_moto", "IPVA de moto", _entre(mn, mx), (f"Moto de até {cc} cilindradas não paga." if cc else "Por ano, sobre o valor de tabela (FIPE)."), "fontes" if mn == mx else "faixa")
+    (h1, h2), (d1, d2) = ITCMD[uf]
+    prog = "Quem recebe mais paga mais. " if h1 != h2 or d1 != d2 else ""
+    add(est, "itcmd", "Herança e doação (ITCMD)", _entre(h1, h2) if (h1, h2) == (d1, d2) else f"herança {_entre(h1, h2)}, doação {_entre(d1, d2)}",
+        prog + (f"Doação de até {_brl(SP_DOACAO_ISENTA)} por ano é isenta." if uf == "SP" else "Imóvel paga no estado em que ele fica."),
+        "fontes" if not prog else "faixa", calc="itcmd")
+    a, mn, mx = locais.ICMS[uf]
+    x = locais.achado("icms", uf)
+    if x:
+        mn, mx = (a, a) if abs(x["aliquota"] - a) < 0.001 else (min(mn, x["aliquota"]), max(mx, x["aliquota"]))
+    add(est, "icms", "ICMS nas compras", _entre(mn, mx), "Alíquota geral, já dentro do preço. Comida básica, remédio, luz e combustível têm outras."
+        + (" Já soma os 2% do fundo de combate à pobreza." if uf == "RJ" else ""), "faixa" if mn != mx else "lei" if x else "fontes", x["fonte"] if x else locais.FONTE_ICMS, x["data"] if x else locais.CONFERIDO)
+    add(est, "importacao", "ICMS em site do exterior", "20%" if uf in ICMS_20 else "17%", "Cobrado em toda encomenda, até na de menos de US$ 50.", "fontes", calc="importacao")
+    # cidade
+    r = locais.regra_itbi(loc["ibge"])
+    if r:
+        faixa = r["minimo"] is not None
+        add(cid, "itbi", "Compra de imóvel (ITBI)", _entre(r["minimo"], r["maximo"]) if faixa else _aliq(r["a"]),
+            (f"Cai para {_aliq(r['cedo'][0])} {r['cedo'][1]}. " if r["cedo"] else "") + (f"A parte financiada pela casa própria paga {_aliq(r['sfh'][0])}. " if r["sfh"] else "") + r["obs"] or "Quem compra paga uma vez, antes de registrar o imóvel.",
+            "faixa" if faixa else "lei" if r["lei"] else "achada" if r["origem"] == "procura" else "confirme", r["fonte"], r["data"], "itbi")
+    else:
+        add(cid, "itbi", "Compra de imóvel (ITBI)", f"{_aliq(ITBI_MINIMO)} a {_aliq(ITBI_PADRAO)}", f"Ainda não tenho a alíquota de {loc['cidade']}. Quase todas as cidades cobram de 2% a 3%: veja no site da prefeitura.",
+            "faixa", calc="itbi")
+    add(cid, "iptu", "IPTU", "no carnê", "Cada prefeitura calcula pelo valor que ela dá ao imóvel. Cadastre o carnê para ele entrar na soma.", "", calc="imoveis", data=None)
+    add(cid, "iss", "ISS nos serviços", "2% a 5%", "Já vem no preço de salão, academia, oficina e outros serviços. A lei nacional não deixa passar de 5%.", "faixa",
+        "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp116.htm")
+    return {**loc, "estado_nome": UFS[uf], "estado": est, "cidade_itens": cid}
+
+
+def ipva_certo(uf):
+    """A tabela tem uma alíquota só para carro comum nesse estado? (Se não, vale procurar a oficial.)"""
+    a, mn, mx = IPVA_CARRO[uf]
+    return mn == mx or ("carro", uf) in IPVA_POR_VALOR
+
+
+def cidade_em_numeros(loc, arr):
+    """Quanto a prefeitura arrecada de IPTU e de iluminação pública por casa. Referência: a média inclui loja, indústria e terreno."""
+    m = locais.municipio(loc["ibge"])
+    if not arr or not m or not arr.get("iptu"):
+        return None
+    casas = m["casas"] or None
+    por = lambda v: round(v / casas, 2) if casas and v else None
+    return {"ano": arr["ano"], "cidade": m["cidade"], "iptu": arr["iptu"], "iptu_por_casa": por(arr["iptu"]), "iluminacao_por_casa": por(arr.get("iluminacao")),
+            "itbi": arr.get("itbi"), "iss": arr.get("iss"), "por_habitante": round(sum(arr.get(k) or 0 for k in ("iptu", "itbi", "iss", "iluminacao")) / arr["populacao"], 2),
+            "fonte": "https://siconfi.tesouro.gov.br/"}
 
 
 # ---------------------------------------------------------------- o que muda em 2027
