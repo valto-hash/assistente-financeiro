@@ -44,7 +44,6 @@ Todas estão em [.env.example](.env.example), com explicação. As principais:
 | `MERCADOPAGO_TOKEN` | Assinatura pelo site com o Mercado Pago (quem usa pelo navegador, fora do app da Play Store). |
 | `ANTHROPIC_API_KEY` | Opcional. Com ela, o Premium tem análises com IA (Claude). Sem ela, tudo funciona pelo motor de regras. `USAR_IA=nao` desliga a IA mesmo com a chave. |
 | `MODEL`, `MODELO_DECISOES`, `EFFORT_DECISOES` | Modelos do Claude: análises (padrão `claude-sonnet-5-5`) e carteira recomendada (padrão `claude-opus-5-5`, `high`). Para gastar menos: `MODELO_DECISOES=claude-haiku-5-5` e `EFFORT_DECISOES=low`. |
-| `BUSCAS_IMPOSTO_DIA` | Pesquisas na internet por dia, somando todos os usuários, para achar alíquotas de cidades e estados em páginas oficiais (padrão 6; 0 desliga). Só com IA e quando alguém do Premium abre os impostos. |
 | `CRON_CHAVE`, `AVISOS_INTERVALO_MIN`, `AVISOS_AUTOMATICOS` | Avisos automáticos (a cada 30 min). Em hospedagens que desligam o servidor sem uso, chame `POST /api/cron/avisos` com o cabeçalho `X-Cron-Chave` de um agendador externo. |
 | `BRAPI_TOKEN` | Opcional. Chave da brapi.dev, a segunda fonte de cotação (dados da B3) usada para conferir o preço do Yahoo antes de calcular ordens. Sem ela, a brapi só responde alguns papéis; os outros ficam "conferidos só no Yahoo" (a tela mostra quantos). |
 | `VAPID_CHAVE_PRIVADA`, `VAPID_CONTATO` | Notificações push (a chave é gerada e guardada sozinha se não for definida). |
@@ -349,12 +348,31 @@ fora do app. Cada falha virou uma regra conferida em `testes/test_rigor.py` (fun
 só caixa, FIIs com prefixado) contra as cotações de verdade, com os preços conferidos direto no Yahoo, cotas inteiras,
 valor = cotas x preço e os textos de imposto.
 
+## Alíquotas da cidade e do estado sem IA e sem custo (24/12/2026)
+
+- **O que saiu:** a pesquisa na internet feita pela IA para achar ITBI, IPVA e ICMS. Cada uma custava alguns centavos, só rodava no Premium e
+  tinha teto por dia (`BUSCAS_IMPOSTO_DIA`, que não existe mais).
+- **O que entrou** (`locais.py`): uma vez por semana o app lê três páginas públicas de formato fixo, com código comum: ITBI de 46 cidades
+  (Estimei), IPVA dos 27 estados (Gringo) e ICMS dos 27 estados (Mobills). São três leituras para o app inteiro, valem para todos, no plano
+  grátis também, e nada da pessoa sai do app.
+- **Guia não é fonte oficial.** Se bate com a tabela, só renova a data. Se diverge, o app mostra os dois números e pede para conferir na
+  prefeitura. Página fora do ar, com menos lugares do que devia ou com mais de um quarto dos números diferentes é recusada inteira, e fica
+  o que já se sabia. No dia da troca, os guias batiam com a tabela em tudo, menos no ICMS do Rio Grande do Norte, que está velho no guia
+  (18%; a lei diz 20% desde 20/03/2025).
+- **Mais 23 cidades na tabela do ITBI**, pesquisadas uma a uma: agora são 77, onde ficam 37% das casas do país (eram 54, com 33%). Em 31 a
+  alíquota foi lida na lei ou na página da prefeitura; nas outras a tela pede para confirmar.
+- **Cidade que o app não conhece:** continua a faixa de 2% a 3%, agora com um atalho que abre a busca do Google só em sites do governo do
+  estado. Quem abre é a pessoa.
+- **O que foi testado e não entrou:** diários oficiais (serviço fora do ar), sistemas de leis das câmaras (28 de 90 cidades respondem, sem a
+  alíquota) e a leitura automática do site de cada prefeitura (3 respostas em 114 cidades, uma delas errada). Alguns guias foram descartados por números errados.
+- As outras funções da IA (análises, perguntas, leitura de boletos) não mudaram e continuam usando a chave paga.
+
 ## Impostos da sua cidade e do seu estado, com tabelas que se atualizam (23/12/2026)
 
 - **Onde você mora** (Contas > Impostos): a pessoa escolhe o estado e a cidade (os 5.571 municípios do IBGE, `municipios.json`) e o
   app mostra o que cada um cobra: IPVA, herança e doação, ICMS e compras do exterior no estado; ITBI, IPTU e ISS na cidade. Cada
   linha tem a data, a fonte e um selo que diz o quanto dá para confiar. O boleto e a alíquota da pessoa valem mais.
-- **Compra de imóvel (ITBI) pela lei da cidade** (`locais.py`): as 27 capitais e outras 27 cidades grandes, com desconto por pagar antes
+- **Compra de imóvel (ITBI) pela lei da cidade** (`locais.py`): as 27 capitais e outras cidades grandes, com desconto por pagar antes
   e alíquota menor na parte financiada, quando existem. Em 16 capitais a alíquota foi lida na lei ou na página da prefeitura; nas
   outras vem de guia ou notícia e a tela pede para confirmar. Cidade fora da lista sai como faixa de 2% a 3%, nunca um valor inventado.
 - **IPTU:** não há tabela; cada prefeitura calcula pelo valor que dá ao imóvel. Vale o carnê. Como referência, a tela mostra quanto a
@@ -363,8 +381,7 @@ valor = cotas x preço e os textos de imposto.
   imposto de renda (página da Receita). Só troca se os números passarem na conferência: faixas em ordem, imposto sem salto de uma
   faixa para a outra, variação possível. Página fora do ar ou estranha: fica a tabela anterior. A de 2027 publicada antes só vale em
   1º de janeiro. A tela mostra quando cada uma foi conferida e o que mudou.
-- **Alíquotas que o governo não publica em tabela única** (ITBI, IPVA, ICMS): com IA, o app pesquisa em páginas oficiais, e o número só
-  vale se estiver num trecho citado de um endereço do governo daquele lugar. Diferente do da tabela, vira faixa e pede conferência.
+- **Alíquotas que o governo não publica em tabela única** (ITBI, IPVA, ICMS): conferidas toda semana em guias públicos (veja a seção acima).
 - **Correção:** três deduções da declaração anual estavam arredondadas; a diferença era de até R$ 0,10.
 - **Limites:** herança e doação (ITCMD), IPVA de moto e a calculadora de ICMS do exterior ainda dependem de revisão à mão.
 

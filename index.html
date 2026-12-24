@@ -4097,7 +4097,7 @@ function impPainelHtml() {
 }
 
 /* onde a pessoa mora: o que o estado e a cidade cobram */
-const IMP_CONF = {lei: pill('good', '', 'conferida na fonte'), fontes: pill('', '', 'fontes concordam'), achada: pill('', '', 'achada em página oficial'), confirme: pill('warn', '', 'confirme na prefeitura'), faixa: pill('warn', '', 'faixa')};
+const IMP_CONF = {lei: pill('good', '', 'conferida na fonte'), fontes: pill('', '', 'fontes concordam'), confirme: pill('warn', '', 'confirme na prefeitura'), faixa: pill('warn', '', 'faixa')};
 function impLocalHtml() {
   const d = st.imp; if (!d?.painel) return '';
   const l = d.local, n = st.impCid?.ibge === l?.ibge ? st.impCid : null;
@@ -4105,12 +4105,11 @@ function impLocalHtml() {
     <div class="btns"><button class="btn primary" type="button" id="impMora">Escolher minha cidade</button></div></div>`;
   const rot = {veiculos: 'Cadastrar o carro', imoveis: 'Cadastrar o imóvel'};
   const lin = x => `<div class="imp-loc"><div class="imp-lin"><span>${esc(x.nome)}</span><b>${esc(x.valor)}</b></div>
-    <p class="mut xs">${IMP_CONF[x.selo] || ''} ${esc(x.texto)}${x.data ? ` Conferido em ${impData(x.data)}.` : ''}${x.fonte ? ` <a href="${escRaw(x.fonte)}" target="_blank" rel="noopener">Ver a fonte</a>` : ''}${x.calc ? ` <button type="button" class="link" data-implc="${x.calc}">${rot[x.calc] || 'Calcular'}</button>` : ''}</p></div>`;
+    <p class="mut xs">${IMP_CONF[x.selo] || ''} ${esc(x.texto)}${x.data ? ` Conferido em ${impData(x.data)}.` : ''}${x.fonte ? ` <a href="${escRaw(x.fonte)}" target="_blank" rel="noopener">Ver a fonte</a>` : ''}${x.busca ? ` <a href="${escRaw(x.busca)}" target="_blank" rel="noopener">Procurar em sites do governo</a>` : ''}${x.calc ? ` <button type="button" class="link" data-implc="${x.calc}">${rot[x.calc] || 'Calcular'}</button>` : ''}</p></div>`;
   const num_ = n?.numeros, bi = v => v >= 1e9 ? `R$ ${N(v / 1e9, 1)} bilhões` : v >= 1e6 ? `R$ ${N(v / 1e6, 1)} milhões` : `R$ ${N(v, 0)}`;
   return `<div class="card"><h2>Impostos em ${esc(l.cidade)}, ${esc(l.uf)}</h2><p class="lead sm">É com estas alíquotas que o app faz as suas contas. O boleto ou a alíquota que você informar valem mais. <button type="button" class="link" id="impMora">Mudar de cidade</button></p>
     <div class="grid2 top"><div><h3 class="sm">Do estado: ${esc(l.estado_nome)}</h3>${l.estado.map(lin).join('')}</div><div><h3 class="sm">Da prefeitura</h3>${l.cidade_itens.map(lin).join('')}
-      ${num_ ? `<div class="imp-loc"><p class="mut xs">Em ${num_.ano} a prefeitura recebeu ${bi(num_.iptu)} de IPTU${num_.iptu_por_casa ? `, o que daria R$ ${N(num_.iptu_por_casa, 0)} por casa. Mas essa conta junta lojas, indústrias e terrenos: uma casa comum costuma pagar menos` : ''}.${num_.iluminacao_por_casa ? ` A taxa de iluminação pública, que vem na conta de luz, deu R$ ${N(num_.iluminacao_por_casa, 0)} por casa no ano.` : ''} <a href="${escRaw(num_.fonte)}" target="_blank" rel="noopener">Tesouro Nacional</a></p></div>` : ''}
-      ${n?.procurando ? `<p class="mut xs" aria-live="polite">${busy('Procurando as alíquotas em páginas oficiais…')}</p>` : ''}</div></div></div>`;
+      ${num_ ? `<div class="imp-loc"><p class="mut xs">Em ${num_.ano} a prefeitura recebeu ${bi(num_.iptu)} de IPTU${num_.iptu_por_casa ? `, o que daria R$ ${N(num_.iptu_por_casa, 0)} por casa. Mas essa conta junta lojas, indústrias e terrenos: uma casa comum costuma pagar menos` : ''}.${num_.iluminacao_por_casa ? ` A taxa de iluminação pública, que vem na conta de luz, deu R$ ${N(num_.iluminacao_por_casa, 0)} por casa no ano.` : ''} <a href="${escRaw(num_.fonte)}" target="_blank" rel="noopener">Tesouro Nacional</a></p></div>` : ''}</div></div></div>`;
 }
 function ligarImpLocal() {
   $('#impMora')?.addEventListener('click', escolherCidade);
@@ -4120,15 +4119,13 @@ function ligarImpLocal() {
     st.impCalc.tipo = k; $('#impCalc').innerHTML = impCalcHtml(); ligarImpCalc(); $('#impCalc').scrollIntoView({behavior: 'smooth', block: 'start'});
   });
 }
-async function loadImpCidade(vezes = 0) {  // vem depois do resto: depende do Tesouro Nacional e, às vezes, de uma pesquisa
+async function loadImpCidade() {  // vem depois do resto: depende do Tesouro Nacional
   const ibge = st.imp?.local?.ibge; if (!ibge) return;
-  if (!vezes) st.impCid = {ibge};
+  st.impCid = {ibge};
   let r; try { r = await api('/api/impostos/cidade'); } catch (e) { return; }
   if (st.imp?.local?.ibge !== ibge || r.local?.ibge !== ibge) return;
-  const de_novo = r.procurando && vezes < 8;
-  st.impCid = {ibge, numeros: r.numeros, procurando: de_novo}; st.imp.local = r.local;
+  st.impCid = {ibge, numeros: r.numeros}; st.imp.local = r.local;
   const el = $('#impLocal'); if (el) { el.innerHTML = impLocalHtml(); ligarImpLocal(); }
-  if (de_novo && el) setTimeout(() => loadImpCidade(vezes + 1), 12000);
 }
 st.muns = {};
 async function cidadesDe(uf) { return st.muns[uf] ||= await api('/api/municipios/' + uf); }
@@ -4279,6 +4276,7 @@ function impCalcHtml() {
       <div class="tbl-wrap"><table class="tbl"><tbody>${r.linhas.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${v == null ? '' : v < 0 ? '−' + M(-v) : M(v)}</td></tr>`).join('')}</tbody></table></div>
       ${r.notas.map(n => `<p class="mut xs" style="margin:6px 0 0">${esc(n)}</p>`).join('')}
       ${r.fonte ? `<p class="mut xs" style="margin:6px 0 0"><a href="${escRaw(r.fonte)}" target="_blank" rel="noopener">Ver de onde veio a alíquota</a></p>` : ''}
+      ${r.busca ? `<p class="mut xs" style="margin:6px 0 0"><a href="${escRaw(r.busca)}" target="_blank" rel="noopener">Procurar a alíquota em sites do governo</a></p>` : ''}
       ${r.vencimento && r.vencimento >= isoLocal(hojeD()) ? '<div class="btns"><button class="btn" type="button" id="impDarf">Pôr esse DARF nas contas do mês</button></div>' : ''}` : ''}</div></div>`;
 }
 function ligarImpCalc() {
@@ -4310,7 +4308,7 @@ function impTabHtml() {  // de quando é cada tabela e o que o app atualizou soz
   return `<div class="card"><h2>Tabelas atualizadas sozinhas</h2><p class="lead sm">Todo dia em que alguém usa o app, ele lê as páginas do governo e confere os números antes de trocar.</p>
     ${t.itens.map(x => `<div class="imp-loc"><div class="imp-lin"><span>${esc(x.nome)}</span><b>tabela de ${x.ano}</b></div><p class="mut xs">${x.conferida ? `Conferida na página oficial em ${impData(x.conferida)}.` : `Conferida à mão em ${impData(st.imp.regras_de)}; o app ainda não conseguiu ler a página oficial.`}${x.conferida && !x.ok ? ' Na última tentativa a página não respondeu ou mudou, e o app manteve a tabela anterior.' : ''} <a href="${escRaw(x.fonte)}" target="_blank" rel="noopener">Página oficial</a></p></div>`).join('')}
     ${t.historico.length ? `<h3 class="sm" style="margin-top:14px">O que mudou</h3>${t.historico.map(x => `<div class="imp-loc"><p class="sm" style="margin:0"><b>${esc(x.nome)} de ${x.ano}</b></p><p class="mut xs">Antes: ${esc(x.de)}. Agora: ${esc(x.para)}. Atualizado em ${impData(x.data)}.</p></div>`).join('')}` : ''}
-    <p class="mut xs" style="margin:10px 0 0">IPVA, herança, ICMS e ITBI não têm uma tabela única do governo. As do app foram conferidas em ${impData(st.imp.regras_de)}. ${t.procura ? 'Quando alguém do Premium abre esta tela e falta a alíquota do lugar, ou já faz seis meses, a IA procura em páginas oficiais. Se achar um número diferente, o app mostra os dois e pede para você conferir.' : 'Se a do seu estado ou da sua cidade mudou, informe a nova na conta: ela vale mais que a do app.'}</p></div>`;
+    <p class="mut xs" style="margin:10px 0 0">IPVA, herança, ICMS e ITBI não têm uma tabela única do governo. As do app foram conferidas em ${impData(st.imp.regras_de)}. Uma vez por semana ele compara com guias públicos: ${t.guias.map(g => `<a href="${escRaw(g.fonte)}" target="_blank" rel="noopener">${esc(g.nome)}</a>${g.conferida ? ` (em ${impData(g.conferida)})` : ' (ainda não leu)'}`).join(', ')}. Se um deles mostrar um número diferente, o app mostra os dois e pede para você conferir. A de herança é revista à mão.</p></div>`;
 }
 const impMudHtml = () => !st.imp?.mudancas ? '' : `<div class="card"><h2>O que muda nos impostos em 2027</h2>${st.imp.mudancas.map(m => `<details style="margin-top:10px"><summary>${esc(m.titulo)}</summary><p class="sm" style="margin:6px 0 10px">${esc(m.texto)} <a href="${escRaw(m.fonte)}" target="_blank" rel="noopener">Fonte</a></p></details>`).join('')}</div>`;
 
