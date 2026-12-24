@@ -35,7 +35,7 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
 | `ir.py` | Imposto de renda: operações registradas, apuração mensal com DARF e declaração anual (ETF de renda fixa = `etf_rf`, IR na fonte, fora do DARF) |
 | `rendafixa.py` | Comparador de renda fixa líquido (IOF antes de 30 dias, IR, custódia sobre o saldo, prazo mínimo de LCI/LCA) e vencimentos |
 | `dividas.py` | Dívidas e empréstimos: plano de quitação (avalanche x bola de neve) e a conta à vista x parcelado |
-| `irpf.py` | Imposto de renda do salário (INSS, IR retido, redução da Lei 15.270 para até R$ 5 mil, carnê-leão) e declaração anual (completa x simplificada) |
+| `irpf.py` | Imposto de renda do salário (INSS, IR retido, redução da Lei 15.270 para até R$ 5 mil, férias, 13º, conferência do holerite, carnê-leão) e declaração anual (completa x simplificada) |
 | `impostos.py` | Todos os impostos da pessoa (aba Contas > Impostos): painel do ano, vencimentos, IPVA, IPTU, venda de bens, ITBI, ITCMD, compras no exterior, IOF, INSS por conta própria e o imposto embutido nas compras |
 | `tabelas.py` | Atualização automática do salário mínimo, INSS e imposto de renda (Banco Central, INSS, Receita), com conferência; põe em vigor em `irpf.usar` |
 | `locais.py`, `municipios.json` | Impostos por estado e município: ITBI de cada cidade, ICMS, arrecadação (Siconfi) e a conferência semanal em guias públicos, sem IA; lista do IBGE (`ferramentas/atualizar_municipios.py`) |
@@ -152,6 +152,13 @@ PostgreSQL do Neon (`DATABASE_URL`). Os valores das variáveis de ambiente ficam
   cadastrado vale no lugar do lançado nos gastos, e imposto pago direto (`DIRETOS`) não entra no embutido. Cadastro é da
   pessoa (`uid`); gastos e contas do mês são da casa. Em janeiro, revise: INSS por conta própria (salário mínimo), IPVA,
   UFESP e as regras de encomenda com a CBS. Mudou a tabela, mude `testes/test_impostos.py`.
+- Exato ou previsão (`impostos.EXATOS`): o total do ano só soma `calculado`, `informado` e `pago`. `estimado` é previsão: fica em
+  `previsto_ano`, com o texto do que falta (`exato`), e nunca entra em `total_ano`, `por_100` nem na resposta como valor certo. IPVA e
+  IPTU só são exatos com o boleto ou o carnê do próprio ano (`ano_valor`) ou com isenção. Linha nova no painel: na dúvida, `estimado`.
+- Centavos do salário (`irpf.py`): INSS corta na segunda casa em cada faixa (`_corta`, Manual do eSocial); imposto arredonda cada
+  multiplicação com `cent` (meio centavo sobe). Não use `round` do Python em imposto: ele erra um centavo em contas como 1.790,635. Os
+  exemplos oficiais em `test_irpf.py` não mudam para "fazer passar". O ano sai de `_no_ano` (12 salários e o terço de férias na
+  declaração, 13º à parte), nunca do imposto do mês vezes 13. Holerite, informe e boleto da pessoa vencem a conta.
 - Tabelas federais (`tabelas.py`): leia sempre `irpf.vigente()`, nunca as constantes direto (elas são só a reserva). Página lida só entra
   se passar em `conferir_*`: não afrouxe a conferência para "fazer passar"; se o governo mudou o formato, mude o leitor e guarde o trecho
   novo em `testes/paginas`. Cada tabela vale só a partir do ano dela; a anual segue o ano que se declara.

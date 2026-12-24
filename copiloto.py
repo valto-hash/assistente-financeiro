@@ -287,9 +287,13 @@ def responder_regras(pergunta, ctx):
             conf = {"lei": "", "fontes": "", "faixa": " Há mais de um valor: confira no site oficial."}.get(x["selo"], " Confirme no site da prefeitura.")
             return f"{x['nome']} em {onde}: {x['valor']}. {x['texto'].strip()}{conf} Dá para fazer a conta em Contas, na parte Impostos.", "imposto"
         if re.search(r"por ano|no ano|ao ano|por mes|no total|ao todo|tudo|todos|embutid|quanto (eu )?(ja )?(pago|gasto|paguei)|carga", p) and todos.get("linhas"):
-            t = f"Pelo que o app conhece, você paga cerca de {_brl(todos['total_ano'])} de imposto por ano ({_brl(todos['total_mes'])} por mês)."
-            maiores = sorted((x for x in todos["linhas"] if x["valor"] > 0), key=lambda x: -x["valor"])[:4]
-            t += " Os maiores: " + "; ".join(f"{x['nome']} {_brl(x['valor'])}" + (" (estimativa)" if x["selo"] == "estimado" else "") for x in maiores) + "."
+            certas = [x for x in todos["linhas"] if x["valor"] > 0 and x["selo"] != "estimado"]
+            prev = [x for x in todos["linhas"] if x["valor"] > 0 and x["selo"] == "estimado"]
+            maiores = lambda ls: "; ".join(f"{x['nome']} {_brl(x['valor'])}" for x in sorted(ls, key=lambda x: -x["valor"])[:4]) + "."
+            t = (f"Com valor exato, você paga {_brl(todos['total_ano'])} de imposto por ano ({_brl(todos['total_mes'])} por mês, na média). Os maiores: {maiores(certas)}"
+                 if certas else "Ainda não há nenhum imposto com valor confirmado.")
+            if prev:
+                t += f" Fora dessa soma, por ser previsão: {maiores(prev)}"
             return t + (" Ainda falta: " + " ".join(todos["falta"]) if todos.get("falta") else "") + " Veja a conta de cada um em Contas, na parte Impostos.", "imposto"
         prox = [x for x in todos.get("proximos") or [] if not x["nome"].startswith("DARF das vendas")]  # esses DARFs saem logo abaixo
         bem = next((n for n in ("ipva", "iptu") if n in p), None)
@@ -297,9 +301,9 @@ def responder_regras(pergunta, ctx):
             prox = [x for x in prox if bem in x["nome"].lower()]
             if not prox:
                 linhas = [x for x in todos.get("linhas") or [] if bem in x["nome"].lower()]
-                return (("; ".join(f"{x['nome']}: {_brl(x['valor'])} no ano" for x in linhas) + ". Informe o vencimento em Contas, na parte Impostos, para o app lembrar.") if linhas else
+                return (("; ".join(f"{x['nome']}: {_brl(x['valor'])} no ano" + (" (previsão, até você informar o boleto)" if x["selo"] == "estimado" else "") for x in linhas) + ". Informe o vencimento em Contas, na parte Impostos, para o app lembrar.") if linhas else
                         f"Cadastre {'o carro ou a moto' if bem == 'ipva' else 'a casa'} em Contas, na parte Impostos, para o app calcular o {bem.upper()}."), "imposto"
-        pagar = ("A vencer: " + "; ".join(f"{x['nome']} {_brl(x['valor'])} em {date.fromisoformat(x['data']).strftime('%d/%m/%Y')}" for x in prox[:4]) + ".") if prox else ""
+        pagar = ("A vencer: " + "; ".join(f"{x['nome']} {_brl(x['valor'])}{' (previsão)' if x.get('previsto') else ''} em {date.fromisoformat(x['data']).strftime('%d/%m/%Y')}" for x in prox[:4]) + ".") if prox else ""
         if bem:
             return pagar, "imposto"
         if not ir and not prox:

@@ -1,3 +1,4 @@
+from typing import Optional
 import os, copy, json, math, re, time, hmac, hashlib, threading, base64, uuid, smtplib, ssl
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -2760,9 +2761,9 @@ def contexto_pessoa(uid):
     try:  # tudo o que a pessoa paga de imposto (mesma conta da tela Impostos)
         x = impostos_da_pessoa(uid)
         p = x["painel"]
-        ctx["impostos"] = {"total_ano": p["total_ano"], "total_mes": p["total_mes"], "por_100": p["por_100"], "falta": [f["texto"] for f in p["falta"]],
+        ctx["impostos"] = {"total_ano": p["total_ano"], "total_mes": p["total_mes"], "previsto_ano_fora_do_total": p["previsto_ano"], "por_100": p["por_100"], "falta": [f["texto"] for f in p["falta"]],
                            "linhas": [{k: y[k] for k in ("nome", "valor", "selo")} for y in p["linhas"]],
-                           "proximos": [{k: y[k] for k in ("nome", "valor", "data")} for y in x["calendario"]["itens"][:8]]}
+                           "proximos": [{k: y[k] for k in ("nome", "valor", "data", "previsto")} for y in x["calendario"]["itens"][:8]]}
         if x["local"]:  # o que o estado e a cidade dela cobram
             ctx["impostos"]["onde_mora"] = {"cidade": x["local"]["cidade"], "uf": x["local"]["uf"],
                                             "aliquotas": [{k: y[k] for k in ("id", "nome", "valor", "texto", "selo")} for y in x["local"]["estado"] + x["local"]["cidade_itens"]]}
@@ -3119,6 +3120,9 @@ class IrMensalReq(BaseModel):
     previdencia: float = 0
     inss_pago: float = 0
     livro_caixa: float = 0
+    ferias: str = "30"
+    inss_holerite: Optional[float] = None
+    ir_holerite: Optional[float] = None
 
 
 class IrAnualReq(BaseModel):
@@ -3132,6 +3136,7 @@ class IrAnualReq(BaseModel):
     pensao: float = 0
     pgbl: float = 0
     livro_caixa: float = 0
+    ir_13: Optional[float] = None
 
 
 def _irpf_calc(fn, entrada):
@@ -3148,7 +3153,7 @@ def irpf_ver(req: Request, authorization: str = Header("")):
     impostos_em_dia()
     x = irpf.ler(uid)
     return {**x, "calc_mensal": _irpf_calc(irpf.mensal, x["mensal"]), "calc_anual": _irpf_calc(irpf.anual, x["anual"]),
-            "gastos": irpf.dos_gastos(gmod.ler(casa.dono(uid))["itens"], irpf.vigente()["ano"]["ano"]), "tipos": irpf.TIPOS,
+            "gastos": irpf.dos_gastos(gmod.ler(casa.dono(uid))["itens"], irpf.vigente()["ano"]["ano"]), "tipos": irpf.TIPOS, "ferias": irpf.FERIAS,
             "ano": irpf.vigente()["ano"]["ano"], "ano_mes": irpf.vigente()["mes"]["ano"],
             "ano_inss": irpf.vigente()["inss_ano"], "sem_imposto_ate": irpf.vigente()["mes"]["reducao"][0]}
 
@@ -3346,7 +3351,11 @@ def exportar(tipo: str, req: Request, authorization: str = Header("")):
                    ["vencimento", "pago_ou_recebido_em", "tipo", "descricao", "categoria", "cliente_ou_fornecedor", "valor_rs"])
     elif tipo == "impostos":
         p = impostos_da_pessoa(uid)["painel"]
-        txt = _csv([[impostos.GRUPOS[l["grupo"]], l["nome"], l["valor"], l["selo"], l["como"]] for l in p["linhas"]] + [["", "Total do ano", p["total_ano"], "", ""]],
+        certas = [l for l in p["linhas"] if l["selo"] in impostos.EXATOS]
+        prev = [l for l in p["linhas"] if l["selo"] not in impostos.EXATOS]
+        lin = lambda ls: [[impostos.GRUPOS[l["grupo"]], l["nome"], l["valor"], l["selo"], l["como"]] for l in ls]
+        txt = _csv(lin(certas) + [["", "Total do ano (só valores exatos)", p["total_ano"], "", ""]]
+                   + (lin(prev) + [["", "Previsões (fora do total)", p["previsto_ano"], "", ""]] if prev else []),
                    ["grupo", "imposto", "valor_ano_rs", "tipo_de_conta", "como_foi_calculado"])
     elif tipo == "gastos":
         txt = _csv([[g["data"], g["descricao"], g["valor"], g.get("categoria", ""), g.get("parcela", "")]

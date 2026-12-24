@@ -78,7 +78,7 @@ ok(len(impostos.UFS) == len(impostos.IPVA_CARRO) == len(impostos.IPVA_MOTO) == l
 
 print("== IPVA")
 car = lambda **k: impostos.ipva({"tipo": "carro", "uf": "SP", "valor": 80000, **k}, 2027)
-ok(car()["valor"] == 3200 and car()["selo"] == "calculado", "carro de R$ 80 mil em São Paulo: 4% = R$ 3.200")
+ok(car()["valor"] == 3200 and car()["selo"] == "estimado", "carro de R$ 80 mil em São Paulo: perto de R$ 3.200; sem o boleto é previsão")
 ok(car(ano=2007)["valor"] == 0 and car(ano=2008)["valor"] == 3200, "20 anos ou mais não paga; 19 paga")
 moto_velha = impostos.ipva({"tipo": "moto", "uf": "MG", "valor": 10000, "ano": 1999}, 2027)
 ok(moto_velha["valor"] == 200 and "não cita motos" in moto_velha["nota"], "moto antiga: a isenção nacional não cita motos, a conta continua e a tela avisa")
@@ -87,7 +87,13 @@ ok(car(uf="PI", valor=150000)["valor"] == 3750 and car(uf="PI", valor=150001)["a
 ok(car(uf="RS", energia="eletrico")["valor"] == 0 and car(uf="PA", energia="eletrico", valor=160000)["valor"] == 4000, "elétrico: isento no RS; no PA só até R$ 150 mil")
 go = car(uf="GO")
 ok(go["selo"] == "estimado" and go["minimo"] == 2400 and go["maximo"] == 3000 and "confira" in go["nota"], "onde as fontes divergem, mostra a faixa e pede para conferir")
-ok(car(uf="GO", aliquota=3)["selo"] == "calculado" and car(pago=1234.56)["valor"] == 1234.56 and car(pago=1234.56)["selo"] == "informado", "a alíquota ou o boleto da pessoa vencem a tabela")
+ok(car(uf="GO", aliquota=3)["valor"] == 2400 and car(uf="GO", aliquota=3)["minimo"] is None and car(pago=1234.56, ano_valor=2027)["valor"] == 1234.56
+   and car(pago=1234.56, ano_valor=2027)["selo"] == "informado", "a alíquota ou o boleto da pessoa vencem a tabela; exato, só o boleto")
+ok(car(pago=1234.56, ano_valor=2026)["selo"] == "estimado" and "2026" in car(pago=1234.56, ano_valor=2026)["como"] and "de que ano" in car(pago=1234.56)["como"]
+   and car(pago=1234.56, vencimento="2027-01-15")["selo"] == "informado", "boleto de outro ano vira previsão; sem o ano, vale o do vencimento")
+ok(car(ano=2000)["selo"] == "calculado" and car(ano=2000, pago=900, ano_valor=2026)["valor"] == 0, "isenção é valor exato: zero")
+ok(impostos.iptu({"pago": 900, "ano_valor": 2027}, 2027)["selo"] == "informado" and impostos.iptu({"pago": 900, "ano_valor": 2026}, 2027)["selo"] == "estimado"
+   and impostos.iptu({"valor": 100000, "aliquota": 1}, 2027) == {**impostos.iptu({"valor": 100000, "aliquota": 1}, 2027), "valor": 1000, "selo": "estimado"}, "IPTU: exato só com o carnê do ano")
 ok(impostos.exercicio(date(2026, 10, 31)) == 2026 and impostos.exercicio(HOJE) == 2027, "a partir de novembro mostra o imposto do ano que vem")
 
 print("== imposto embutido e nada contado em dobro")
@@ -105,23 +111,37 @@ p0 = impostos.painel(vazio, itens, HOJE)
 bens0 = {x["nome"]: x["valor"] for x in p0["linhas"] if x["grupo"] == "bens"}
 ok(bens0 == {"IPVA": 900, "IPTU": 200}, "sem cadastro, valem o IPVA e o IPTU lançados nos gastos")
 cad = {"veiculos": [{"id": "a" * 12, "nome": "Gol", "tipo": "carro", "uf": "SP", "valor": 80000, "vencimento": "2027-01-15", "parcelas": 5}],
-       "imoveis": [{"id": "b" * 12, "nome": "Casa", "pago": 1200, "vencimento": None, "parcelas": 1}], "outros": []}
+       "imoveis": [{"id": "b" * 12, "nome": "Casa", "pago": 1200, "ano_valor": 2026, "vencimento": None, "parcelas": 1}], "outros": []}
 p1 = impostos.painel(cad, itens, HOJE, irpf.mensal(6000), None, 0)
 bens1 = {x["nome"]: x["valor"] for x in p1["linhas"] if x["grupo"] == "bens"}
 ok(bens1 == {"IPVA: Gol": 3200, "IPTU: Casa": 1200}, "com cadastro, o lançado nos gastos não soma de novo")
 ren = {x["nome"]: x["valor"] for x in p1["linhas"] if x["grupo"] == "renda"}
-ok(ren == {"Imposto de renda": round(385.10 * 13, 2), "INSS": round(641.51 * 13, 2)}, "salário: 12 meses e o 13º")
-ok(p1["total_ano"] == round(sum(x["valor"] for x in p1["linhas"]), 2) and p1["total_ano"] == round(sum(x["total"] for x in p1["grupos"]), 2), "total = soma das linhas = soma dos grupos")
-ok(p1["por_100"] == round(p1["total_ano"] / (6000 * 13) * 100, 1) and not p1["falta"], "de cada R$ 100 da renda bruta")
+ok(ren == {"Imposto de renda": 4018.16, "Imposto de renda do 13º": 385.11, "INSS": round(641.50 * 12 + irpf.inss_clt(8000), 2)}, f"salário: a declaração do ano, o 13º à parte e o INSS ({ren})")
+certas = [x for x in p1["linhas"] if x["selo"] in impostos.EXATOS]
+ok(p1["total_ano"] == round(sum(x["valor"] for x in certas), 2) == round(sum(x["total"] for x in p1["grupos"]), 2) and p1["total_ano"] == round(4018.16 + 385.11 + ren["INSS"] + 1200, 2),
+   "total = só as linhas exatas = soma dos grupos: o IPVA sem boleto e o embutido ficam fora")
+ok(p1["previsto_ano"] == round(sum(x["valor"] for x in p1["linhas"] if x["selo"] == "estimado"), 2) and {x["nome"].split(" (")[0].split(":")[0] for x in p1["linhas"] if x["selo"] == "estimado"} == {"IPVA", "Imposto dentro dos preços"}
+   and all(x["exato"]["texto"] for x in p1["linhas"] if x["selo"] == "estimado"), "as previsões somam à parte, e cada uma diz o que falta para ficar exata")
+ok(p1["por_100"] is None and not p1["falta"], "com um IPVA ainda em previsão, não diz quanto de cada R$ 100 vai embora: sairia baixo demais")
+cad_ok = {**cad, "veiculos": [{**cad["veiculos"][0], "pago": 3111.11, "ano_valor": 2027}]}
+p1b = impostos.painel(cad_ok, itens, HOJE, irpf.mensal(6000), None, 0)
+ok(p1b["total_ano"] == round(p1["total_ano"] + 3111.11, 2) and p1b["por_100"] == irpf.cent(p1b["total_ano"] / (74000 + 6000) * 100), f"com o boleto, o IPVA entra na soma e aparece a parte da renda ({p1b['por_100']})")
+virada = impostos.painel(cad_ok, [], date(2027, 1, 2), irpf.mensal(6000), None, 0)
+ok({x["nome"]: x["selo"] for x in virada["linhas"] if x["grupo"] == "bens"} == {"IPVA: Gol": "informado", "IPTU: Casa": "estimado"}, "virou o ano: o carnê de 2026 vira previsão até chegar o de 2027")
 ok(p0["por_100"] is None and any(f["id"] == "salario" for f in p0["falta"]), "sem salário não mostra a parte da renda: pede o que falta")
-ok(impostos.painel(cad, itens, HOJE, irpf.mensal(6000), None, 0, casa=True)["por_100"] is None, "gastos da casa com a renda de uma pessoa só: não divide")
+ok(impostos.painel(cad, itens, HOJE, irpf.mensal(6000), None, 0, casa=True)["por_100"] is None and impostos.painel(cad_ok, itens, HOJE, irpf.mensal(6000), None, 0, casa=True)["por_100"] is None, "gastos da casa com a renda de uma pessoa só: não divide")
 an = irpf.anual(80000)
 p2 = impostos.painel(cad, [], HOJE, irpf.mensal(6000), an, 0)
-ok(next(x["valor"] for x in p2["linhas"] if x["nome"] == "Imposto de renda") == round(an["devido"] + 385.10, 2), "com a declaração anual, vale ela mais o 13º (nunca as duas somadas)")
+ir2 = lambda p: {x["nome"]: x["valor"] for x in p["linhas"] if x["nome"].startswith("Imposto de renda")}
+ok(ir2(p2) == {"Imposto de renda": an["devido"], "Imposto de renda do 13º": 385.11}, "com a declaração anual, vale ela mais o 13º (nunca as duas somadas)")
+ok(ir2(impostos.painel(cad, [], HOJE, irpf.mensal(6000), irpf.anual(80000, ir_13=400.12), 0))["Imposto de renda do 13º"] == 400.12, "o imposto do 13º do informe de rendimentos vence a conta")
+x = next(x for x in impostos.painel(cad, [], HOJE, irpf.mensal(6000), an, inss_ano=9000)["linhas"] if x["nome"] == "INSS")
+ok(x["valor"] == 9641.50 and x["selo"] == "informado", "o INSS do informe vence a conta, mais o do 13º")
 so_ano = {x["nome"]: x["valor"] for x in impostos.painel(cad, [], HOJE, None, an, inss_ano=9000)["linhas"] if x["grupo"] == "renda"}
 ok(so_ano == {"Imposto de renda": an["devido"], "INSS": 9000}, "só com a declaração anual, o INSS informado nela entra na soma")
 p3 = impostos.painel(vazio, [], HOJE, meses_ir=[{"mes": "2026-11", "imposto": 100.0}, {"mes": "2025-12", "imposto": 999.0}], rf_mes=100)
 inv = {x["nome"]: x["valor"] for x in p3["linhas"]}
+ok(p3["total_ano"] == 100 and p3["previsto_ano"] == 180, "renda fixa é previsão: fica fora do total")
 ok(inv == {"Venda de ações, FIIs e ETFs": 100, "Renda fixa": 180}, "ações: só os últimos 12 meses; renda fixa: 15% do que rende")
 ok(impostos.painel(vazio, [], HOJE, empresa={"regime": "mei", "das_mensal": 80.0})["empresa"]["valor"] == 960 and
    impostos.painel(vazio, [], HOJE, empresa={"regime": "mei", "das_mensal": 80.0})["total_ano"] == 0, "o DAS da empresa aparece à parte, fora da soma da pessoa")
@@ -131,6 +151,9 @@ cal = impostos.calendario(cad, HOJE, irpf.mensal(8000, tipo="autonomo", inss_pag
                           {"regime": "mei", "das_mensal": 80.0}, [{"nome": "IPVA: Gol (2/5)", "vencimento": "2027-02-15"}])
 ipvas = [x for x in cal["itens"] if x["nome"].startswith("IPVA")]
 ok([x["data"] for x in ipvas] == ["2027-01-15", "2027-02-15", "2027-03-15", "2027-04-15", "2027-05-15"] and sum(x["valor"] for x in ipvas) == 3200, "IPVA em 5 parcelas mensais que somam o imposto")
+cal3 = impostos.calendario({**vazio, "veiculos": [{**cad_ok["veiculos"][0], "pago": 1000.03, "parcelas": 3}]}, HOJE, contas_itens=[{"nome": "IPVA: Gol (1/3)", "vencimento": "2027-01-15", "valor": 900.0}])["itens"]
+ok([x["valor"] for x in cal3] == [333.34, 333.34, 333.35] and not any(x["previsto"] for x in cal3) and all(x["previsto"] for x in ipvas), "parcelas somam o boleto até o centavo; sem boleto, a parcela é previsão")
+ok("900,00" in cal3[0]["nota"] and not cal3[1]["nota"], "valor velho nas contas do mês: avisa para corrigir")
 ok([x["na_lista"] for x in ipvas] == [False, True, False, False, False], "marca a parcela que já está nas contas do mês")
 ok(cal["sem_data"] == ["IPTU: Casa"], "sem vencimento informado, pede a data em vez de inventar")
 nomes = {x["nome"].split(" (")[0]: x for x in cal["itens"]}
@@ -157,11 +180,13 @@ for _ in range(20000):
     if quebrou: break
 ok(quebrou is None, f"20 mil contas com valores malucos: ou resultado válido, ou mensagem de erro ({quebrou})")
 for _ in range(5000):
-    l, it = rnd.choice(list(impostos.LIMPAR)), {k: rnd.choice(lixo) for k in rnd.sample(["nome", "tipo", "uf", "valor", "ano", "energia", "cc", "pago", "aliquota", "vencimento", "parcelas", "id"], rnd.randint(0, 10))}
+    l, it = rnd.choice(list(impostos.LIMPAR)), {k: rnd.choice(lixo) for k in rnd.sample(["nome", "tipo", "uf", "valor", "ano", "energia", "cc", "pago", "aliquota", "vencimento", "parcelas", "id", "ano_valor"], rnd.randint(0, 10))}
     try:
         x = impostos.LIMPAR[l](it)
         cad_ = {**vazio, l: [x]}
-        json.dumps([impostos.painel(cad_, [], HOJE), impostos.calendario(cad_, HOJE)], allow_nan=False)
+        pp = impostos.painel(cad_, [], HOJE)
+        json.dumps([pp, impostos.calendario(cad_, HOJE)], allow_nan=False)
+        if abs(pp["total_ano"] - sum(y["valor"] for y in pp["linhas"] if y["selo"] != "estimado")) > 0.01: quebrou = (l, it, pp); break
     except ValueError: pass
     except Exception as e: quebrou = (l, it, repr(e)); break
 ok(quebrou is None, f"5 mil cadastros com valores malucos ({quebrou})")
@@ -184,9 +209,11 @@ hoje = date.today()
 venc = (hoje + timedelta(days=20)).isoformat()
 r = c.post("/api/impostos/item", headers=H, json={"lista": "veiculos", "item": {"nome": "Gol", "tipo": "carro", "uf": "SP", "valor": 50000, "ano": hoje.year - 5, "vencimento": venc, "parcelas": 3}}).json()
 vid = r["cadastro"]["veiculos"][0]["id"]
-ok(r["painel"]["total_ano"] == 2000 and len(r["calendario"]["itens"]) == 3, "carro cadastrado entra no painel e no calendário")
+ok(r["painel"]["total_ano"] == 0 and r["painel"]["previsto_ano"] == 2000 and len(r["calendario"]["itens"]) == 3, "carro sem boleto entra como previsão, fora do total, e no calendário")
 r = c.post("/api/impostos/item", headers=H, json={"lista": "veiculos", "item": {"id": vid, "nome": "Gol", "tipo": "carro", "uf": "SP", "valor": 40000}}).json()
-ok(len(r["cadastro"]["veiculos"]) == 1 and r["painel"]["total_ano"] == 1600, "alterar não cria outro")
+ok(len(r["cadastro"]["veiculos"]) == 1 and r["painel"]["previsto_ano"] == 1600, "alterar não cria outro")
+r = c.post("/api/impostos/item", headers=H, json={"lista": "veiculos", "item": {"id": vid, "nome": "Gol", "tipo": "carro", "uf": "SP", "valor": 40000, "pago": 1555.55, "ano_valor": hoje.year}}).json()["painel"]
+ok(r["total_ano"] == 1555.55 and r["previsto_ano"] == 0, "com o valor do boleto, entra no total até o centavo")
 ok(c.post("/api/impostos/item", headers=H, json={"lista": "veiculos", "item": {"uf": "XX", "valor": 1}}).status_code == 400
    and c.post("/api/impostos/item", headers=H, json={"lista": "naves", "item": {}}).status_code == 400
    and c.post("/api/impostos/item", headers=H, json={"lista": "imoveis", "item": {"valor": 100000}}).status_code == 400, "cadastro inválido recusado com explicação")
@@ -194,23 +221,23 @@ ok(c.delete(f"/api/impostos/item/veiculos/{vid}", headers=H2).status_code == 404
 c.post("/api/irpf/mensal", headers=H, json={"bruto": 6000})
 c.post("/api/gastos", headers=H, json=[{"data": hoje.isoformat(), "descricao": "Mercado", "valor": -400, "categoria": "Mercado"}])
 r = c.get("/api/impostos", headers=H).json()["painel"]
-ok({x["grupo"] for x in r["linhas"]} == {"renda", "bens", "consumo"} and r["por_100"] and not r["falta"], f"salário, carro e gastos juntos ({r['por_100']} de cada R$ 100)")
+ok({x["grupo"] for x in r["linhas"]} == {"renda", "bens", "consumo"} and {g["id"] for g in r["grupos"]} == {"renda", "bens"} and r["por_100"] and not r["falta"], f"salário, carro e gastos juntos ({r['por_100']} de cada R$ 100)")
 ok(c.post("/api/impostos/calcular", headers=H, json={"tipo": "importacao", "dados": {"valor_usd": 30, "uf": "SP"}}).json()["valor"] > 0, "compra no exterior usa o dólar do dia")
 velho_usd, server.usd_brl = server.usd_brl, lambda: 1 / 0
 ok(c.post("/api/impostos/calcular", headers=H, json={"tipo": "importacao", "dados": {"valor_usd": 30, "uf": "SP"}}).status_code == 400, "sem cotação do dólar, pede para informar")
 server.usd_brl = velho_usd
 ok(c.post("/api/impostos/calcular", headers=H, json={"tipo": "nada", "dados": {}}).status_code == 400, "conta desconhecida recusada")
 csv = c.get("/api/exportar/impostos", headers=H)
-ok(csv.status_code == 200 and "IPVA: Gol" in csv.text and "Total do ano" in csv.text, "planilha dos impostos")
+ok(csv.status_code == 200 and "IPVA: Gol" in csv.text and "Total do ano (só valores exatos)" in csv.text and csv.text.index("Total do ano") < csv.text.index("Previsões (fora do total)"), "planilha dos impostos: previsões depois do total")
 
 print("== perguntas e casa compartilhada")
 perg = lambda q, h=H: c.post("/api/perguntar", headers=h, json={"pergunta": q}).json()
 r = perg("quanto pago de imposto por ano?")
 tot = c.get("/api/impostos", headers=H).json()["painel"]["total_ano"]
-ok(r["assunto"] == "imposto" and copiloto._brl(tot) in r["resposta"], f"resposta com o total do painel: {r['resposta'][:110]}")
+ok(r["assunto"] == "imposto" and copiloto._brl(tot) in r["resposta"] and "Fora dessa soma" in r["resposta"], f"resposta com o total do painel: {r['resposta'][:110]}")
 c.post("/api/impostos/item", headers=H, json={"lista": "veiculos", "item": {"id": vid, "nome": "Gol", "tipo": "carro", "uf": "SP", "valor": 40000, "vencimento": venc}})
 r = perg("quando vence o ipva?")
-ok("1.600,00" in r["resposta"] and date.fromisoformat(venc).strftime("%d/%m/%Y") in r["resposta"], f"vencimento do IPVA: {r['resposta']}")
+ok("1.600,00 (previsão)" in r["resposta"] and date.fromisoformat(venc).strftime("%d/%m/%Y") in r["resposta"], f"vencimento do IPVA: {r['resposta']}")
 ok("parte Impostos" in perg("tenho imposto para pagar?", H2)["resposta"] and "carro" in perg("e o ipva?", H2)["resposta"], "sem nada cadastrado, diz onde informar")
 cod = c.post("/api/casa/convite", headers=H).json().get("codigo")
 c.post("/api/casa/entrar", headers=H2, json={"codigo": cod})

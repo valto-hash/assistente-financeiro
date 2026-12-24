@@ -367,6 +367,26 @@ valor = cotas x preço e os textos de imposto.
   alíquota) e a leitura automática do site de cada prefeitura (3 respostas em 114 cidades, uma delas errada). Alguns guias foram descartados por números errados.
 - As outras funções da IA (análises, perguntas, leitura de boletos) não mudaram e continuam usando a chave paga.
 
+## Impostos com valor exato (24/12/2026)
+
+O total de imposto do ano (Contas > Impostos) agora soma **só valor exato**. Antes ele misturava contas certas com estimativas.
+
+- **O que entra na soma:** conta feita pela lei com os números da pessoa (salário, declaração, venda de ações), valor de boleto,
+  carnê ou holerite que ela informou e imposto lançado nos gastos.
+- **O que fica fora, em "Previsões":** IPVA sem o boleto, IPTU sem o carnê, renda fixa e o imposto dentro dos preços. Cada um diz o que
+  falta para virar exato. O imposto dentro dos preços não tem valor exato: a própria nota fiscal traz um valor aproximado.
+- **IPVA só é exato com o boleto.** O estado usa a tabela FIPE de um mês que ele escolhe, e a consulta grátis da FIPE só traz o mês
+  atual. Com a FIPE digitada, o app dá uma previsão. O boleto e o carnê valem para o ano deles: na virada do ano viram previsão até
+  a pessoa informar os novos.
+- **Salário centavo a centavo:** o INSS corta os centavos em cada faixa, como manda o Manual do eSocial (antes o app arredondava só no
+  fim e errava até 2 centavos), e o imposto arredonda como nos exemplos da Receita. Os exemplos oficiais são testes fixos em
+  `testes/test_irpf.py`.
+- **Ano inteiro de verdade:** antes era 13 vezes o imposto do mês. Agora são 12 salários mais o terço de férias, pela tabela da
+  declaração, e o 13º à parte. Quem ganha R$ 5.000 por mês não paga nada no mês, mas o terço de férias passa o ano de R$ 60 mil e a
+  declaração dá R$ 458,21. A pessoa escolhe se tira 30 dias, se vende 10 ou se não tem férias no ano.
+- **Holerite:** a pessoa pode informar o INSS e o imposto do holerite. Eles passam a valer, e o app diz se batem com a conta da lei.
+- **Parcelas** do IPVA e do IPTU somam o boleto até o centavo, e o app avisa quando a conta do mês ficou com um valor antigo.
+
 ## Impostos da sua cidade e do seu estado, com tabelas que se atualizam (23/12/2026)
 
 - **Onde você mora** (Contas > Impostos): a pessoa escolhe o estado e a cidade (os 5.571 municípios do IBGE, `municipios.json`) e o
@@ -381,7 +401,7 @@ valor = cotas x preço e os textos de imposto.
   imposto de renda (página da Receita). Só troca se os números passarem na conferência: faixas em ordem, imposto sem salto de uma
   faixa para a outra, variação possível. Página fora do ar ou estranha: fica a tabela anterior. A de 2027 publicada antes só vale em
   1º de janeiro. A tela mostra quando cada uma foi conferida e o que mudou.
-- **Alíquotas que o governo não publica em tabela única** (ITBI, IPVA, ICMS): conferidas toda semana em guias públicos (veja a seção acima).
+- **Alíquotas que o governo não publica em tabela única** (ITBI, IPVA, ICMS): conferidas toda semana em guias públicos (veja "Alíquotas da cidade e do estado sem IA e sem custo").
 - **Correção:** três deduções da declaração anual estavam arredondadas; a diferença era de até R$ 0,10.
 - **Limites:** herança e doação (ITCMD), IPVA de moto e a calculadora de ICMS do exterior ainda dependem de revisão à mão.
 
