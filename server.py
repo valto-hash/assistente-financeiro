@@ -3222,23 +3222,10 @@ def impostos_da_pessoa(uid):
 
 
 def impostos_em_dia():
-    """Põe para valer as tabelas já conferidas e, se passou da hora, confere as fontes oficiais em segundo plano."""
+    """Põe para valer as tabelas já conferidas e, se passou da hora, confere as fontes em segundo plano: as do governo todo dia e
+    os guias de ITBI, IPVA e ICMS uma vez por semana. É leitura de página pública com código comum: sem IA e sem custo."""
     tabelas.em_dia()
-    locais.carregar()
-
-
-BUSCAS_IMPOSTO_DIA = int(os.getenv("BUSCAS_IMPOSTO_DIA") or 6)  # teto de pesquisas na internet por dia, somando todo mundo; 0 desliga
-
-
-def _procurar_locais(uid, loc):
-    """Procura em páginas oficiais a alíquota que falta para a cidade e o estado da pessoa. Só quando alguém do Premium abre (cada
-    pesquisa custa alguns centavos), com teto por dia; o que for achado vale para todo mundo."""
-    if not (IA_ATIVA and BUSCAS_IMPOSTO_DIA > 0 and loc and planos.premium(uid)) or locais.procurando():
-        return
-    certo = impostos.ipva_certo(loc["uf"])
-    if locais.a_procurar(loc, date.today(), certo):
-        threading.Thread(target=locais.procurar_o_que_falta, daemon=True, args=(client, MODEL, loc, impostos.UFS[loc["uf"]]),
-                         kwargs={"por_dia": BUSCAS_IMPOSTO_DIA, "ipva_certo": certo}).start()
+    locais.em_dia()
 
 
 @app.get("/api/municipios/{uf}")
@@ -3263,23 +3250,21 @@ def impostos_local(r: ImpostoLocalReq, req: Request, authorization: str = Header
 
 @app.get("/api/impostos/cidade")
 def impostos_cidade(req: Request, authorization: str = Header("")):
-    """O que demora mais: quanto a prefeitura arrecada (Tesouro Nacional) e a procura de alíquotas. A tela pede depois do resto e
-    volta a pedir enquanto `procurando` for verdadeiro."""
+    """O que demora mais: quanto a prefeitura arrecada (Tesouro Nacional). A tela pede depois do resto."""
     uid = auth(req, authorization)
     impostos_em_dia()
     loc = impostos.local(uid)
-    if not loc: return {"local": None, "numeros": None, "procurando": False}
-    _procurar_locais(uid, loc)
+    if not loc: return {"local": None, "numeros": None}
     arr = guardado(f"arrecadacao:{loc['ibge']}", 30 * 86400, lambda: _seguro(locais.arrecadacao, loc["ibge"]), ok=lambda v: v is not None,
                    ttl_falha=1800, velho=400 * 86400)
-    return {"local": impostos.onde_mora(loc), "numeros": impostos.cidade_em_numeros(loc, arr), "procurando": locais.procurando()}
+    return {"local": impostos.onde_mora(loc), "numeros": impostos.cidade_em_numeros(loc, arr)}
 
 
 @app.get("/api/impostos")
 def impostos_ver(req: Request, authorization: str = Header("")):
     uid = auth(req, authorization)
     impostos_em_dia()
-    return {**impostos_da_pessoa(uid), "tabelas": {**tabelas.situacao(), "procura": IA_ATIVA and BUSCAS_IMPOSTO_DIA > 0}, "mudancas": impostos.MUDANCAS_2027, "fonte_embutido": impostos.FONTE_EMBUTIDO, "regras_de": impostos.REGRAS_DE,
+    return {**impostos_da_pessoa(uid), "tabelas": {**tabelas.situacao(), "guias": locais.situacao()}, "mudancas": impostos.MUDANCAS_2027, "fonte_embutido": impostos.FONTE_EMBUTIDO, "regras_de": impostos.REGRAS_DE,
             "opcoes": {"ufs": impostos.UFS, "veiculos": impostos.TIPOS_VEICULO, "energias": impostos.ENERGIAS, "bens": impostos.BENS,
                        "inss": {k: v[0] for k, v in impostos.PLANOS_INSS.items()}, "iof": {k: v[0] for k, v in impostos.IOF_EXTERIOR.items()}}}
 
@@ -4628,6 +4613,8 @@ def saude(fontes: bool = False):
         impostos_em_dia()
         out["tabelas_impostos"] = {x["id"]: {k: x[k] for k in ("ano", "conferida", "ok")} | {"erro": ((tabelas._doc.get("fontes") or {}).get(x["id"]) or {}).get("erro")}
                                    for x in tabelas.situacao()["itens"]}
+        out["guias_impostos"] = {x["id"]: {k: x[k] for k in ("conferida", "ok", "lidos")} | {"erro": ((locais._doc.get("guias") or {}).get(x["id"]) or {}).get("erro")}
+                                 for x in locais.situacao()}
         out["arrecadacao_sp"] = bool(guardado("arrecadacao:3550308", 30 * 86400, lambda: _seguro(locais.arrecadacao, 3550308), ok=lambda v: v is not None, ttl_falha=1800, velho=400 * 86400))
         out["fontes"] = {k: {**v, "quando": time.strftime("%d/%m %H:%M", time.gmtime(v["quando"] - 3 * 3600))}  # hora de Brasília
                          for k, v in fundamentos.FONTE.items()}

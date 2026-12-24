@@ -1,6 +1,6 @@
 """Impostos conforme o estado e o município (locais.py) e atualização automática das tabelas (tabelas.py): leitura das páginas oficiais,
-conferências que recusam página lida errado, virada do ano, ITBI por cidade, arrecadação da prefeitura e a procura em páginas oficiais.
-As páginas em testes/paginas são trechos reais da Receita e do INSS, copiados em 23/12/2026.
+conferências que recusam página lida errado, virada do ano, ITBI por cidade, arrecadação da prefeitura e a conferência semanal, de graça, em guias públicos.
+As páginas em testes/paginas são trechos reais: Receita e INSS (23/12/2026) e as tabelas dos três guias (24/12/2026).
 Uso: python3 testes/test_locais.py"""
 import json, os, re, sys, tempfile, threading, time
 from datetime import date, timedelta
@@ -21,6 +21,7 @@ def recusa(fn, msg, trecho=""):
     except ValueError as e: ok(trecho in str(e), f"{msg} ({e})")
 PAG = os.path.join(os.path.dirname(__file__), "paginas")
 IR26, INSS26 = (open(os.path.join(PAG, f), encoding="utf-8").read() for f in ("receita_2026.html", "inss_2026.html"))
+GUIA = {k: open(os.path.join(PAG, f"guia_{k}.html"), encoding="utf-8").read() for k in locais.GUIAS}
 HOJE = date(2026, 12, 23)
 
 print("== leitura das páginas oficiais")
@@ -58,8 +59,10 @@ def rede(url, params=None, timeout=None, **kw):
     if url == tabelas.URL_INSS: return resp(inss_no_ar)
     if url == tabelas.URL_IR.format(2026): return resp(IR26)
     if url == tabelas.URL_IR.format(2027): return resp(IR27 or "", cod=200 if ir27_no_ar else 404)
+    for k, g in locais.GUIAS.items():
+        if url == g["url"]: return resp(guia_no_ar[k])
     return sem_rede(url, params=params, timeout=timeout, **kw)
-serie, inss_no_ar, ir27_no_ar = [{"data": "01/12/2026", "valor": "1621.00"}], INSS26, False
+serie, inss_no_ar, ir27_no_ar, guia_no_ar = [{"data": "01/12/2026", "valor": "1621.00"}], INSS26, False, dict(GUIA)
 tabelas.requests.get = rede
 d = tabelas.atualizar({}, HOJE)
 ok(all(f["ok"] for f in d["fontes"].values()) and d["historico"] == [], f"em dezembro de 2026: três fontes conferidas, nada mudou ({ {k: f.get('erro') for k, f in d['fontes'].items()} })")
@@ -137,60 +140,72 @@ ok(n["iptu_por_casa"] == round(500000 / locais.municipio(SP)["casas"], 2) and im
 zero = next(m[0] for ms in locais.MUNICIPIOS.values() for m in ms if not m[2])
 ok(impostos.cidade_em_numeros(locais.limpar_local(zero), {"ano": 2025, **arr})["iptu_por_casa"] is None, "município novo, sem casas no Censo: sem média, sem erro")
 
-print("== procura em páginas oficiais: o número precisa estar no trecho citado")
-def bloco(texto, *cit): return NS(type="text", text=texto, citations=[NS(url=u, title=t, cited_text=x) for u, t, x in cit] or None)
-ADAM = "https://www.adamantina.sp.gov.br/itbi"
-conf = lambda *b, tipo="itbi", uf="SP", cid="Adamantina": locais.conferir_resposta(tipo, uf, cid, list(b))
-ok(conf(bloco("A lei diz.", (ADAM, "ITBI", "A alíquota do ITBI é de 2,5% (dois e meio por cento)")), bloco("RESPOSTA: 2,5%")) == (2.5, ADAM), "página da prefeitura com o número: vale")
-ok(conf(bloco("RESPOSTA: 2,5%")) is None, "sem citação: não vale")
-ok(conf(bloco("RESPOSTA: 3%", (ADAM, "ITBI", "alíquota do ITBI é de 2,5%"))) is None, "número diferente do trecho citado: não vale")
-ok(conf(bloco("RESPOSTA: 2%", (ADAM, "ITBI", "alíquota do ITBI é de 12%"))) is None, "2% não casa com 12%")
-ok(conf(bloco("RESPOSTA: 2,5%", ("https://blog.com.br/adamantina", "ITBI Adamantina", "ITBI de 2,5%"))) is None, "site comum: não vale")
-ok(conf(bloco("RESPOSTA: 2,5%", ("https://www.adamantina.sp.gov.br.golpe.com/itbi", "ITBI", "ITBI de 2,5%"))) is None, "endereço que imita o oficial: não vale")
-ok(conf(bloco("RESPOSTA: 2,5%", ("https://www.marilia.sp.gov.br/itbi", "ITBI Marília", "ITBI de 2,5%"))) is None, "página de outra cidade: não vale")
-ok(conf(bloco("RESPOSTA: 2,5%", ("https://www.londrina.pr.gov.br/itbi", "Adamantina", "ITBI de 2,5%"))) is None, "página de outro estado: não vale")
-ok(conf(bloco("RESPOSTA: 9%", (ADAM, "ITBI", "ITBI de 9%"))) is None and conf(bloco("RESPOSTA: não achei")) is None, "fora do limite possível, ou não achou")
-ok(conf(bloco("RESPOSTA: 4%", ("https://portal.fazenda.sp.gov.br/ipva", "IPVA", "alíquota de 4% para automóveis")), tipo="ipva", cid=None)[0] == 4, "IPVA em página do estado")
+print("== conferência em guias públicos: de graça, uma vez por semana, para todo mundo")
+lidos = {k: locais.conferir_guia(k, locais.LEITORES[k](GUIA[k])) for k in GUIA}
+ok({k: len(v) for k, v in lidos.items()} == {"itbi": 46, "ipva": 27, "icms": 27}, "lê 46 cidades (as que o guia marca como estimativa ficam de fora) e os 27 estados")
+ok(lidos["itbi"][str(SP)] == [3.0] and lidos["itbi"][str(FOR)] == [2.0, 4.0] and lidos["ipva"]["SP"] == [4.0] and lidos["icms"]["SP"] == [18.0] and lidos["icms"]["PA"] == [19.0], "números lidos da célula certa")
+dif = [(k, l) for k, v in lidos.items() for l, x in v.items() if locais.bate(k, l, x) is False]
+ok(dif == [("icms", "RN")], f"em 24/12/2026 os guias batem com a tabela do app; só o ICMS do RN está velho no guia ({dif})")
+def guia(tipo, de, para, n=1):
+    assert GUIA[tipo].count(de) >= 1, de
+    return GUIA[tipo].replace(de, para, n)
+recusa(lambda: locais.conferir_guia("itbi", locais.ler_itbi("<html><p>Voltamos logo</p></html>")), "página fora do ar ou de outro formato", "só 0")
+recusa(lambda: locais.conferir_guia("itbi", locais.ler_itbi(GUIA["itbi"].replace("%", ""))), "tabela sem os números")
+recusa(lambda: locais.conferir_guia("icms", {uf: [locais.ICMS[uf][2] + 1.5] for uf in locais.ICMS}), "tudo diferente de uma vez: é erro de leitura, não lei nova", "lida errado")
+recusa(lambda: locais.conferir_guia("ipva", locais.ler_ipva(GUIA["ipva"].replace("Carros", "Automóveis"))), "coluna mudou de nome")
+ok("SP" not in locais.conferir_guia("icms", {**lidos["icms"], "SP": [1.8]}), "um número impossível sai sozinho; os outros valem")
 
-local = locais.limpar_local(MIUDA)
-pend = locais.a_procurar(local, HOJE)
-ok(("itbi", MIUDA) in pend and locais.a_procurar(locais.limpar_local(SP), HOJE) == [] and len(locais.a_procurar(locais.limpar_local(SP), HOJE + timedelta(200))) == 3,
-   "procura o que falta; o que já foi conferido só volta depois de seis meses")
-vistos = []
-def cria(**k):
-    vistos.append(k)
-    if modo == "erro": raise RuntimeError("busca desligada")
-    if modo == "pausa" and len(vistos) == 1: return NS(content=[bloco("", (ADAM, "ITBI", "alíquota do ITBI: 2,5%"))], stop_reason="pause_turn")
-    return NS(content=[bloco("achei", (ADAM, "ITBI", "alíquota do ITBI: 2,5%")), bloco("RESPOSTA: 2,5%")] if modo != "nada" else [bloco("RESPOSTA: não achei")], stop_reason="end_turn")
-ia = NS(messages=NS(create=cria))
-modo = "erro"; locais.procurar_o_que_falta(ia, "m", local, "São Paulo", HOJE)
-ok(locais.regra_itbi(MIUDA) is None and locais.a_procurar(local, HOJE) == [] and len(locais.a_procurar(local, HOJE + timedelta(1))) == 1, "busca com erro: não insiste no mesmo dia, tenta no seguinte")
-modo = "nada"; locais.procurar_o_que_falta(ia, "m", local, "São Paulo", HOJE + timedelta(1))
-ok(locais.a_procurar(local, HOJE + timedelta(20)) == [] and len(locais.a_procurar(local, HOJE + timedelta(40))) == 1, "não achou: tenta de novo em um mês")
-modo, vistos = "pausa", []; locais.procurar_o_que_falta(ia, "m", local, "São Paulo", HOJE + timedelta(40))
-r = itbi(MIUDA)
-ok(r["valor"] == 10000 and r["selo"] == "estimado" and r["fonte"] == ADAM and any("página oficial" in n for n in r["notas"]) and len(vistos) == 2, "achou em página oficial: usa, diz de onde veio e pede para confirmar")
-ok(set(json.dumps(k["messages"][0], ensure_ascii=False) for k in vistos) and all("Adamantina" in k["messages"][0]["content"] and len(k["messages"][0]["content"]) < 300 for k in vistos), "só vai o nome da cidade e do estado")
-modo = "nada"; locais.procurar_o_que_falta(ia, "m", local, "São Paulo", HOJE + timedelta(300))
-ok(itbi(MIUDA)["valor"] == 10000, "reconferência que não acha nada mantém o que já se sabia")
-rio = locais.limpar_local(RIO)
-locais._doc = {"achados": {f"itbi:{RIO}": {"aliquota": 3.0, "fonte": "https://www.rio.rj.gov.br/itbi", "data": "2026-12-23", "tentou": "2026-12-23"}}}
-ok(itbi(RIO)["selo"] == "calculado", "página oficial com o mesmo número confirma a tabela")
-locais._doc["achados"][f"itbi:{RIO}"]["aliquota"] = 2.0
+locais._doc = locais.atualizar({}, HOJE, 1000.0)
+ok(all(g["ok"] and g["data"] == HOJE.isoformat() for g in locais._doc["guias"].values()), "os três guias lidos e datados")
 r = itbi(RIO)
-ok((r["minimo"], r["maximo"], r["selo"]) == (8000, 12000, "estimado") and any("diferente" in n for n in r["notas"]), "número diferente vira faixa e aviso, nunca troca em silêncio")
-locais._doc = {"cota": {"dia": HOJE.isoformat(), "n": 6}}; vistos = []
-ok(locais.procurar_o_que_falta(ia, "m", local, "São Paulo", HOJE) == 0 and not vistos, "teto de pesquisas por dia")
-carro = lambda: impostos.ipva({"tipo": "carro", "uf": "MG", "valor": 50000}, 2026)
+ok(r["valor"] == 12000 and r["selo"] == "estimado" and r["minimo"] is None, "guia igual à tabela não vira lei: o Rio continua pedindo para confirmar")
+ok(itbi(SP)["selo"] == "calculado" and "prefeitura.sp.gov.br" in itbi(SP)["fonte"], "cidade lida na lei continua com a fonte da lei")
+ok(locais.achado("icms", "RN") is None and next(x for x in impostos.onde_mora(locais.limpar_local(2408102))["estado"] if x["id"] == "icms")["valor"] == "20%", "RN: o número velho do guia não cria alarme falso")
+velho = locais._doc
+guia_no_ar["itbi"] = guia("itbi", "<td>São Paulo (SP)</td><td>3,0%</td>", "<td>São Paulo (SP)</td><td>3,5%</td>").replace("</table>", "<tr><td>Adamantina (SP)</td><td>2,5%</td><td></td></tr></table>")
+guia_no_ar["ipva"] = "<html>manutenção</html>"
+locais._doc = locais.atualizar(velho, HOJE + timedelta(8), 2000.0)
+gs = locais._doc["guias"]
+ok(not gs["ipva"]["ok"] and gs["ipva"]["data"] == HOJE.isoformat() and gs["ipva"]["itens"] == lidos["ipva"] and gs["itbi"]["ok"], "guia fora do ar: fica o que já se sabia, com a data antiga; os outros seguem")
+r = itbi(SP)
+ok((r["minimo"], r["maximo"], r["valor"], r["selo"]) == (12000, 14000, 12000, "estimado") and any("diferente" in n for n in r["notas"]), "guia diferente da tabela vira faixa e aviso, nunca troca em silêncio")
+o = next(x for x in impostos.onde_mora(locais.limpar_local(SP))["cidade_itens"] if x["id"] == "itbi")
+ok(o["selo"] == "faixa" and o["valor"] == "3% a 3,5%" and o["fonte"] == locais.GUIAS["itbi"]["url"], f"na tela também: {o['valor']}")
+r = itbi(MIUDA)
+ok(r["valor"] == 10000 and r["selo"] == "estimado" and r["minimo"] is None and any("Confirme na prefeitura" in n for n in r["notas"]), "cidade nova no guia entra sozinha, como estimativa")
+locais._doc["guias"]["itbi"]["itens"][str(FOR)] = [5.0]
+r = itbi(FOR)
+ok((r["minimo"], r["maximo"]) == (8000, 20000), "Fortaleza com desconto e guia diferente: a faixa vai do desconto ao maior número")
+carro = lambda **k: impostos.ipva({"tipo": "carro", "uf": "MG", "valor": 50000, **k}, 2026)
 antes = carro()
-locais._doc = {"achados": {"ipva:MG": {"aliquota": 4.5, "fonte": "https://x.mg.gov.br", "data": "2026-12-23"}}}
+locais._doc["guias"]["ipva"]["itens"]["MG"] = [4.5]
 r = carro()
-ok(r["valor"] == antes["valor"] and r["maximo"] == 2250, f"IPVA achado diferente alarga a faixa sem mudar o valor ({antes['valor']} -> até {r['maximo']})")
-locais.armazem.apagar(locais.COL, locais.DOC)  # o que foi "achado" nos testes acima não vale para os de baixo
-locais._doc = {}
+ok(r["valor"] == antes["valor"] and r["maximo"] == 2250 and carro(aliquota=4).get("maximo") is None, f"IPVA diferente no guia alarga a faixa sem mudar o valor ({antes['valor']}, até {r['maximo']})")
+locais._doc["guias"]["ipva"]["itens"]["MG"] = [4.0, 3.0]
+ok(carro()["valor"] == antes["valor"] and carro().get("maximo") == antes.get("maximo"), "guia com um número por combustível não vira divergência")
+b = locais.busca_itbi(locais.limpar_local(MIUDA))
+ok(b.startswith("https://www.google.com/search?q=") and "Adamantina" in b and b.endswith("site%3Asp.gov.br") and itbi(MIUDA, a=2.5).get("busca") is None and itbi(SP).get("busca") == locais.busca_itbi(locais.limpar_local(SP)), "atalho de busca só com a cidade, e só quando a alíquota não veio da lei")
 
-locais.armazem.gravar(locais.COL, locais.DOC, {"achados": {"itbi:1": {"aliquota": 2.0, "fonte": "x", "data": "2026-12-23"}}})
-locais.carregar(); ok(locais.achado("itbi", 1)["aliquota"] == 2, "o que foi achado sobrevive a uma atualização do app")
+print("== a conferência roda sozinha e não pesa")
+locais.armazem.apagar(locais.COL, locais.DOC); locais._doc, guia_no_ar = {}, dict(GUIA)
+def espera():
+    for _ in range(100):
+        if not locais._rodando.locked(): return
+        time.sleep(0.05)
+conta_guias = lambda: sum(p == g["url"] for p in pedidos for g in locais.GUIAS.values())
+n0 = conta_guias()
+locais.em_dia(); time.sleep(0.05); espera()
+ok(conta_guias() - n0 == 3 and all(x["ok"] and x["lidos"] for x in locais.situacao()), "primeira vez: três páginas")
+for _ in range(20): locais.em_dia()
+espera()
+ok(conta_guias() - n0 == 3, "abrir a tela 20 vezes não pede mais nada")
+locais._doc, locais._lido = {}, False
+locais.carregar(); ok(locais.achado("itbi", SP)["valores"] == [3.0], "o que foi lido sobrevive a uma atualização do app")
+for g in locais._doc["guias"].values(): g["tentou"] -= locais.SEMANA + 1
+locais.em_dia(); time.sleep(0.05); espera()
+ok(conta_guias() - n0 == 6, "uma semana depois, confere de novo")
+fonte = open(locais.__file__, encoding="utf-8").read() + open(tabelas.__file__, encoding="utf-8").read()
+ok(not re.search(r"anthropic|web_search|messages\.create|client\b", fonte), "nenhuma IA nem busca paga nas tabelas de imposto")
 locais.armazem.apagar(locais.COL, locais.DOC); locais._doc = {}
 
 print("== o que a cidade e o estado cobram")
@@ -226,25 +241,15 @@ server._cache.clear() if hasattr(server, "_cache") else None
 locais.arrecadacao = lambda ibge, hoje=None: {"ano": 2025, **arr}
 c.post("/api/impostos/local", headers=H, json={"ibge": BH})
 ok(c.get("/api/impostos/cidade", headers=H).json()["numeros"]["iptu"] == 500000, "média da cidade")
-ok(c.get("/api/impostos/cidade", headers=H2).json() == {"local": None, "numeros": None, "procurando": False}, "sem cidade: nada a buscar")
+ok(c.get("/api/impostos/cidade", headers=H2).json() == {"local": None, "numeros": None}, "sem cidade: nada a buscar")
 locais.arrecadacao = velha
-ok(c.get("/api/impostos", headers=H).json()["tabelas"]["procura"] is bool(server.IA_ATIVA), "a tela só promete procurar quando a IA está ligada")
-# a procura (paga) só começa quando alguém do Premium abre
+espera()
+gs = c.get("/api/impostos", headers=H).json()["tabelas"]["guias"]
+ok([g["id"] for g in gs] == ["itbi", "ipva", "icms"] and all(g["conferida"] and g["fonte"].startswith("https://") for g in gs), "a tela recebe a data e o endereço de cada guia, no plano grátis também")
+locais._doc["guias"]["itbi"]["itens"][str(MIUDA)] = [2.5]
 c.post("/api/impostos/local", headers=H, json={"ibge": MIUDA})
-modo, vistos = "achou", []
-velhos = server.IA_ATIVA, server.client, server.planos.premium
-server.IA_ATIVA, server.client, server.planos.premium = True, ia, lambda uid: False
-c.get("/api/impostos/cidade", headers=H); time.sleep(0.3)
-ok(vistos == [], "no plano grátis, nenhuma pesquisa paga")
-server.planos.premium = lambda uid: True
-r = c.get("/api/impostos/cidade", headers=H).json()
-for _ in range(50):
-    if not locais.procurando() and vistos: break
-    time.sleep(0.1)
-ok(len(vistos) >= 1 and vistos[0]["model"] == server.MODEL and vistos[0]["tools"][0]["max_uses"] == 3, "no Premium, procura em segundo plano")
-server.IA_ATIVA, server.client, server.planos.premium = velhos
 x = next(i for i in c.get("/api/impostos/cidade", headers=H).json()["local"]["cidade_itens"] if i["id"] == "itbi")
-ok(x["valor"] == "2,5%" and x["selo"] == "achada" and x["fonte"] == ADAM, "o que foi achado aparece para todos, com a fonte")
+ok(x["valor"] == "2,5%" and x["selo"] == "confirme" and x["fonte"] == locais.GUIAS["itbi"]["url"] and "Adamantina" in x["busca"], "cidade que só o guia tem aparece com a fonte, o pedido de confirmar e o atalho de busca")
 
 print("== perguntas")
 perg = lambda q, h=H: c.post("/api/perguntar", headers=h, json={"pergunta": q}).json()

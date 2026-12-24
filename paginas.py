@@ -54,8 +54,8 @@ quais dados o {html.escape(c['app'])} usa, para quê e como você controla seus 
 <section><h2>3. Com quem compartilhamos</h2><ul>
 <li><b>Hospedagem e banco de dados</b>, onde o app funciona e seus dados ficam guardados.</li>
 <li><b>Google</b>: login com o Google e cobrança pelo Google Play. <b>Mercado Pago</b>: cobrança de quem assina pelo site.</li>
-<li><b>Inteligência artificial (Anthropic)</b>: no plano Premium, quando o servidor usa IA, os ativos, valores, perfil e objetivo da sua carteira são enviados para gerar as análises. Para achar a alíquota de um imposto na internet, vai só o nome da cidade e do estado. Seu nome e e-mail não são enviados.</li>
-<li><b>Fontes de cotações e notícias</b> (Yahoo Finance, Banco Central, Google Notícias, Receita Federal, INSS e Tesouro Nacional): recebem apenas consultas públicas, como o código de um ativo ou de um município; nenhum dado pessoal.</li>
+<li><b>Inteligência artificial (Anthropic)</b>: no plano Premium, quando o servidor usa IA, os ativos, valores, perfil e objetivo da sua carteira são enviados para gerar as análises. Seu nome e e-mail não são enviados.</li>
+<li><b>Fontes de cotações e notícias</b> (Yahoo Finance, Banco Central, Google Notícias, Receita Federal, INSS, Tesouro Nacional e guias públicos de impostos): recebem apenas consultas públicas, como o código de um ativo ou de um município; nenhum dado pessoal.</li>
 <li>Serviços de notificação do seu navegador ou celular, quando você ativa os avisos.</li>
 <li><b>Pessoas da sua casa compartilhada</b>, só se você convidar alguém ou entrar com um código: elas veem e alteram os gastos, cartões, contas do mês, orçamento e dívidas da casa, e veem o seu nome. Investimentos, impostos e empresa não são compartilhados. Você pode sair ou remover alguém a qualquer momento.</li>
 <li>Autoridades, quando a lei exigir.</li></ul></section>
