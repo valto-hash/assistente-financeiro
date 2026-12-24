@@ -20,6 +20,8 @@ Regras conferidas em 23/12/2026 (mudou a lei: mude as constantes, `REGRAS_DE` e 
 - CBS, IBS, Imposto Seletivo, cashback e MEI em 2027: cartilha da Receita Federal de 16/12/2026.
 - Onde a pessoa mora (estado e município): `locais.py` tem o ITBI de cada cidade, o ICMS de cada estado e a arrecadação da prefeitura;
   as tabelas federais (salário mínimo, INSS, imposto de renda) vêm de `tabelas.py`, que se atualiza sozinho.
+- Exato ou previsão: o total do ano soma só valor exato (`EXATOS`). IPVA só é exato com o boleto do ano: o estado usa a FIPE de um mês
+  que ele escolhe, e a consulta grátis da FIPE só traz o mês atual (conferido em 24/12/2026). IPTU só é exato com o carnê do ano.
 - Imposto embutido: alíquotas efetivas sobre o consumo das famílias na matriz de insumo-produto de 2015 (Siqueira, Nogueira
   e Luna, 2021, tabela 4). São "por fora"; aqui viram a parte do preço pago: t / (1 + t). É sempre estimativa.
 """
@@ -27,6 +29,7 @@ import math
 import re
 import uuid
 from datetime import date, timedelta
+from urllib.parse import quote_plus
 
 import armazem
 import avisos
@@ -34,7 +37,7 @@ import contas
 import ir
 import irpf
 import locais
-from irpf import _brl, _num, _pct
+from irpf import _brl, _num, _pct, cent
 
 REGRAS_DE = "2026-12-23"
 MAX_ITENS = 20
@@ -70,6 +73,7 @@ IPVA_ELETRICO = {"AL": (1, None, "No ano da compra é isento e no seguinte paga 
                  "RN": (1.5, None, ""), "RS": (0, None, "Isento para carro 100% elétrico."),
                  "TO": (0, None, "Isento se comprado novo em concessionária do estado.")}
 IDADE_ISENTA = 20
+EXATOS = ("calculado", "informado", "pago")  # só estes entram no total do ano; "estimado" é previsão e fica fora da soma
 TIPOS_VEICULO = {"carro": "Carro ou caminhonete", "moto": "Moto"}
 ENERGIAS = {"comum": "Gasolina, etanol, flex ou diesel", "hibrido": "Híbrido", "eletrico": "Elétrico"}
 
@@ -197,30 +201,54 @@ def exercicio(hoje):
 
 def _res(titulo, valor, resumo, linhas=(), notas=(), selo="calculado", minimo=None, maximo=None, **extra):
     """Formato único do resultado de cada conta: a tela mostra todas do mesmo jeito."""
-    return {"titulo": titulo, "valor": round(valor, 2), "resumo": resumo, "linhas": [list(x) for x in linhas], "notas": list(notas),
-            "selo": selo, "minimo": None if minimo is None else round(minimo, 2), "maximo": None if maximo is None else round(maximo, 2), **extra}
+    return {"titulo": titulo, "valor": cent(valor), "resumo": resumo, "linhas": [list(x) for x in linhas], "notas": list(notas),
+            "selo": selo, "minimo": None if minimo is None else cent(minimo), "maximo": None if maximo is None else cent(maximo), **extra}
+
+
+def ano_do_valor(x):
+    """De que ano é o boleto, o carnê ou a taxa que a pessoa informou. Sem o ano, vale o do vencimento; sem os dois, não dá para saber."""
+    return x.get("ano_valor") or (int(x["vencimento"][:4]) if x.get("vencimento") else None)
+
+
+def _ano_do_painel(x, valor, hoje):
+    """Em novembro e dezembro o painel já olha o ano que vem; mas, se a pessoa informou o boleto deste ano, é ele que vale até a virada."""
+    return hoje.year if valor and ano_do_valor(x) == hoje.year else exercicio(hoje)
+
+
+def _de_outro_ano(x, que, ano):
+    """Texto da previsão feita com o valor de outro ano."""
+    a = ano_do_valor(x)
+    return (f"É {que} de {a}. O de {ano} costuma mudar: informe quando receber." if a else f"Falta dizer de que ano é {que}: toque em Editar.")
+
+
+def busca_ipva(uf):
+    """Atalho para a pessoa abrir a consulta do IPVA no site do governo do estado. Só abre se ela tocar."""
+    return "https://www.google.com/search?q=" + quote_plus(f"consultar valor do IPVA pela placa site:{uf.lower()}.gov.br")
 
 
 # ---------------------------------------------------------------- IPVA
 
 def ipva(v, ano):
     """IPVA do veículo no ano. v: tipo, uf, valor, ano (de fabricação), energia, cc, aliquota (a da pessoa) e pago (valor do
-    boleto, que vence qualquer conta)."""
+    boleto, que vence qualquer conta). Exato, só o boleto daquele ano e a isenção: o estado multiplica a alíquota pela tabela dele
+    (a FIPE de um mês que ele escolhe), então o valor que a pessoa digita dá uma previsão."""
     tipo, uf, valor = v.get("tipo", "carro"), v["uf"], v.get("valor") or 0.0
-    out = {"ano": ano, "aliquota": None, "minimo": None, "maximo": None, "isento": False, "selo": "calculado", "nota": ""}
-    if v.get("pago"):
-        return {**out, "valor": round(v["pago"], 2), "selo": "informado", "como": "Valor do boleto que você informou."}
+    out = {"ano": ano, "aliquota": None, "minimo": None, "maximo": None, "isento": False, "selo": "estimado", "nota": ""}
+    if v.get("pago") and ano_do_valor(v) == ano:
+        return {**out, "valor": cent(v["pago"]), "selo": "informado", "como": f"Valor do boleto de {ano} que você informou."}
     idade = ano - v["ano"] if v.get("ano") else None
     if idade is not None and idade >= IDADE_ISENTA:
         if tipo == "carro":
-            return {**out, "valor": 0.0, "isento": True,
+            return {**out, "valor": 0.0, "isento": True, "selo": "calculado",
                     "como": f"Isento: em {ano} ele completa {idade} anos, e com {IDADE_ISENTA} anos ou mais não paga em nenhum estado (Emenda Constitucional 137/2025)."}
         out["nota"] = "A isenção nacional de 20 anos não cita motos: veja no Detran se o seu estado isenta a sua."
     if tipo == "moto" and uf in MOTO_ISENTA_CC and v.get("cc") and v["cc"] <= MOTO_ISENTA_CC[uf]:
-        return {**out, "valor": 0.0, "isento": True, "como": f"Isenta: {_em(uf)}, moto de até {MOTO_ISENTA_CC[uf]} cilindradas não paga."}
+        return {**out, "valor": 0.0, "isento": True, "selo": "calculado", "como": f"Isenta: {_em(uf)}, moto de até {MOTO_ISENTA_CC[uf]} cilindradas não paga."}
+    if v.get("pago"):
+        return {**out, "valor": cent(v["pago"]), "como": _de_outro_ano(v, "o boleto", ano)}
     if v.get("aliquota") is not None:
         a = v["aliquota"]
-        return {**out, "valor": round(valor * a / 100, 2), "aliquota": a, "isento": a == 0,
+        return {**out, "valor": cent(valor * a / 100), "aliquota": a, "isento": a == 0, "selo": "calculado" if a == 0 else "estimado",
                 "como": f"{_aliq(a)} (a alíquota que você informou) sobre {_brl(valor)}."}
     a, mn, mx = (IPVA_MOTO if tipo == "moto" else IPVA_CARRO)[uf]
     faixa = IPVA_POR_VALOR.get((tipo, uf))
@@ -241,20 +269,29 @@ def ipva(v, ano):
     x = locais.achado("ipva", uf) if tipo == "carro" and not faixa and a >= 1 and v.get("energia", "comum") == "comum" else None
     if x and not x["bate"]:  # o guia público diverge da tabela: vira faixa, nunca troca o valor em silêncio
         mn, mx = min(mn, *x["valores"]), max(mx, *x["valores"])
-    out.update(aliquota=a, valor=round(valor * a / 100, 2), isento=a == 0)
+    out.update(aliquota=a, valor=cent(valor * a / 100), isento=a == 0)
     if mn < mx:
-        out.update(minimo=round(valor * mn / 100, 2), maximo=round(valor * mx / 100, 2), selo="estimado",
+        out.update(minimo=cent(valor * mn / 100), maximo=cent(valor * mx / 100),
                    nota=(out["nota"] + f" {_em(uf)[0].upper() + _em(uf)[1:]} a alíquota vai de {_aliq(mn)} a {_aliq(mx)}, conforme o veículo ou a fonte: confira "
                          "no site do Detran ou da Fazenda e informe a sua.").strip())
     out["como"] = ("Isento nas regras do estado." if a == 0 else f"{_aliq(a)} {_em(uf)} sobre {_brl(valor)} (valor de tabela do veículo).")
     return out
 
 
-def iptu(im):
+def iptu(im, ano):
+    """Exato, só o carnê daquele ano: a prefeitura corrige o valor venal todo ano e soma taxas (lixo, iluminação)."""
     if im.get("pago"):
-        return {"valor": round(im["pago"], 2), "selo": "informado", "como": "Valor do carnê que você informou."}
+        certo = ano_do_valor(im) == ano
+        return {"valor": cent(im["pago"]), "selo": "informado" if certo else "estimado",
+                "como": f"Valor do carnê de {ano} que você informou." if certo else _de_outro_ano(im, "o carnê", ano)}
     v, a = im.get("valor") or 0.0, im.get("aliquota") or 0.0
-    return {"valor": round(v * a / 100, 2), "selo": "calculado", "como": f"{_aliq(a)} sobre o valor venal de {_brl(v)}."}
+    return {"valor": cent(v * a / 100), "selo": "estimado", "como": f"{_aliq(a)} sobre o valor venal de {_brl(v)}, sem as taxas que vêm no carnê."}
+
+
+def outro(o, ano):
+    certo = ano_do_valor(o) == ano
+    return {"valor": o["valor"], "selo": "informado" if certo else "estimado",
+            "como": f"Valor de {ano} que você informou." if certo else _de_outro_ano(o, "o valor", ano)}
 
 
 # ---------------------------------------------------------------- cadastro (carros, imóveis e outras taxas do ano)
@@ -276,7 +313,8 @@ def _nome(v, padrao):
 def _comum(x):
     venc = _data(x.get("vencimento"), "Vencimento", opcional=True)
     return {"id": str(x.get("id") or "")[:12] if re.fullmatch(r"[0-9a-f]{12}", str(x.get("id") or "")) else uuid.uuid4().hex[:12],
-            "vencimento": venc.isoformat() if venc else None, "parcelas": _parcelas(x.get("parcelas"))}
+            "vencimento": venc.isoformat() if venc else None, "parcelas": _parcelas(x.get("parcelas")),
+            "ano_valor": int(_num(x["ano_valor"], "Ano do valor", 2000, 2100)) if x.get("ano_valor") else None}
 
 
 def limpar_veiculo(x):
@@ -402,7 +440,7 @@ def ganho_capital(bem="imovel", compra=0, custos=0, data_compra="", venda=0, cor
     if corretagem >= venda:
         raise ValueError("Corretagem maior que a venda: confira os valores.")
     custo, liquida = compra + custos, venda - corretagem
-    lucro = round(liquida - custo, 2)
+    lucro = cent(liquida - custo)
     titulo = {"imovel": "Venda de imóvel", "veiculo": "Venda de carro ou moto", "outro": "Venda de bem"}[bem]
     linhas = [("Venda, já sem a corretagem", liquida), ("Custo (compra e gastos comprovados)", -custo), ("Lucro", lucro)]
     if lucro <= 0:
@@ -419,24 +457,24 @@ def ganho_capital(bem="imovel", compra=0, custos=0, data_compra="", venda=0, cor
         r88 = _reducao_1988(dc.year)
         if r88:
             base *= 1 - r88
-            linhas.append((f"Redução de {_aliq(r88 * 100)} (imóvel comprado até 1988)", round(base - lucro, 2)))
+            linhas.append((f"Redução de {_aliq(r88 * 100)} (imóvel comprado até 1988)", cent(base - lucro)))
         m1, m2, fator = _fatores_imovel(dc, dv)
         antes = base
         base *= fator
         if antes - base >= 0.01:
-            linhas.append((f"Redução pelo tempo com o imóvel ({m1 + m2} meses)", round(base - antes, 2)))
+            linhas.append((f"Redução pelo tempo com o imóvel ({m1 + m2} meses)", cent(base - antes)))
         if dc.year < 1996:
             notas.append("Imóvel comprado antes de 1996 pode ter o custo corrigido até 1995: use o programa da Receita para o valor certo.")
         if reinveste > 0:
             parte = min(reinveste / liquida, 1.0)
-            linhas.append((f"Parte isenta por comprar outro imóvel residencial ({_pct(parte)} da venda)", round(-base * parte, 2)))
+            linhas.append((f"Parte isenta por comprar outro imóvel residencial ({_pct(parte)} da venda)", cent(-base * parte)))
             base *= 1 - parte
             notas.append("A isenção vale para imóvel residencial, com o dinheiro usado em até 180 dias do contrato de venda na compra de outro "
                          "residencial no Brasil, uma vez a cada 5 anos. Terreno, construção e reforma não contam.")
         elif not _sim(unico):
             notas.append("Se o imóvel for residencial e você comprar outro residencial em até 180 dias, a parte usada fica isenta: teste no campo acima.")
-    base = round(base, 2)
-    imp = round(_ir_ganho(base), 2)
+    base = cent(base)
+    imp = cent(_ir_ganho(base))
     venc = ir.ultimo_dia_util(dv.year + dv.month // 12, dv.month % 12 + 1)
     linhas += [("Lucro que paga imposto", base), ("Imposto", imp)]
     if imp <= 0:
@@ -467,7 +505,7 @@ def itbi(valor=0, aliquota=None, ibge=None, financiado=0):
     base = ["Se a prefeitura tiver um valor de referência maior que o da compra, ela pode cobrar sobre ele.", "Escritura e registro são cobrados à parte pelo cartório."]
     if propria or not r:
         a = _num(aliquota, "Alíquota do ITBI", 0, ITBI_MAX) if propria else ITBI_PADRAO
-        imp, menor = round(valor * a / 100, 2), round(valor * ITBI_MINIMO / 100, 2)
+        imp, menor = cent(valor * a / 100), cent(valor * ITBI_MINIMO / 100)
         if propria:
             return _res(titulo, imp, f"ITBI de {_brl(imp)}, pago por quem compra, antes de registrar o imóvel.",
                         [("Valor do imóvel", valor), (f"ITBI ({_aliq(a)}, a que você informou)", imp)], ["Em muitas cidades a parte financiada pela casa própria (SFH) paga menos."] + base)
@@ -480,8 +518,8 @@ def itbi(valor=0, aliquota=None, ibge=None, financiado=0):
     reduzida, parte = 0.0, 0.0
     if r["sfh"] and financiado > 0 and (r["sfh"][2] is None or valor <= r["sfh"][2]):
         parte = min(financiado, r["sfh"][1] or financiado)
-        reduzida = round(parte * r["sfh"][0] / 100, 2)
-    conta = lambda a: round(reduzida + (valor - parte) * a / 100, 2)
+        reduzida = cent(parte * r["sfh"][0] / 100)
+    conta = lambda a: cent(reduzida + (valor - parte) * a / 100)
     imp, menor, maior = conta(r["a"]), None, None
     linhas = [("Valor do imóvel", valor)]
     if parte:
@@ -524,13 +562,13 @@ def itcmd(uf="", tipo="heranca", valor=0, aliquota=None):
              "Imóvel paga no estado onde ele fica; dinheiro e outros bens, no estado de quem doou ou de quem faleceu."]
     if aliquota not in (None, "", 0):
         a = _num(aliquota, "Alíquota", 0, ITCMD_TETO)
-        imp = round(valor * a / 100, 2)
+        imp = cent(valor * a / 100)
         return _res(titulo, imp, f"Imposto de {_brl(imp)} com a alíquota de {_aliq(a)} que você informou.", [("Valor recebido", valor), (f"Imposto ({_aliq(a)})", imp)], notas)
     if uf == "SP" and tipo == "doacao" and valor <= SP_DOACAO_ISENTA:
         return _res(titulo, 0, f"Sem imposto: em São Paulo, doação de até {_brl(SP_DOACAO_ISENTA)} no ano é isenta.", [("Valor recebido", valor)],
                     ["O limite soma tudo o que a mesma pessoa doou para você no ano (2.500 UFESPs de 2026). Mesmo isenta, a doação vai na declaração do imposto de renda dos dois."])
     mn, mx = ITCMD[uf][0 if tipo == "heranca" else 1]
-    i1, i2 = round(valor * mn / 100, 2), round(valor * mx / 100, 2)
+    i1, i2 = cent(valor * mn / 100), cent(valor * mx / 100)
     if mn == mx:
         return _res(titulo, i1, f"Imposto de cerca de {_brl(i1)} ({_aliq(mn)}, alíquota única do estado).", [("Valor recebido", valor), (f"Imposto ({_aliq(mn)})", i1)],
                     ["A lei nacional (LC 227/2026) manda cobrar mais de quem recebe mais, até 8%: estados com alíquota única precisam mudar a própria lei. "
@@ -551,7 +589,7 @@ def _remessa(v, dolar, icms, conforme, cbs):
         ii = v * II_ALIQ
     novos = (v + ii) * (CBS_2027 + IBS_2027) if cbs else 0.0
     ic = (v + ii) / (1 - icms) * icms
-    return round(ii, 2), round(novos, 2), round(ic, 2)
+    return cent(ii), cent(novos), cent(ic)
 
 
 def importacao(valor_usd=0, uf="", conforme=True, dolar=0, hoje=None):
@@ -561,14 +599,14 @@ def importacao(valor_usd=0, uf="", conforme=True, dolar=0, hoje=None):
     if usd > REMESSA_MAX_USD:
         raise ValueError("Acima de US$ 3 mil a compra segue outra regra de importação: consulte a Receita ou um despachante.")
     hoje, conforme = hoje or date.today(), _sim(conforme)
-    v, icms = round(usd * dolar, 2), 0.20 if uf in ICMS_20 else 0.17
+    v, icms = cent(usd * dolar), 0.20 if uf in ICMS_20 else 0.17
     com_cbs = hoje >= date(2027, 1, 1)
     ii, novos, ic = _remessa(v, dolar, icms, conforme, com_cbs)
-    total = round(ii + novos + ic, 2)
+    total = cent(ii + novos + ic)
     linhas = [(f"Compra (dólar a {_brl(dolar)})", v), ("Imposto de importação", ii)]
     if com_cbs:
         linhas.append(("CBS e IBS (10,5%)", novos))
-    linhas += [(f"ICMS {_em(uf)} ({_aliq(icms * 100)})", ic), ("Total a pagar com a compra", round(v + total, 2))]
+    linhas += [(f"ICMS {_em(uf)} ({_aliq(icms * 100)})", ic), ("Total a pagar com a compra", cent(v + total))]
     notas = []
     if not com_cbs:
         x = _remessa(v, dolar, icms, conforme, True)
@@ -587,8 +625,8 @@ def iof_exterior(como="cartao", valor=0):
     if valor <= 0:
         raise ValueError("Informe o valor da compra em reais.")
     nome, a = IOF_EXTERIOR[como]
-    imp = round(valor * a, 2)
-    return _res("IOF no exterior", imp, f"IOF de {_brl(imp)} ({_aliq(a * 100)}).", [(nome, valor), (f"IOF ({_aliq(a * 100)})", imp), ("Total", round(valor + imp, 2))],
+    imp = cent(valor * a)
+    return _res("IOF no exterior", imp, f"IOF de {_brl(imp)} ({_aliq(a * 100)}).", [(nome, valor), (f"IOF ({_aliq(a * 100)})", imp), ("Total", cent(valor + imp))],
                 ["Além do IOF, o banco cobra uma margem no câmbio, que costuma pesar mais que o imposto: compare o dólar usado por cada um.",
                  "O governo pode mudar o IOF por decreto, valendo na hora."])
 
@@ -604,8 +642,8 @@ def iof_emprestimo(valor=0, meses=12, juros_mes=0):
         amort = saldo if k == n else parc - saldo * juros  # a última parcela quita o que sobrou (sem resto de centavos)
         saldo -= amort
         diario += amort * min(30 * k, IOF_MAX_DIAS) * IOF_DIA
-    diario, fixo = round(diario, 2), round(valor * IOF_FIXO, 2)
-    tot = round(diario + fixo, 2)
+    diario, fixo = cent(diario), cent(valor * IOF_FIXO)
+    tot = cent(diario + fixo)
     return _res("IOF do empréstimo", tot, f"IOF de {_brl(tot)} ({_pct(tot / valor)} do valor), cobrado na contratação.",
                 [("Empréstimo", valor), ("IOF por dia (0,0082% ao dia, até 365 dias)", diario), ("IOF fixo (0,38%)", fixo)],
                 ["O banco costuma somar o IOF ao empréstimo, e aí ele também paga juros. O número para comparar bancos é o CET (custo efetivo total).",
@@ -633,7 +671,7 @@ def inss_proprio(plano="completo", valor=0):
         base = minimo
         notas.insert(0, "Aposentadoria só por idade e no valor de um salário mínimo." + (
             " Só para quem não tem renda própria, cuida da casa e está no CadÚnico com renda familiar de até 2 salários mínimos." if plano == "baixa_renda" else ""))
-    imp = round(base * a, 2)
+    imp = cent(base * a)
     if plano != "empresa":
         notas.append("Vence no dia 15 do mês seguinte. A guia sai no site ou no app Meu INSS.")
     return _res("INSS por conta própria", imp, f"{_brl(imp)} por mês, {_brl(imp * 12)} por ano.", [(nome, None), ("Contribui sobre", base), (f"INSS ({_aliq(a * 100)})", imp)], notas)
@@ -688,10 +726,10 @@ def embutidos(itens, hoje):
     if not g:
         return {"total_ano": 0.0, "gasto_ano": 0.0, "meses": 0, "grupos": []}
     k = 12 / meses
-    grupos = [{"nome": n, "gasto_ano": round(v * k, 2), "imposto_ano": round(v * k * EMBUTIDO[n] / (100 + EMBUTIDO[n]), 2),
+    grupos = [{"nome": n, "gasto_ano": cent(v * k), "imposto_ano": cent(v * k * EMBUTIDO[n] / (100 + EMBUTIDO[n])),
                "pct_do_preco": round(EMBUTIDO[n] / (100 + EMBUTIDO[n]) * 100, 1), "pode_ser_menor": n in ICMS_REDUZIDO} for n, v in g.items()]
     grupos.sort(key=lambda x: -x["imposto_ano"])
-    return {"total_ano": round(sum(x["imposto_ano"] for x in grupos), 2), "gasto_ano": round(sum(x["gasto_ano"] for x in grupos), 2),
+    return {"total_ano": cent(sum(x["imposto_ano"] for x in grupos)), "gasto_ano": cent(sum(x["gasto_ano"] for x in grupos)),
             "meses": round(meses, 1), "grupos": grupos}
 
 
@@ -701,7 +739,7 @@ def diretos_lancados(itens, hoje):
     for it in xs:
         n = direto(it)
         if n and it.get("categoria") not in ("Fatura do cartão", "Investimentos"):
-            out[n] = round(out.get(n, 0.0) - float(it["valor"]), 2)
+            out[n] = cent(out.get(n, 0.0) - float(it["valor"]))
     return out
 
 
@@ -712,29 +750,38 @@ GRUPOS = {"renda": "Sobre o que você ganha", "bens": "Sobre o que você tem", "
 
 
 def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), rf_mes=0, empresa=None, casa=False, inss_ano=0):
-    """Tudo o que a pessoa paga de imposto em um ano. Cada linha diz como foi calculada; o que não dá para saber entra em
-    `falta`. Nada é contado duas vezes: IPVA e IPTU cadastrados valem no lugar dos lançados nos gastos, e imposto pago direto
-    não entra na estimativa do embutido."""
-    ano, linhas, falta = exercicio(hoje), [], []
-    add = lambda grupo, nome, valor, selo, como, **k: linhas.append({"grupo": grupo, "nome": nome, "valor": round(valor, 2), "selo": selo, "como": como, **k})
+    """O imposto que a pessoa paga em um ano. O total soma só valor exato: conta feita pela lei com os números da pessoa, boleto,
+    carnê ou holerite informado e imposto lançado nos gastos (`EXATOS`). O que é previsão (IPVA sem o boleto, IPTU sem o carnê,
+    imposto dentro dos preços) aparece à parte, em `previsto_ano`, com o que falta para virar exato. Nada é contado duas vezes:
+    IPVA e IPTU cadastrados valem no lugar dos lançados nos gastos, e imposto pago direto não entra na estimativa do embutido."""
+    linhas, falta = [], []
+    add = lambda grupo, nome, valor, selo, como, **k: linhas.append({"grupo": grupo, "nome": nome, "valor": cent(valor), "selo": selo, "como": como, **k})
     pagos = diretos_lancados(itens, hoje)
     # renda
     clt = bool(mensal and mensal["tipo"] == "clt")
-    n = 13 if clt else 12
+    n = mensal["no_ano"] if mensal else None
     renda_ano, renda_tipo = 0.0, None
     if anual:
-        extra = mensal["ir"] if clt else 0.0
-        add("renda", "Imposto de renda", anual["devido"] + extra, "calculado",
-            f"Declaração de {anual['ano']}, no modelo {'completo' if anual['melhor'] == 'completa' else 'simplificado'}" + (", mais o imposto do 13º." if extra else "."))
+        add("renda", "Imposto de renda", anual["devido"], "calculado",
+            f"Declaração de {anual['ano']}, no modelo {'completo' if anual['melhor'] == 'completa' else 'simplificado'}, com os números que você informou.")
         renda_ano, renda_tipo = anual["rendimentos"] + (mensal["bruto"] if clt else 0.0), "bruta"
     elif mensal:
-        add("renda", "Imposto de renda", mensal["ir"] * n, "calculado",
-            f"{_brl(mensal['ir'])} por mês, 12 meses" + (" e o 13º." if clt else " (carnê-leão)."))
-        renda_ano, renda_tipo = mensal["bruto"] * n, "bruta"
-    if mensal and mensal["inss"] > 0:
-        add("renda", "INSS", mensal["inss"] * n, "calculado" if clt else "informado", f"{_brl(mensal['inss'])} por mês, 12 meses" + (" e o 13º." if clt else ".") + " Conta para a sua aposentadoria.")
-    elif not mensal and anual and inss_ano:
-        add("renda", "INSS", inss_ano, "informado", "O INSS do ano que você informou na declaração. Conta para a sua aposentadoria.")
+        add("renda", "Imposto de renda", n["ir"], "estimado" if n["previsao"] else "calculado",
+            "Pela lei, no ano inteiro: 12 " + ("salários" + (" e o terço de férias" if n["terco"] else "") if clt else "meses")
+            + f", no modelo {'completo' if n['modelo'] == 'completa' else 'simplificado'} da declaração." + (
+                " A tabela do ano novo ainda não saiu por completo." if n["previsao"] else "")
+            + " Se você tem outra renda ou gastos com saúde e escola, preencha a declaração anual: ela passa a valer aqui.")
+        renda_ano, renda_tipo = n["rendimentos"] + (mensal["bruto"] if clt else 0.0), "bruta"
+    ir_13 = anual["ir_13"] if anual and anual.get("ir_13") is not None else n["ir_13"] if clt else 0.0
+    if ir_13:
+        add("renda", "Imposto de renda do 13º", ir_13, "informado" if anual and anual.get("ir_13") is not None else "calculado",
+            "Descontado do 13º, à parte da declaração. Não volta na restituição.")
+    if anual and inss_ano:
+        x13 = n["inss_13"] if clt else 0.0
+        add("renda", "INSS", inss_ano + x13, "informado", "O INSS do ano que você informou na declaração" + (f", mais {_brl(x13)} do 13º" if x13 else "") + ". Conta para a sua aposentadoria.")
+    elif mensal and mensal["inss"] > 0:
+        add("renda", "INSS", n["inss"] + n["inss_13"], "calculado" if clt else "informado",
+            f"{_brl(mensal['inss'])} por mês, 12 meses" + ((", mais o terço de férias" if n["terco"] else "") + " e o 13º." if clt else ".") + " Conta para a sua aposentadoria.")
     elif pagos.get("INSS"):
         add("renda", "INSS", pagos["INSS"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
     if not mensal and not anual:
@@ -743,13 +790,15 @@ def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), 
             renda_ano, renda_tipo = renda_mes * 12, "informada"
     # bens
     for v in cad["veiculos"]:
-        x = ipva(v, ano)
-        add("bens", f"IPVA: {v['nome']}", x["valor"], x["selo"], x["como"], nota=x["nota"], isento=x["isento"], minimo=x["minimo"], maximo=x["maximo"])
+        x = ipva(v, _ano_do_painel(v, v.get("pago"), hoje))
+        add("bens", f"IPVA: {v['nome']}", x["valor"], x["selo"], x["como"], nota=x["nota"], isento=x["isento"], minimo=x["minimo"], maximo=x["maximo"],
+            exato={"texto": "Para o valor exato, informe o do boleto.", "item": f"veiculos:{v.get('id')}", "consulta": busca_ipva(v["uf"])})
     for im in cad["imoveis"]:
-        x = iptu(im)
-        add("bens", f"IPTU: {im['nome']}", x["valor"], x["selo"], x["como"])
+        x = iptu(im, _ano_do_painel(im, im.get("pago"), hoje))
+        add("bens", f"IPTU: {im['nome']}", x["valor"], x["selo"], x["como"], exato={"texto": "Para o valor exato, informe o do carnê.", "item": f"imoveis:{im.get('id')}"})
     for o in cad["outros"]:
-        add("bens", o["nome"], o["valor"], "informado", "Valor por ano que você informou.")
+        x = outro(o, _ano_do_painel(o, True, hoje))
+        add("bens", o["nome"], x["valor"], x["selo"], x["como"], exato={"texto": "Para o valor exato, atualize o valor e o ano.", "item": f"outros:{o.get('id')}"})
     if pagos.get("IPVA") and not cad["veiculos"]:
         add("bens", "IPVA", pagos["IPVA"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
     if pagos.get("IPTU") and not cad["imoveis"]:
@@ -761,11 +810,12 @@ def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), 
         falta.append({"id": "bens", "texto": "Cadastre o carro, a moto e a casa para somar o IPVA e o IPTU."})
     # investimentos
     corte = _mais_meses(hoje.replace(day=1), -11).isoformat()[:7]
-    ganhos = round(sum(m["imposto"] for m in meses_ir if corte <= m["mes"] <= hoje.isoformat()[:7]), 2)
+    ganhos = cent(sum(m["imposto"] for m in meses_ir if corte <= m["mes"] <= hoje.isoformat()[:7]))
     if ganhos > 0:
         add("investimentos", "Venda de ações, FIIs e ETFs", ganhos, "calculado", "Pelas vendas registradas nos últimos 12 meses.")
     if rf_mes > 0:
-        add("investimentos", "Renda fixa", rf_mes * 12 * 0.15, "estimado", "Pelo menos 15% do que rende em um ano. Já vem descontado quando você resgata; antes de 2 anos a alíquota é maior.")
+        add("investimentos", "Renda fixa", rf_mes * 12 * 0.15, "estimado", "Pelo menos 15% do que rende em um ano. Já vem descontado quando você resgata; antes de 2 anos a alíquota é maior.",
+            exato={"texto": "O valor exato vem no informe de rendimentos do banco."})
     if pagos.get("DARF e imposto de renda") and not mensal and not anual and not ganhos:
         add("renda", "DARF e imposto de renda", pagos["DARF e imposto de renda"], "pago", "O que você lançou nos gastos nos últimos 12 meses.")
     if pagos.get("DAS") and not empresa:
@@ -773,19 +823,24 @@ def painel(cad, itens, hoje, mensal=None, anual=None, renda_mes=0, meses_ir=(), 
     # consumo
     emb = embutidos(itens, hoje)
     if emb["total_ano"] > 0:
-        add("consumo", "ICMS, PIS, Cofins, IPI e ISS nos preços", emb["total_ano"], "estimado",
-            f"Estimado pelos {_brl(emb['gasto_ano'])} de compras por ano, no ritmo " + ("do último ano." if emb["meses"] >= 11.5 else "do que você já lançou."))
+        add("consumo", "Imposto dentro dos preços (ICMS, PIS, Cofins, IPI e ISS)", emb["total_ano"], "estimado",
+            f"Pelos {_brl(emb['gasto_ano'])} de compras por ano, no ritmo " + ("do último ano." if emb["meses"] >= 11.5 else "do que você já lançou."),
+            exato={"texto": "Não existe valor exato: quem paga ao governo é a loja, e a própria nota fiscal traz só um valor aproximado."})
     else:
         falta.append({"id": "gastos", "texto": "Lance os gastos do mês para estimar o imposto embutido nas compras."})
-    total = round(sum(x["valor"] for x in linhas), 2)
-    grupos = [{"id": g, "nome": t, "total": round(sum(x["valor"] for x in linhas if x["grupo"] == g), 2)} for g, t in GRUPOS.items()
-              if any(x["grupo"] == g for x in linhas)]
-    por_100 = None
-    if renda_ano > 0 and not casa and not falta:  # com algo faltando a conta sairia baixa demais: a tela pede o que falta
-        por_100 = round(total / renda_ano * 100, 1)
-    return {"ano": ano, "total_ano": total, "total_mes": round(total / 12, 2), "linhas": linhas, "grupos": grupos, "falta": falta,
-            "renda_ano": round(renda_ano, 2), "renda_tipo": renda_tipo, "por_100": por_100 if por_100 is None or por_100 <= 100 else None,
-            "embutidos": emb, "casa": bool(casa), "empresa": _da_empresa(empresa)}
+    certas = [x for x in linhas if x["selo"] in EXATOS]
+    prev = [x for x in linhas if x["selo"] not in EXATOS]
+    for x in certas:
+        x.pop("exato", None)
+    total = cent(sum(x["valor"] for x in certas))
+    grupos = [{"id": g, "nome": t, "total": cent(sum(x["valor"] for x in certas if x["grupo"] == g))} for g, t in GRUPOS.items()
+              if any(x["grupo"] == g for x in certas)]
+    por_100 = None  # só com tudo confirmado: com algo faltando, a conta sairia baixa demais
+    if renda_ano > 0 and not casa and not any(f["id"] != "gastos" for f in falta) and not any(x["grupo"] in ("renda", "bens") for x in prev):
+        por_100 = cent(total / renda_ano * 100)
+    return {"ano": exercicio(hoje), "total_ano": total, "total_mes": cent(total / 12), "previsto_ano": cent(sum(x["valor"] for x in prev)),
+            "linhas": linhas, "grupos": grupos, "falta": falta, "renda_ano": cent(renda_ano), "renda_tipo": renda_tipo,
+            "por_100": por_100 if por_100 is None or por_100 <= 100 else None, "embutidos": emb, "casa": bool(casa), "empresa": _da_empresa(empresa)}
 
 
 def _da_empresa(e):
@@ -793,9 +848,9 @@ def _da_empresa(e):
     if not e:
         return None
     if e.get("regime") == "mei" and e.get("das_mensal"):
-        return {"nome": "DAS do MEI", "valor": round(e["das_mensal"] * 12, 2), "como": f"{_brl(e['das_mensal'])} por mês."}
+        return {"nome": "DAS do MEI", "valor": cent(e["das_mensal"] * 12), "como": f"{_brl(e['das_mensal'])} por mês."}
     if e.get("regime") == "simples" and e.get("aliquota_efetiva") and e.get("rbt12"):
-        return {"nome": "DAS do Simples", "valor": round(e["rbt12"] * e["aliquota_efetiva"] / 100, 2),
+        return {"nome": "DAS do Simples", "valor": cent(e["rbt12"] * e["aliquota_efetiva"] / 100),
                 "como": f"{_aliq(e['aliquota_efetiva'])} sobre {_brl(e['rbt12'])} de vendas em 12 meses."}
     return {"nome": "Impostos da empresa", "valor": None, "como": "Veja na área da empresa."}
 
@@ -814,25 +869,28 @@ def _datas(venc, n, hoje):
 
 def calendario(cad, hoje, mensal=None, darfs=(), empresa=None, contas_itens=(), dias=365):
     """Próximos vencimentos. `na_lista` diz se já está nas contas do mês (mesmo nome e mesma data)."""
-    ja = {(c.get("nome"), c.get("vencimento")) for c in contas_itens}
+    ja = {(c.get("nome"), c.get("vencimento")): c.get("valor") for c in contas_itens}
     ev, sem_data = [], []
-    def por(nome, valor, dt, aprox=False, conta=True, nota=""):
+    def por(nome, valor, dt, aprox=False, conta=True, nota="", previsto=False):
         if dt <= hoje + timedelta(days=dias) and valor > 0:
-            ev.append({"nome": nome[:80], "valor": round(valor, 2), "data": dt.isoformat(), "aproximada": aprox, "conta": conta,
-                       "na_lista": (nome[:80], dt.isoformat()) in ja, "nota": nota})
-    grupos = ([(f"IPVA: {v['nome']}", v, lambda a, v=v: ipva(v, a)["valor"]) for v in cad["veiculos"]]
-              + [(f"IPTU: {i['nome']}", i, lambda a, i=i: iptu(i)["valor"]) for i in cad["imoveis"]]
-              + [(o["nome"], o, lambda a, o=o: o["valor"]) for o in cad["outros"]])
-    for nome, x, valor_em in grupos:
+            k = (nome[:80], dt.isoformat())
+            if ja.get(k) and abs(ja[k] - cent(valor)) >= 0.01:
+                nota = (f"Nas contas do mês está {_brl(ja[k])}: corrija lá. " + nota).strip()
+            ev.append({"nome": k[0], "valor": cent(valor), "data": k[1], "aproximada": aprox, "conta": conta, "na_lista": k in ja, "nota": nota, "previsto": previsto})
+    grupos = ([(f"IPVA: {v['nome']}", v, lambda a, v=v: ipva(v, a)) for v in cad["veiculos"]]
+              + [(f"IPTU: {i['nome']}", i, lambda a, i=i: iptu(i, a)) for i in cad["imoveis"]]
+              + [(o["nome"], o, lambda a, o=o: outro(o, a)) for o in cad["outros"]])
+    for nome, x, conta_em in grupos:
         if not x.get("vencimento"):
-            if valor_em(exercicio(hoje)) > 0:
+            if conta_em(exercicio(hoje))["valor"] > 0:
                 sem_data.append(nome)
             continue
         ds, aprox = _datas(x["vencimento"], x["parcelas"], hoje)
         for k, d in ds:
-            total = valor_em(d.year)
-            por(nome + (f" ({k}/{x['parcelas']})" if x["parcelas"] > 1 else ""), total / x["parcelas"], d, aprox,
-                nota="Data do ano passado: confira a deste ano." if aprox else "")
+            r, n = conta_em(d.year), x["parcelas"]
+            cada = math.floor(r["valor"] * 100 / n + 1e-6) / 100  # os centavos que sobram ficam na última: a soma das parcelas é sempre o imposto
+            por(nome + (f" ({k}/{n})" if n > 1 else ""), cada if k < n else r["valor"] - cada * (n - 1), d, aprox,
+                nota="Data do ano passado: confira a deste ano." if aprox else "", previsto=r["selo"] not in EXATOS)
     for m in darfs:
         por(f"DARF das vendas de {m['mes'][5:]}/{m['mes'][:4]} (código {m['codigo']})", m["darf"], date.fromisoformat(m["vencimento"]))
     if mensal and mensal["tipo"] == "autonomo":
@@ -912,9 +970,9 @@ def cidade_em_numeros(loc, arr):
     if not arr or not m or not arr.get("iptu"):
         return None
     casas = m["casas"] or None
-    por = lambda v: round(v / casas, 2) if casas and v else None
+    por = lambda v: cent(v / casas) if casas and v else None
     return {"ano": arr["ano"], "cidade": m["cidade"], "iptu": arr["iptu"], "iptu_por_casa": por(arr["iptu"]), "iluminacao_por_casa": por(arr.get("iluminacao")),
-            "itbi": arr.get("itbi"), "iss": arr.get("iss"), "por_habitante": round(sum(arr.get(k) or 0 for k in ("iptu", "itbi", "iss", "iluminacao")) / arr["populacao"], 2),
+            "itbi": arr.get("itbi"), "iss": arr.get("iss"), "por_habitante": cent(sum(arr.get(k) or 0 for k in ("iptu", "itbi", "iss", "iluminacao")) / arr["populacao"]),
             "fonte": "https://siconfi.tesouro.gov.br/"}
 
 
